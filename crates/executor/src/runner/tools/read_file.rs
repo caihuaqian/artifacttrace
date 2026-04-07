@@ -10,6 +10,9 @@ use crate::runner::RunnerContext;
 /// Maximum file size to read (1MB)
 const MAX_READ_SIZE: u64 = 1024 * 1024;
 
+/// Default maximum lines to read when no limit is specified (matches Claude Code behavior)
+const DEFAULT_MAX_LINES: usize = 2000;
+
 /// Tool for reading file contents.
 pub struct ReadFileTool;
 
@@ -117,28 +120,53 @@ impl Tool for ReadFileTool {
         let limit = optional_str(&params, "limit")
             .and_then(|s| s.parse::<usize>().ok());
 
-        let result = if offset > 0 || limit.is_some() {
-            let lines: Vec<&str> = content.lines().collect();
-            let start = offset.min(lines.len());
-            let end = limit
-                .map(|l| (start + l).min(lines.len()))
-                .unwrap_or(lines.len());
+        let lines: Vec<&str> = content.lines().collect();
+        let total_lines = lines.len();
 
-            lines[start..end].join("\n")
+        // Apply offset/limit, or default line limit when file is large
+        let (result, truncated) = if offset > 0 || limit.is_some() {
+            // User explicitly specified offset/limit — respect exactly
+            let start_idx = offset.min(total_lines);
+            let end_idx = limit
+                .map(|l| (start_idx + l).min(total_lines))
+                .unwrap_or(total_lines);
+            (lines[start_idx..end_idx].join("\n"), false)
+        } else if total_lines > DEFAULT_MAX_LINES {
+            // No offset/limit specified and file exceeds default limit — auto-truncate
+            (lines[..DEFAULT_MAX_LINES].join("\n"), true)
         } else {
-            content
+            // Small file — return everything
+            (content, false)
         };
 
         let duration = start.elapsed();
+        let shown_lines = result.lines().count();
 
-        Ok(ToolOutput::success(
-            serde_json::json!({
-                "path": path_str,
-                "content": result,
-                "lines": result.lines().count()
-            }),
-            duration,
-        ))
+        if truncated {
+            Ok(ToolOutput::success(
+                serde_json::json!({
+                    "path": path_str,
+                    "content": result,
+                    "lines": total_lines,
+                    "shown_lines": shown_lines,
+                    "truncated": true,
+                    "hint": format!(
+                        "File has {} lines, showing first {}. Use offset and limit parameters to read other sections.",
+                        total_lines, shown_lines
+                    )
+                }),
+                duration,
+            ))
+        } else {
+            Ok(ToolOutput::success(
+                serde_json::json!({
+                    "path": path_str,
+                    "content": result,
+                    "lines": shown_lines
+                }),
+                duration,
+            ))
+        }
     }
 }
 
