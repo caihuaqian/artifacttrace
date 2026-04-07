@@ -41,6 +41,10 @@ pub struct RunExecutorConfig {
     pub enable_trace: bool,
     /// Maximum content truncation length in characters.
     pub max_content_trunc: usize,
+    /// Tool result size threshold for logging a warning (~10K tokens).
+    pub tool_result_warn_threshold: usize,
+    /// Tool result size threshold for persisting to disk (~25K tokens).
+    pub tool_result_persist_threshold: usize,
     /// Run timeout (total execution time limit).
     pub run_timeout: Duration,
 }
@@ -51,8 +55,10 @@ impl Default for RunExecutorConfig {
             max_iterations: 50,
             tool_timeout: Duration::from_secs(60),
             enable_trace: true,
-            max_content_trunc: 100_000, // 100KB
-            run_timeout: Duration::from_secs(600), // 10 minutes default
+            max_content_trunc: 100_000,
+            tool_result_warn_threshold: 40_000,
+            tool_result_persist_threshold: 100_000,
+            run_timeout: Duration::from_secs(600),
         }
     }
 }
@@ -183,6 +189,8 @@ impl RunExecutor {
             max_iterations: self.config.max_iterations,
             tool_timeout: self.config.tool_timeout,
             max_content_trunc: self.config.max_content_trunc,
+            tool_result_warn_threshold: self.config.tool_result_warn_threshold,
+            tool_result_persist_threshold: self.config.tool_result_persist_threshold,
         };
 
         let agentic_loop = AgenticLoop::new(
@@ -315,6 +323,8 @@ impl RunExecutor {
             max_iterations: self.config.max_iterations,
             tool_timeout: self.config.tool_timeout,
             max_content_trunc: self.config.max_content_trunc,
+            tool_result_warn_threshold: self.config.tool_result_warn_threshold,
+            tool_result_persist_threshold: self.config.tool_result_persist_threshold,
         };
 
         let agentic_loop = AgenticLoop::new(
