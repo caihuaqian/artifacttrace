@@ -127,6 +127,12 @@ pub struct LoopConfig {
     pub tool_timeout: Duration,
     /// Maximum content truncation length in characters for tool outputs and model responses.
     pub max_content_trunc: usize,
+    /// Tool result size threshold for logging a warning (~10K tokens).
+    pub tool_result_warn_threshold: usize,
+    /// Tool result size threshold for persisting to disk (~25K tokens).
+    /// Results exceeding this are saved to disk and replaced with a file reference
+    /// plus a short preview in the LLM messages context.
+    pub tool_result_persist_threshold: usize,
 }
 
 impl Default for LoopConfig {
@@ -135,6 +141,8 @@ impl Default for LoopConfig {
             max_iterations: 50,
             tool_timeout: Duration::from_secs(60),
             max_content_trunc: 100_000,
+            tool_result_warn_threshold: 40_000,     // ~10K tokens
+            tool_result_persist_threshold: 100_000,  // ~25K tokens
         }
     }
 }
