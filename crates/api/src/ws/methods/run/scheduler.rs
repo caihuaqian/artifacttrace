@@ -109,7 +109,7 @@ async fn execute_run_worker(
     // 先异步获取 last_compacted_run_id（只加载未压缩的消息）
     let history_manager = crate::history::get_history_manager();
     let state = history_manager.get_state(&task_id).await;
-    let after_run_id = state.last_compacted_run_id;
+    let after_run_id = state.last_compacted_run_id.clone();
 
     // 加载历史消息
     let history_messages = load_history(
@@ -205,9 +205,10 @@ async fn execute_run_worker(
 
     // 构建完整 messages 数组 (5层架构)
     let messages = prompt_builder.build_all_layers(&user_message, &history_messages);
+    let original_messages_count = messages.len();
     tracing::info!(
         "Built {} messages for run {} (Layer 1+2+3+4+5)",
-        messages.len(), run_id
+        original_messages_count, run_id
     );
 
     // 创建 LLM provider
@@ -299,13 +300,199 @@ async fn execute_run_worker(
     let _ = forwarder_handle.await;
 
     // 处理结果
-    let (status, output, error_msg, tool_steps, input_tokens, output_tokens) = match result {
+    let (mut status, mut output, mut error_msg, mut tool_steps, mut input_tokens, mut output_tokens) = match result {
         Ok(r) => (r.status, r.output, r.error, r.tool_steps, r.total_input_tokens, r.total_output_tokens),
         Err(e) => {
             tracing::error!("Run {} failed: {}", run_id, e);
             (artifacttrace_core::RunStatus::Failed, String::new(), Some(e.to_string()), vec![], 0, 0)
         }
     };
+
+    // If the run failed with a context-overflow-like error (400 Bad Request),
+    // auto-compact history and retry once.
+    if status == artifacttrace_core::RunStatus::Failed {
+        if let Some(ref err) = error_msg {
+            if err.contains("400") || err.contains("context") || err.contains("too long") || err.contains("token limit") {
+                tracing::info!(
+                    "Run failed with possible context overflow for task {}. Triggering auto-compact + retry.",
+                    task_id
+                );
+
+                // Step 1: Compact history
+                let history_manager = get_history_manager();
+                let compact_ok = match crate::history::compact_history(
+                    &history_manager, &task_id, Some(&agent_id), 1
+                ).await {
+                    Ok(compact_result) => {
+                        tracing::info!(
+                            "Auto-compact on error: {} runs compacted, saved {} tokens for task {}",
+                            compact_result.compacted_runs, compact_result.saved_tokens, task_id
+                        );
+                        true
+                    }
+                    Err(compact_err) => {
+                        tracing::warn!("Auto-compact on error failed for task {}: {}", task_id, compact_err);
+                        false
+                    }
+                };
+
+                // Step 2: Retry with compacted history
+                if compact_ok {
+                    tracing::info!("Retrying run for task {} after compact...", task_id);
+
+                    // Reload history with compacted summary
+                    let retry_state = history_manager.get_state(&task_id).await;
+                    let retry_after_run_id = retry_state.last_compacted_run_id.clone();
+                    let retry_history = load_history(
+                        &workspace_root, &task_id, &agent_id, &request,
+                        retry_after_run_id.as_deref(),
+                    );
+
+                    // Rebuild prompt with fresh history summary
+                    let mut retry_prompt_builder = PromptBuilder::new(
+                        if utils::is_agent_mode(&task_id) { None } else { Some(working_dir.clone()) },
+                        Some(agent_dir.clone()),
+                    ).with_working_dir(working_dir.clone());
+
+                    if let Some(ref ctx) = request.context {
+                        let ui_context = UiContext {
+                            focused_file: ctx.focused_file.clone(),
+                            selection: ctx.selection.as_ref().map(|s| TextSelection {
+                                text: s.text.clone(),
+                                start_line: s.start_line,
+                                end_line: s.end_line,
+                            }),
+                        };
+                        retry_prompt_builder = retry_prompt_builder.with_ui_context(ui_context);
+                    }
+
+                    if let Some(summary) = history_manager.get_summary(&task_id).await {
+                        retry_prompt_builder = retry_prompt_builder.with_history_summary(&summary);
+                    }
+
+                    let retry_messages = retry_prompt_builder.build_all_layers(&user_message, &retry_history);
+                    tracing::info!(
+                        "Retry: built {} messages (was {} before compact)",
+                        retry_messages.len(), original_messages_count
+                    );
+
+                    // Re-create LLM, tools, executor for retry
+                    if let Ok(retry_llm) = utils::create_llm_provider(&workspace_root) {
+                        let retry_tools = Arc::new(ToolRegistry::new());
+                        register_builtin_tools(&retry_tools);
+                        artifacttrace_executor::runner::register_callagent_tool(&retry_tools);
+                        let mcp_manager = get_mcp_manager();
+                        let _ = mcp_manager.register_tools(&retry_tools).await;
+
+                        // New run ID for retry
+                        let retry_run_id = utils::generate_run_id();
+                        let retry_run_dir = if utils::is_agent_mode(&task_id) {
+                            utils::get_agent_run_dir(&workspace_root, &agent_id, &retry_run_id)
+                        } else {
+                            utils::get_run_dir(&workspace_root, &task_id, &retry_run_id)
+                        };
+                        let _ = std::fs::create_dir_all(&retry_run_dir);
+
+                        // Register retry run
+                        let (_retry_event_tx, retry_cancelled) = registry.register(&task_id, &agent_id, &retry_run_id).await;
+
+                        let retry_start_event = TraceEvent::run_started(&retry_run_id, &agent_id)
+                            .with_task_id(&task_id);
+                        registry.publish(&task_id, &agent_id, retry_start_event).await;
+
+                        // Event forwarding for retry
+                        let (retry_tx, mut retry_rx) = mpsc::channel::<TraceEvent>(256);
+                        let retry_tx_clone = retry_tx.clone();
+                        let task_id_retry = task_id.clone();
+                        let agent_id_retry = agent_id.clone();
+                        let retry_run_id_clone = retry_run_id.clone();
+
+                        let retry_callback: EventCallback = Box::new(move |event_type: &str, data: &str| {
+                            if let Ok(json) = serde_json::from_str::<serde_json::Value>(data) {
+                                if let Some(evt) = parse_executor_event(event_type, &json, &retry_run_id_clone, &agent_id_retry, &task_id_retry) {
+                                    let _ = retry_tx_clone.try_send(evt);
+                                }
+                            }
+                        });
+
+                        let registry_retry = registry.clone();
+                        let task_id_fwd = task_id.clone();
+                        let agent_id_fwd = agent_id.clone();
+                        let retry_fwd_handle = tokio::spawn(async move {
+                            while let Some(evt) = retry_rx.recv().await {
+                                registry_retry.publish(&task_id_fwd, &agent_id_fwd, evt).await;
+                            }
+                        });
+
+                        let retry_executor = RunExecutor::new(retry_llm, retry_tools)
+                            .with_event_callback(retry_callback);
+
+                        let retry_result = retry_executor.execute_with_messages(
+                            &retry_run_id, &task_id, &agent_id,
+                            retry_messages,
+                            Some(working_dir.clone()),
+                            agent.tool_permissions.clone(),
+                            Some(retry_cancelled.clone()),
+                            request.depth,
+                            request.root_run_id.clone(),
+                            request.parent_run_id.clone(),
+                            artifacttrace_core::settings().map(|s| s.max_agent_depth).unwrap_or(4),
+                            artifacttrace_core::settings().map(|s| s.max_callagent_per_run).unwrap_or(4),
+                            request.run_mode.clone(),
+                            request.parent_agent_id.clone(),
+                            request.history_mode.clone(),
+                            request.context.clone(),
+                            request.mode.clone(),
+                        ).await;
+
+                        drop(retry_executor);
+                        drop(retry_tx);
+                        let _ = retry_fwd_handle.await;
+
+                        // Use retry result
+                        match retry_result {
+                            Ok(r) => {
+                                status = r.status;
+                                output = r.output;
+                                error_msg = r.error;
+                                tool_steps = r.tool_steps;
+                                input_tokens = r.total_input_tokens;
+                                output_tokens = r.total_output_tokens;
+                                tracing::info!("Retry run {} completed with status {:?}", retry_run_id, status);
+                            }
+                            Err(e) => {
+                                tracing::error!("Retry run {} failed: {}", retry_run_id, e);
+                                status = artifacttrace_core::RunStatus::Failed;
+                                output = String::new();
+                                error_msg = Some(format!("Retry after compact also failed: {}", e));
+                                tool_steps = vec![];
+                                input_tokens = 0;
+                                output_tokens = 0;
+                            }
+                        }
+
+                        // Emit retry run end event
+                        let retry_end_event = if status == artifacttrace_core::RunStatus::Completed {
+                            TraceEvent::run_completed(&retry_run_id, &agent_id)
+                                .with_task_id(&task_id)
+                                .with_head(DpmlHead::success().with_token_usage(input_tokens as u32, output_tokens as u32))
+                        } else {
+                            TraceEvent::run_failed(&retry_run_id, &agent_id, error_msg.clone().unwrap_or_default())
+                                .with_task_id(&task_id)
+                                .with_head(DpmlHead::failed(error_msg.clone().unwrap_or_default())
+                                    .with_token_usage(input_tokens as u32, output_tokens as u32))
+                        };
+                        registry.publish(&task_id, &agent_id, retry_end_event).await;
+
+                        let retry_summary = utils::generate_summary(&retry_run_id, &agent_id, &user_message, &tool_steps, &output, &status, &error_msg);
+                        let _ = std::fs::write(retry_run_dir.join("SUMMARY.txt"), &retry_summary);
+
+                        registry.unregister(&task_id, &agent_id).await;
+                    }
+                }
+            }
+        }
+    }
 
     // 发送完成事件
     let end_event = if status == artifacttrace_core::RunStatus::Completed {
