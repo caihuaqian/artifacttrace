@@ -1,200 +1,88 @@
-# ArtifactTrace (小蜗牛)
+# [ArtifactTrace]
 
-Trace-native runtime framework for AI/Agent workflows.
+> 一个面向文件中心任务、基于原生 trace 的多智能体 LLM 框架。  
+> A file-centric, trace-native multi-agent LLM framework.
 
-## WebSocket API
+[ArtifactTrace] 不是一个把任务历史简单拼成聊天记录的 agent 框架。  
+它面向的是**文件、目录和中间工件驱动**的复杂任务：例如文档整理、代码修改、目录重构、产物生成，以及多个 agent 跨多轮 run 的接力协作。
 
-基于 JSON-RPC 风格的消息协议。
+在这类任务中，真正重要的往往不是“谁说了什么”，而是：
 
-### 消息格式
+- 哪些文件被读取了
+- 哪些文件被修改了
+- 最近产生了哪些分析结果和共享工件
+- 当前工作区现在是什么状态
+- 哪些历史观察在文件更新后已经失效
 
-**请求格式:**
-```json
-{
-  "type": "方法名",
-  "id": "请求ID（可选，用于匹配响应）",
-  "payload": { ... }
-}
-```
+为此，[ArtifactTrace] 采用两条核心设计原则：
 
-**响应格式:**
-```json
-{
-  "type": "方法名",
-  "id": "请求ID",
-  "success": true/false,
-  "payload": { ... },
-  "error": { "code": "...", "message": "..." },
-  "timestamp": 毫秒时间戳
-}
-```
+- **File-Centric**：上下文围绕文件、目录和共享工件组织，而不是围绕聊天消息组织；
+- **Trace-Native**：上下文直接建立在 run 的原生执行 trace 上，包括文件读写、工具调用和中间结果。
 
-**事件推送格式（无 id）:**
-```json
-{
-  "type": "事件类型",
-  "payload": { ... },
-  "timestamp": 毫秒时间戳
-}
-```
+基于这两点，[ArtifactTrace] 提出了一种 **Five-Layer Context Architecture**，将当前 agent 的输入分为：
 
----
+1. **身份规则**：当前 agent 是谁、职责是什么、如何协作  
+2. **历史摘要**：更早期 run 沉淀下来的长期事实  
+3. **近期历史**：最近可复用的文件观察、修改结果和分析工件  
+4. **当前环境**：当前工作区、目录结构、关键文件和运行时状态  
+5. **用户问题**：当前轮的直接任务请求  
 
-## runs.start - 启动/创建并执行 Run
+此外，[ArtifactTrace] 采用的是一种 **Stable Agents + Dynamic Skills** 的组织方式：
 
-合并了原有的 `runs.create` 和 `runs.start`，支持两种模式：
+- agent 是按工具能力划分、长期稳定存在的“施工队”；
+- skill 则围绕具体 task 动态检索、生成和注入。
 
-### 模式 1：启动已有 Run
+这使系统既保留了稳定的协作边界，又能适应不同任务的特殊需求。
 
-```json
-{
-  "type": "runs.start",
-  "id": "req_001",
-  "payload": {
-    "run_id": "run_20260330_abc123"
-  }
-}
-```
+## Why this project?
 
-### 模式 2：创建新 Run 并启动
+许多现有 agent 框架更适合“场景驱动的会话任务”，而 [Project Name] 关注的是**文件中心、可追踪、可复用、可续接**的工作流。  
+它特别适合：
 
-```json
-{
-  "type": "runs.start",
-  "id": "req_002",
-  "payload": {
-    "task_id": "03-30-testtask",
-    "agent_id": "小蜗牛",
-    "inputs": {
-      "prompt": "你的工作目录是哪个?"
-    }
-  }
-}
-```
+- 文档阅读、改写与整理
+- 代码 / 配置文件修改
+- 目录结构清理和产物生成
+- 多 agent 接力的文件协作流程
+- 需要跨 run / 跨 agent 复用文件分析结果的任务
 
-**参数说明:**
+## Changelog
 
-| 参数 | 类型 | 必填 | 说明 |
-|------|------|------|------|
-| `run_id` | string | 模式1必填 | 已有 Run 的 ID，直接启动执行 |
-| `task_id` | string | 模式2必填 | Task ID，用于创建新 Run |
-| `agent_id` | string | 模式2必填 | Agent ID，执行该 Run 的 Agent |
-| `inputs` | object | 可选 | 输入参数，会作为用户消息传入 Agent |
+### v0.2.0 (2026-04-07)
 
-**响应示例:**
+**架构优化**
+- 实现 Five-Layer Context Architecture，将 prompt 分层构建：
+  - Layer 1: 身份规则 (AGENTS.md + TOOLS.md)
+  - Layer 2: 历史摘要 (History Summary)
+  - Layer 3: 近期历史 (Recent History)
+  - Layer 4: 当前环境 (Working Directory + UI Context)
+  - Layer 5: 用户问题 (User Message)
+- Active File 注入格式改为 JSON fenced code block，避免嵌套内容问题
 
-```json
-{
-  "type": "runs.start",
-  "id": "req_002",
-  "success": true,
-  "payload": {
-    "run_id": "run_20260330_xyz789",
-    "status": "running",
-    "task_id": "03-30-testtask",
-    "agent_id": "小蜗牛"
-  },
-  "timestamp": 1712278400000
-}
-```
+**Trace 优化**
+- 修复 `tool_call_completed` trace 记录不完整的问题
+- 现在正确记录 `input_files`（读取的文件）、`output_files`（写入的文件）、`modified_files`（修改的文件）
+- 支持正确的 `ref_type`: `read`, `write`, `modify`
+
+**跨平台支持**
+- 添加 Windows 编译支持 (`x86_64-pc-windows-gnu`)
+- Shell 工具适配跨平台：Unix 用 `sh -c`，Windows 用 `cmd /C`
+- 修复 `process_group` 等 Unix 特有 API 的跨平台兼容性
+
+**前端改进**
+- 文件树添加 VSCode 风格的垂直缩进线
+- 文件图标与目录箭头对齐
+- 修复嵌套文件夹显示问题
+
+**集成能力**
+- 初步支持 Chrome 浏览器 skill（远程调试协议）
+- stdio 模式的 MCP client，支持工具动态注册
 
 ---
 
-## 其他 API 方法
+### v0.1.0 (2026-03)
 
-### Task 相关
-
-| 方法 | 说明 |
-|------|------|
-| `tasks.list` | 列出所有 Task |
-| `tasks.create` | 创建新 Task |
-| `tasks.get` | 获取 Task 详情 |
-| `tasks.update` | 更新 Task |
-| `tasks.delete` | 删除 Task |
-
-### Agent 相关
-
-| 方法 | 说明 |
-|------|------|
-| `agents.list` | 列出所有 Agent |
-| `agents.create` | 创建新 Agent |
-| `agents.get` | 获取 Agent 详情 |
-| `agents.update` | 更新 Agent |
-| `agents.delete` | 删除 Agent |
-
-### Run 相关
-
-| 方法 | 说明 |
-|------|------|
-| `runs.list` | 列出所有 Run（可按 task_id 过滤） |
-| `runs.get` | 获取 Run 详情 |
-| `runs.start` | 创建/启动并执行 Run |
-| `runs.stop` | 停止正在执行的 Run |
-| `runs.delete` | 删除 Run |
-
-### Step 相关
-
-| 方法 | 说明 |
-|------|------|
-| `steps.list` | 列出 Run 的所有 Step |
-| `steps.get` | 获取 Step 详情 |
-
-### Artifact 相关
-
-| 方法 | 说明 |
-|------|------|
-| `artifacts.list` | 列出 Run 的所有 Artifact |
-| `artifacts.get` | 获取 Artifact 详情 |
-
-### Trace 相关
-
-| 方法 | 说明 |
-|------|------|
-| `trace.get` | 获取 Run 的完整 Trace |
-| `trace.subscribe` |订阅 Trace 实时推送 |
-| `trace.unsubscribe` |取消订阅 |
-
----
-
-## 事件推送
-
-服务端主动推送的事件类型：
-
-| 事件类型 | 说明 |
-|----------|------|
-| `run.started` | Run 开始执行 |
-| `run.completed` | Run 执行完成 |
-| `run.failed` | Run 执行失败 |
-| `step.started` | Step 开始执行 |
-| `step.completed` | Step 执行完成 |
-| `step.failed` | Step 执行失败 |
-| `trace.event` | TraceEvent 实时推送 |
-
----
-
-## 快速开始
-
-1. 启动服务端:
-```bash
-cd artifacttrace
-cargo run --bin at-server
-```
-
-2. 连接 WebSocket:
-```
-ws://localhost:8080/ws
-```
-
-3. 发送消息启动 Run:
-```json
-{
-  "type": "runs.start",
-  "payload": {
-    "task_id": "03-30-testtask",
-    "agent_id": "小蜗牛",
-    "inputs": {
-      "prompt": "你好，请介绍一下你自己"
-    }
-  }
-}
-```
+**初始版本**
+- 基础 Agent / Task / Run / Step 执行模型
+- WebSocket API 支持
+- 基本的 trace 记录
+- 前端 React 应用
