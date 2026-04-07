@@ -1,0 +1,26 @@
+[package]
+name = "artifacttrace-api"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+artifacttrace-core.workspace = true
+artifacttrace-workspace.workspace = true
+artifacttrace-executor.workspace = true
+artifacttrace-trace.workspace = true
+artifacttrace-llm.workspace = true
+artifacttrace-indexer.workspace = true
+actix-web.workspace = true
+actix-ws.workspace = true
+actix-files.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+reqwest.workspace = true
+futures-util = "0.3"
+once_cell = "1"
+notify = "6"

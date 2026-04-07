@@ -1,0 +1,24 @@
+{
+  "id": "阿排",
+  "name": "阿排",
+  "description": "协调者，能编排任务。",
+  "avatar": "💎",
+  "tool_permissions": {
+    "mode": "whitelist",
+    "allowed": [
+      "apply_patch",
+      "copy_file",
+      "glob",
+      "list_dir",
+      "read_file",
+      "search_file",
+      "write_file",
+      "callagent"
+    ],
+    "denied": [],
+    "canCallAgent": true
+  },
+  "metadata": {
+    "version": "1.0.0"
+  }
+}

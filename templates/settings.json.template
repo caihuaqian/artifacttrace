@@ -1,0 +1,49 @@
+{
+  "token": "at_dev_token_2025",
+  "workspacePath": "../",
+  "defaultModel": "labgateway/bailian-Kimi-k2.5",
+  "api": {
+    "host": "127.0.0.1",
+    "port": 8080
+  },
+  "modelProviders": {
+    "labgateway": {
+      "baseUrl": "url/v1",
+      "apiKey": "api-token",
+      "api": "openai-completions",
+      "models": [
+        {
+          "id": "bailian-Kimi-k2.5",
+          "name": "bailian-Kimi-k2.5",
+          "api": "openai-completions",
+          "reasoning": false,
+          "input": [
+            "text"
+          ],
+          "contextWindow": 200000,
+          "maxTokens": 200000
+        }
+      ]
+    }
+  },
+  "mcpServers": [
+    {
+      "name": "localweb",
+      "transport": {
+        "type": "stdio",
+        "command": "npx",
+        "args": [
+          "@playwright/mcp@latest",
+          "--cdp-endpoint",
+          "http://127.0.0.1:9223"
+        ],
+        "env": {}
+      },
+      "enabled": true
+    }
+  ],
+  "trace": {
+    "textTrunc": 200000,
+    "toolTrunc": 100000
+  }
+}

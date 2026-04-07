@@ -1,0 +1,44 @@
+/* Empty State Styles */
+
+.editor-empty-state {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100%;
+  background: #fafafa;
+  cursor: pointer;
+}
+
+.empty-state-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 32px 48px;
+  background: #fff;
+  border: 1px dashed #d9d9d9;
+  border-radius: 8px;
+  transition: all 0.2s;
+}
+
+.empty-state-box:hover {
+  border-color: #1677ff;
+  background: #e6f4ff;
+}
+
+.empty-icon {
+  font-size: 48px;
+  color: #d9d9d9;
+  margin-bottom: 16px;
+}
+
+.empty-title {
+  font-size: 16px;
+  color: #666;
+  margin: 0;
+}
+
+.empty-subtitle {
+  font-size: 13px;
+  color: #999;
+  margin: 8px 0 0;
+}

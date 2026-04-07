@@ -1,0 +1,27 @@
+{
+  "id": "阿工",
+  "name": "阿工",
+  "description": "专门输出文件的智能体",
+  "avatar": "📄",
+  "tool_permissions": {
+    "mode": "whitelist",
+    "allowed": [
+      "apply_patch",
+      "copy_file",
+      "delete_file",
+      "echo",
+      "glob",
+      "list_dir",
+      "move_file",
+      "read_file",
+      "search_file",
+      "shell",
+      "write_file",
+      "http"
+    ],
+    "denied": []
+  },
+  "metadata": {
+    "version": "1.0.0"
+  }
+}

@@ -1,0 +1,137 @@
+//! TraceEvent types - enum definitions
+
+use serde::{Deserialize, Serialize};
+
+/// TraceEvent 类型
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TraceEventType {
+    // Run 生命周期
+    RunStarted,
+    RunCompleted,
+    RunFailed,
+    RunCancelled,
+    RunQueued,
+    RunDequeued,
+
+    // 核心执行事件
+    ModelCallStarted,
+    ModelCallCompleted,
+    ModelCallFailed,
+
+    ToolCallStarted,
+    ToolCallCompleted,
+    ToolCallFailed,
+
+    // 流式事件（不持久化，只推送）
+    ModelCallChunk,
+
+    // 文件变化事件（不持久化，用于前端刷新）
+    FileChanged,
+}
+
+impl TraceEventType {
+    /// 判断是否应该持久化到 trace.jsonl
+    pub fn should_persist(&self) -> bool {
+        !matches!(self,
+            TraceEventType::ModelCallChunk |
+            TraceEventType::FileChanged |
+            TraceEventType::RunQueued |
+            TraceEventType::RunDequeued
+        )
+    }
+}
+
+/// 数据类型
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DataType {
+    /// 文件
+    File,
+    /// Artifact 产物
+    Artifact,
+    /// 文本内容
+    Text,
+    /// 上下文/状态
+    Context,
+    /// 环境变量
+    Environment,
+    /// 工具输出（直接注入 prompt）
+    ToolOutput,
+    /// 用户输入
+    UserInput,
+    /// 工具调用请求（LLM 返回的 function call）
+    ToolCallRequest,
+    /// Agent 委托请求（来自其他 agent）
+    AgentRequest,
+    /// Agent 执行结果（返回给父 agent）
+    AgentResult,
+}
+
+/// 引用方式
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RefType {
+    /// 直接读取（如 cat、read）
+    Read,
+    /// 直接写入（如 write、truncate）
+    Write,
+    /// 追加写入
+    Append,
+    /// 引用但不读取（如作为路径参数）
+    Reference,
+    /// 作为 prompt 注入
+    PromptInjection,
+    /// 作为上下文传递
+    ContextPass,
+    /// 修改（先读后写）
+    Modify,
+}
+
+/// 算法类型
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AlgorithmType {
+    /// 工具调用
+    ToolCall,
+    /// 大模型调用
+    ModelCall,
+    /// 用户操作
+    UserAction,
+    /// 系统事件
+    SystemEvent,
+}
+
+/// 副作用类型
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SideEffectType {
+    /// 文件修改
+    FileModified,
+    /// 文件创建
+    FileCreated,
+    /// 文件删除
+    FileDeleted,
+    /// 状态变更
+    StateChanged,
+    /// 外部系统调用
+    ExternalCall,
+    /// 子 Agent 派生
+    AgentSpawned,
+}
+
+/// 执行状态
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionStatus {
+    /// 成功
+    Success,
+    /// 失败
+    Failed,
+    /// 部分成功
+    PartialSuccess,
+    /// 需要确认
+    AwaitingConfirmation,
+    /// 已取消
+    Cancelled,
+}

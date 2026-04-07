@@ -1,0 +1,83 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/workspace",
+    "crates/llm",
+    "crates/executor",
+    "crates/trace",
+    "crates/api",
+    "crates/cli",
+    "crates/indexer",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+authors = ["ArtifactTrace Team"]
+license = "MIT"
+repository = "https://github.com/artifacttrace/artifacttrace"
+
+[workspace.dependencies]
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+
+# Web framework
+actix-web = "4"
+actix-ws = "0.3"
+actix-files = "0.6"
+
+# HTTP client
+reqwest = { version = "0.12", features = ["json", "stream", "cookies"] }
+
+# CLI
+clap = { version = "4", features = ["derive", "env"] }
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Date/time
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
+
+# Error handling
+anyhow = "1"
+thiserror = "1"
+
+# UUID
+uuid = { version = "1", features = ["v4", "serde"] }
+
+# Async
+async-trait = "0.1"
+futures = "0.3"
+
+# WebSocket client
+tokio-tungstenite = { version = "0.24", features = ["native-tls"] }
+futures-util = "0.3"
+
+# Readline with history support
+rustyline = "14"
+
+# Regex
+regex = "1"
+
+# Glob pattern matching
+glob = "0.3"
+
+# Directory walking
+walkdir = "2"
+
+# Internal crates
+artifacttrace-core = { path = "crates/core" }
+artifacttrace-workspace = { path = "crates/workspace" }
+artifacttrace-llm = { path = "crates/llm" }
+artifacttrace-executor = { path = "crates/executor" }
+artifacttrace-trace = { path = "crates/trace" }
+artifacttrace-api = { path = "crates/api" }
+artifacttrace-indexer = { path = "crates/indexer" }

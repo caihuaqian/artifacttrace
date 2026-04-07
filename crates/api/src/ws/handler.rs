@@ -1,0 +1,310 @@
+//! WebSocket 处理器
+//!
+//! JSON-RPC 风格的消息处理，支持订阅模式
+
+use actix_ws::{Message, Session};
+use actix_web::web;
+use futures_util::StreamExt;
+use std::time::{Duration, Instant};
+use tokio::time::interval;
+use tokio::sync::mpsc;
+use std::collections::HashSet;
+use std::sync::Arc;
+use tokio::sync::RwLock;
+
+use crate::ws::message::*;
+use crate::ws::methods::*;
+use crate::ws::methods::run::handle_runs_with_sub;
+use crate::ws::methods::trace::handle_trace;
+use crate::run_registry::{get_run_registry, TaskMessage};
+use artifacttrace_core::TraceEvent;
+
+/// 订阅追踪器 - 防止同一 WebSocket 连接重复订阅
+#[derive(Clone)]
+pub struct SubscriptionTracker {
+    /// 已订阅的 task_id 集合（task 级别订阅）
+    task_subscriptions: Arc<RwLock<HashSet<String>>>,
+    /// 已订阅的 (task_id, agent_id) 集合（run 级别订阅）
+    run_subscriptions: Arc<RwLock<HashSet<(String, String)>>>,
+}
+
+impl SubscriptionTracker {
+    pub fn new() -> Self {
+        Self {
+            task_subscriptions: Arc::new(RwLock::new(HashSet::new())),
+            run_subscriptions: Arc::new(RwLock::new(HashSet::new())),
+        }
+    }
+
+    /// 检查 task 是否已订阅（task 级别）
+    pub async fn is_task_subscribed(&self, task_id: &str) -> bool {
+        let subs = self.task_subscriptions.read().await;
+        subs.contains(task_id)
+    }
+
+    /// 添加 task 级别订阅，返回 true 如果是新订阅
+    pub async fn try_subscribe_task(&self, task_id: &str) -> bool {
+        let mut subs = self.task_subscriptions.write().await;
+        if subs.contains(task_id) {
+            tracing::debug!("Already subscribed to task {}", task_id);
+            false
+        } else {
+            subs.insert(task_id.to_string());
+            tracing::debug!("New task subscription to {}", task_id);
+            true
+        }
+    }
+
+    /// 移除 task 级别订阅
+    pub async fn unsubscribe_task(&self, task_id: &str) {
+        let mut subs = self.task_subscriptions.write().await;
+        subs.remove(task_id);
+        tracing::debug!("Unsubscribed from task {}", task_id);
+    }
+
+    /// 检查是否应该跳过 run 级别订阅（如果已订阅 task 级别）
+    /// 返回 true 表示可以订阅，false 表示应该跳过（因为已有 task 级别订阅）
+    pub async fn should_subscribe_run(&self, task_id: &str, agent_id: &str) -> bool {
+        // 如果已经订阅了 task 级别，则跳过 run 级别订阅
+        if self.is_task_subscribed(task_id).await {
+            tracing::debug!(
+                "Skipping run-level subscribe ({}, {}) - already covered by task subscription",
+                task_id, agent_id
+            );
+            return false;
+        }
+
+        // 检查是否已经订阅了这个特定的 run
+        let key = (task_id.to_string(), agent_id.to_string());
+        let mut subs = self.run_subscriptions.write().await;
+        if subs.contains(&key) {
+            tracing::debug!("Already subscribed to run ({}, {})", task_id, agent_id);
+            false
+        } else {
+            subs.insert(key);
+            tracing::debug!("New run subscription to ({}, {})", task_id, agent_id);
+            true
+        }
+    }
+
+    /// 检查是否已订阅 run（旧方法，保持兼容）
+    pub async fn try_subscribe(&self, task_id: &str, agent_id: &str) -> bool {
+        self.should_subscribe_run(task_id, agent_id).await
+    }
+
+    /// 移除 run 级别订阅
+    pub async fn unsubscribe(&self, task_id: &str, agent_id: &str) {
+        let key = (task_id.to_string(), agent_id.to_string());
+        let mut subs = self.run_subscriptions.write().await;
+        subs.remove(&key);
+        tracing::debug!("Unsubscribed from ({}, {})", task_id, agent_id);
+    }
+}
+
+/// WebSocket 连接入口
+pub async fn ws_index(
+    req: actix_web::HttpRequest,
+    body: web::Payload,
+) -> Result<actix_web::HttpResponse, actix_web::Error> {
+    tracing::info!("WebSocket connection request from {:?}", req.peer_addr());
+
+    // 升级 HTTP 到 WebSocket
+    let (response, session, msg_stream) = actix_ws::handle(&req, body)?;
+
+    // 启动 WebSocket 处理任务
+    actix_web::rt::spawn(ws_handler(session, msg_stream));
+
+    Ok(response)
+}
+
+/// WebSocket 处理主逻辑
+async fn ws_handler(
+    mut session: Session,
+    mut msg_stream: actix_ws::MessageStream,
+) {
+    tracing::info!("WebSocket session started");
+
+    // 发送连接确认
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let connected_msg = ServerMessage::connected(&session_id);
+
+    if let Ok(json) = connected_msg.to_json() {
+        if session.text(json).await.is_err() {
+            tracing::error!("Failed to send connected message");
+            return;
+        }
+    }
+
+    tracing::info!("Session {} connected", session_id);
+
+    // 事件聚合通道：所有订阅的事件都发送到这里
+    let (event_tx, mut event_rx) = mpsc::channel::<TaskMessage>(256);
+
+    // 订阅追踪器
+    let subscription_tracker = SubscriptionTracker::new();
+
+    // 心跳定时器
+    let mut heartbeat = interval(Duration::from_secs(30));
+    let mut last_pong = Instant::now();
+
+    loop {
+        tokio::select! {
+            // 处理客户端消息
+            msg = msg_stream.next() => {
+                match msg {
+                    Some(Ok(msg)) => {
+                        if !handle_message(&mut session, &mut last_pong, msg, &event_tx, &subscription_tracker).await {
+                            break;
+                        }
+                    }
+                    Some(Err(e)) => {
+                        tracing::error!("WebSocket error: {}", e);
+                        break;
+                    }
+                    None => break,
+                }
+            }
+
+            // 处理订阅事件
+            event = event_rx.recv() => {
+                if let Some(msg) = event {
+                    // 根据 TaskMessage 类型构造不同的 ServerMessage
+                    let server_msg = match msg {
+                        TaskMessage::TraceEvent(event) => {
+                            ServerMessage::event(EVT_RUN_EVENT, serde_json::to_value(&event).unwrap_or(serde_json::Value::Null))
+                        }
+                        TaskMessage::HistoryStats(stats) => {
+                            ServerMessage::event(EVT_TASK_HISTORY_STATS_UPDATED, serde_json::to_value(&stats).unwrap_or(serde_json::Value::Null))
+                        }
+                        TaskMessage::RunDeleted(deleted) => {
+                            ServerMessage::event(EVT_RUN_DELETED, serde_json::to_value(&deleted).unwrap_or(serde_json::Value::Null))
+                        }
+                    };
+                    if let Ok(json) = server_msg.to_json() {
+                        if session.text(json).await.is_err() {
+                            tracing::error!("Failed to send event");
+                            break;
+                        }
+                    }
+                }
+            }
+
+            // 发送心跳
+            _ = heartbeat.tick() => {
+                // 检查心跳超时
+                if last_pong.elapsed() > Duration::from_secs(60) {
+                    tracing::warn!("WebSocket heartbeat timeout, closing connection");
+                    break;
+                }
+
+                if session.ping(b"").await.is_err() {
+                    tracing::error!("Failed to send ping");
+                    break;
+                }
+            }
+        }
+    }
+
+    // 关闭连接
+    let _ = session.close(None).await;
+    tracing::info!("Session {} closed", session_id);
+}
+
+/// 处理单条消息
+async fn handle_message(
+    session: &mut Session,
+    last_pong: &mut Instant,
+    msg: Message,
+    event_tx: &mpsc::Sender<TaskMessage>,
+    subscription_tracker: &SubscriptionTracker,
+) -> bool {
+    match msg {
+        Message::Text(text) => {
+            tracing::debug!("Received text: {}", text);
+
+            // 解析消息
+            match serde_json::from_str::<ClientMessage>(&text) {
+                Ok(client_msg) => {
+                    let response = dispatch_message(&client_msg, event_tx, subscription_tracker).await;
+
+                    if let Ok(json) = response.to_json() {
+                        if session.text(json).await.is_err() {
+                            tracing::error!("Failed to send response");
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("Failed to parse message: {}", e);
+                    let error_msg = ServerMessage::error_str("unknown", None, ErrorCode::InvalidMessage.as_str(), &format!("Failed to parse message: {}", e));
+                    if let Ok(json) = error_msg.to_json() {
+                        let _ = session.text(json).await;
+                    }
+                }
+            }
+            true
+        }
+
+        Message::Ping(bytes) => {
+            let _ = session.pong(&bytes).await;
+            true
+        }
+
+        Message::Pong(_) => {
+            *last_pong = Instant::now();
+            true
+        }
+
+        Message::Close(reason) => {
+            tracing::info!("Client requested close: {:?}", reason);
+            false
+        }
+
+        Message::Binary(data) => {
+            tracing::debug!("Received binary data: {} bytes", data.len());
+            true
+        }
+
+        Message::Continuation(_) => {
+            tracing::warn!("Continuation messages not supported");
+            true
+        }
+
+        Message::Nop => true,
+    }
+}
+
+/// 消息路由分发
+async fn dispatch_message(
+    msg: &ClientMessage,
+    event_tx: &mpsc::Sender<TaskMessage>,
+    subscription_tracker: &SubscriptionTracker,
+) -> ServerMessage {
+    tracing::info!("Dispatching message: type={}, id={:?}", msg.msg_type, msg.id);
+
+    let msg_type = msg.msg_type.as_str();
+
+    // 根据消息类型前缀分发
+    if msg_type.starts_with("tasks.") {
+        handle_tasks(msg, event_tx, subscription_tracker).await
+    } else if msg_type.starts_with("agents.") {
+        handle_agents(msg).await
+    } else if msg_type.starts_with("settings.") {
+        handle_settings(msg).await
+    } else if msg_type.starts_with("runs.") {
+        handle_runs_with_sub(msg, event_tx, subscription_tracker).await
+    } else if msg_type.starts_with("steps.") {
+        ServerMessage::error_str(msg_type, msg.id.clone(), ErrorCode::MethodNotFound.as_str(), "steps methods not implemented yet")
+    } else if msg_type.starts_with("artifacts.") {
+        handle_artifacts(msg).await
+    } else if msg_type.starts_with("trace.") {
+        handle_trace(msg).await
+    } else if msg_type.starts_with("tools.") {
+        handle_tools(msg).await
+    } else if msg_type.starts_with("history.") {
+        handle_history(msg, event_tx).await
+    } else if msg_type == MSG_HELLO || msg_type == MSG_PING {
+        handle_system(msg).await
+    } else {
+        ServerMessage::error_str(msg_type, msg.id.clone(), ErrorCode::MethodNotFound.as_str(), &format!("Unknown method: {}", msg_type))
+    }
+}

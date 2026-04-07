@@ -1,0 +1,27 @@
+[package]
+name = "artifacttrace-executor"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+artifacttrace-core.workspace = true
+artifacttrace-workspace.workspace = true
+artifacttrace-trace.workspace = true
+artifacttrace-llm.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+tokio.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+futures.workspace = true
+reqwest.workspace = true
+regex.workspace = true
+glob.workspace = true
+walkdir.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

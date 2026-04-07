@@ -1,0 +1,153 @@
+//! HTTP request tool.
+
+use std::time::Instant;
+
+use async_trait::async_trait;
+
+use crate::runner::tool::{Tool, ToolError, ToolOutput, require_str, optional_str};
+use crate::runner::RunnerContext;
+
+/// Tool for making HTTP requests.
+pub struct HttpTool;
+
+impl HttpTool {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Default for HttpTool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl Tool for HttpTool {
+    fn name(&self) -> &str {
+        "http"
+    }
+
+    fn description(&self) -> &str {
+        "Make an HTTP request. Supports GET, POST, PUT, DELETE methods."
+    }
+
+    fn parameters_schema(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string",
+                    "description": "The URL to request"
+                },
+                "method": {
+                    "type": "string",
+                    "description": "HTTP method: GET, POST, PUT, DELETE. Defaults to GET.",
+                    "enum": ["GET", "POST", "PUT", "DELETE"]
+                },
+                "headers": {
+                    "type": "object",
+                    "description": "HTTP headers as key-value pairs"
+                },
+                "body": {
+                    "type": "string",
+                    "description": "Request body (for POST/PUT)"
+                },
+                "timeout": {
+                    "type": "integer",
+                    "description": "Timeout in seconds. Defaults to 30."
+                }
+            },
+            "required": ["url"]
+        })
+    }
+
+    fn execution_timeout(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(60)
+    }
+
+    async fn execute(
+        &self,
+        params: serde_json::Value,
+        ctx: &RunnerContext,
+    ) -> Result<ToolOutput, ToolError> {
+        let start = Instant::now();
+
+        let url = require_str(&params, "url")?;
+        let method = optional_str(&params, "method").unwrap_or("GET").to_uppercase();
+        let timeout_secs = optional_str(&params, "timeout")
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(30);
+
+        let body = optional_str(&params, "body");
+        let headers = params.get("headers").and_then(|h| h.as_object());
+
+        tracing::info!(method, url, timeout = timeout_secs, "Making HTTP request");
+
+        // Build request
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(timeout_secs))
+            .user_agent(format!("ArtifactTrace/{}", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|e| ToolError::ExecutionFailed(format!("Failed to create HTTP client: {}", e)))?;
+
+        let mut request = match method.as_str() {
+            "GET" => client.get(url),
+            "POST" => client.post(url),
+            "PUT" => client.put(url),
+            "DELETE" => client.delete(url),
+            _ => return Err(ToolError::InvalidParameters(format!("Unsupported HTTP method: {}", method))),
+        };
+
+        // Add headers
+        if let Some(headers) = headers {
+            for (key, value) in headers {
+                if let Some(value_str) = value.as_str() {
+                    request = request.header(key, value_str);
+                }
+            }
+        }
+
+        // Add body
+        if let Some(body) = body {
+            request = request.body(body.to_string());
+        }
+
+        // Execute request
+        let response = request
+            .send()
+            .await
+            .map_err(|e| ToolError::ExecutionFailed(format!("HTTP request failed: {}", e)))?;
+
+        let status = response.status();
+        let status_code = status.as_u16();
+
+        let response_body = response
+            .text()
+            .await
+            .map_err(|e| ToolError::ExecutionFailed(format!("Failed to read response: {}", e)))?;
+
+        let duration = start.elapsed();
+
+        // Truncate response if too large (max 100KB, char-safe)
+        let max_response_chars = 100 * 1024 / 3; // Approximate chars for UTF-8 safety
+        let response_truncated = if response_body.chars().count() > max_response_chars {
+            let truncated: String = response_body.chars().take(max_response_chars).collect();
+            format!("{}... (truncated, {} bytes total)", truncated, response_body.len())
+        } else {
+            response_body
+        };
+
+        Ok(ToolOutput::success(
+            serde_json::json!({
+                "url": url,
+                "method": method,
+                "status_code": status_code,
+                "success": status.is_success(),
+                "body": response_truncated,
+                "duration_ms": duration.as_millis()
+            }),
+            duration,
+        ))
+    }
+}

@@ -1,0 +1,53 @@
+# Build artifacts
+/target/
+**/target/
+**/.at/
+.playwright-mcp
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Temporary files
+*.tmp
+*.temp
+tmp/
+temp/
+
+# Node.js (frontend)
+node_modules/
+dist/
+.pnpm-store/
+
+# Rust
+*.pdb
+Cargo.lock
+
+# Test outputs
+test-output/
+test-results/
+
+# Workspace runs (user data)
+workspace/tasks/*/runs/
+workspace/tasks/*/outputs/
+workspace/tasks/*/.at/
+workspace/agents/*/run/
+workspace/trace/
+
+# Claude Code plans (local)
+.claude/plans/

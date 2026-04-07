@@ -1,0 +1,15 @@
+[package]
+name = "artifacttrace-workspace"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+artifacttrace-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+tokio.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+uuid.workspace = true

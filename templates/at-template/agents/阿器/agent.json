@@ -1,0 +1,45 @@
+{
+  "id": "阿器",
+  "name": "阿器",
+  "description": "一个可以操作浏览器的智能体",
+  "avatar": "🧑‍🔧",
+  "tool_permissions": {
+    "mode": "whitelist",
+    "allowed": [
+      "apply_patch",
+      "glob",
+      "list_dir",
+      "move_file",
+      "localweb_browser_click",
+      "localweb_browser_close",
+      "localweb_browser_console_messages",
+      "localweb_browser_drag",
+      "localweb_browser_evaluate",
+      "localweb_browser_file_upload",
+      "localweb_browser_fill_form",
+      "localweb_browser_handle_dialog",
+      "localweb_browser_hover",
+      "localweb_browser_navigate",
+      "localweb_browser_navigate_back",
+      "localweb_browser_network_requests",
+      "localweb_browser_press_key",
+      "localweb_browser_resize",
+      "localweb_browser_run_code",
+      "localweb_browser_select_option",
+      "localweb_browser_snapshot",
+      "localweb_browser_tabs",
+      "localweb_browser_take_screenshot",
+      "localweb_browser_type",
+      "localweb_browser_wait_for",
+      "copy_file",
+      "read_file",
+      "write_file",
+      "search_file",
+      "http"
+    ],
+    "denied": []
+  },
+  "metadata": {
+    "version": "1.0.0"
+  }
+}

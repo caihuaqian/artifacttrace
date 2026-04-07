@@ -1,0 +1,21 @@
+[package]
+name = "artifacttrace-indexer"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+artifacttrace-core.workspace = true
+artifacttrace-workspace.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+# SQLite
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+# Directory walking
+walkdir.workspace = true
