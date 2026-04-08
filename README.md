@@ -219,7 +219,7 @@ Starting ArtifactTrace WebSocket API server at 127.0.0.1:9090/ws
 ```bash
 # 健康检查
 curl http://127.0.0.1:9090/health
-# 返回：{"service":"artifacttrace-api","status":"ok","version":"0.2.0"}
+# 返回：{"service":"artifacttrace-api","status":"ok","version":"0.3.0"}
 
 # 测试 WebSocket API（需要 wscat 或类似工具）
 # 安装：npm install -g wscat
@@ -433,6 +433,27 @@ ArtifactTrace 支持 MCP (Model Context Protocol) 服务器扩展工具能力。
 - 查看服务日志获取详细错误信息
 
 ## Changelog
+
+### v0.3.0 (2026-04-08)
+
+**流式进度优化**
+- 新增 `tool_call_chunk` 事件类型，实时显示工具调用构造进度
+- 前端显示 "🔧 正在构造 tool_name..." 进度提示
+- 修复 LLM 流式响应时显示空消息气泡的问题
+
+**Tool Call ID 优化**
+- 使用 UUID 作为 `tool_call_id`，避免重复 ID 导致的进度消息重复
+
+**LLM 流式修复**
+- 修复 OpenAI 流式调用超时错误（移除 total timeout，保留 connect_timeout）
+- 增强大文件场景下的上下文管理，避免溢出问题
+
+**前端改进**
+- Task 列表页改进浏览体验
+- 编辑器多标签页优化
+- 文件树交互改进
+
+---
 
 ### v0.2.0 (2026-04-07)
 
