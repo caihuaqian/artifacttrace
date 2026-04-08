@@ -48,6 +48,10 @@ workspace/tasks/*/outputs/
 workspace/tasks/*/.at/
 workspace/agents/*/run/
 workspace/trace/
+tasks
 
 # Claude Code plans (local)
 .claude/plans/
+
+# agents
+agents
