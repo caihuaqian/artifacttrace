@@ -25,6 +25,8 @@ pub enum TraceEventType {
 
     // 流式事件（不持久化，只推送）
     ModelCallChunk,
+    /// Tool call 参数流式接收进度
+    ToolCallChunk,
 
     // 文件变化事件（不持久化，用于前端刷新）
     FileChanged,
@@ -35,6 +37,7 @@ impl TraceEventType {
     pub fn should_persist(&self) -> bool {
         !matches!(self,
             TraceEventType::ModelCallChunk |
+            TraceEventType::ToolCallChunk |
             TraceEventType::FileChanged |
             TraceEventType::RunQueued |
             TraceEventType::RunDequeued

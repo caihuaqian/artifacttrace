@@ -15,6 +15,7 @@ export interface Task {
   updated_at: string;
   total_input_tokens?: number;
   total_output_tokens?: number;
+  marked_status?: 'completed' | 'in_progress';
 }
 
 export interface Agent {
@@ -79,6 +80,28 @@ export async function tasksGet(taskId: string): Promise<Task> {
   throw new Error('Invalid response');
 }
 
+/// Update task properties (e.g., marked_status)
+export interface TasksUpdateParams {
+  task_id: string;
+  marked_status?: 'completed' | 'in_progress' | null;
+  title?: string;
+}
+
+export interface TasksUpdateResult {
+  task_id: string;
+  marked_status?: string;
+  marked_at?: string;
+  updated?: boolean;
+}
+
+export async function tasksUpdate(params: TasksUpdateParams): Promise<TasksUpdateResult> {
+  const response: WsMessage = await getWsClient().send('tasks.update', params);
+  if (response.payload && typeof response.payload === 'object') {
+    return response.payload as TasksUpdateResult;
+  }
+  throw new Error('Invalid response');
+}
+
 // ============================================================================
 // Task Browse API (文件浏览)
 // ============================================================================
@@ -89,7 +112,7 @@ export interface BrowseItem {
   path: string;
   ext?: string;
   size?: number;
-  is_artifact?: boolean;  // NEW: artifact status
+  is_artifact?: boolean;
 }
 
 export interface BrowseResult {
@@ -108,50 +131,79 @@ export async function tasksBrowse(taskId: string, path?: string): Promise<Browse
   throw new Error('Invalid response');
 }
 
-/// Read file content from task directory
-export interface TasksReadFileResult {
-  task_id: string;
-  path: string;
-  content: string;
-}
+// ============================================================================
+// File API (HTTP) - 文件读写
+// ============================================================================
 
-export async function tasksReadFile(taskId: string, path: string): Promise<TasksReadFileResult> {
-  const response: WsMessage = await getWsClient().send('tasks.read_file', { task_id: taskId, path });
-  if (response.payload && typeof response.payload === 'object') {
-    return response.payload as TasksReadFileResult;
+/// 读取文件内容
+export async function fileRead(taskId: string, path: string): Promise<string> {
+  const response = await fetch(`/api/files/${taskId}/${path}`);
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({ message: response.statusText }));
+    throw new Error(error.message || `Failed to read file: ${response.statusText}`);
   }
-  throw new Error('Invalid response');
+  return response.text();
 }
 
-/// Write file content to task directory
-export interface TasksWriteFileResult {
-  task_id: string;
-  path: string;
-  written: boolean;
-  size: number;
-}
-
-export async function tasksWriteFile(taskId: string, path: string, content: string): Promise<TasksWriteFileResult> {
-  const response: WsMessage = await getWsClient().send('tasks.write_file', { task_id: taskId, path, content });
-  if (response.payload && typeof response.payload === 'object') {
-    return response.payload as TasksWriteFileResult;
+/// 写入文件内容
+export async function fileWrite(taskId: string, path: string, content: string): Promise<{ success: boolean; size: number }> {
+  const response = await fetch(`/api/files/${taskId}/${path}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: content,
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({ message: response.statusText }));
+    throw new Error(error.message || `Failed to write file: ${response.statusText}`);
   }
-  throw new Error('Invalid response');
+  const result = await response.json();
+  return { success: result.success, size: result.size };
 }
 
-/// Delete file from task directory
-export interface TasksDeleteFileResult {
-  task_id: string;
-  path: string;
-  deleted: boolean;
+/// 带进度的写入
+export async function fileWriteWithProgress(
+  taskId: string,
+  path: string,
+  content: string,
+  onProgress?: (loaded: number, total: number) => void
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', `/api/files/${taskId}/${path}`);
+    xhr.setRequestHeader('Content-Type', 'application/json');
+    xhr.upload.onprogress = (e) => {
+      if (onProgress && e.lengthComputable) onProgress(e.loaded, e.total);
+    };
+    xhr.onload = () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(xhr.statusText));
+    xhr.onerror = () => reject(new Error('Network error'));
+    xhr.send(content);
+  });
 }
 
-export async function tasksDeleteFile(taskId: string, path: string): Promise<TasksDeleteFileResult> {
-  const response: WsMessage = await getWsClient().send('tasks.delete_file', { task_id: taskId, path });
-  if (response.payload && typeof response.payload === 'object') {
-    return response.payload as TasksDeleteFileResult;
+/// 删除文件
+export async function fileDelete(taskId: string, path: string): Promise<{ success: boolean }> {
+  const response = await fetch(`/api/files/${taskId}/${path}`, {
+    method: 'DELETE',
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({ message: response.statusText }));
+    throw new Error(error.message || `Failed to delete file: ${response.statusText}`);
   }
-  throw new Error('Invalid response');
+  const result = await response.json();
+  return { success: result.success };
+}
+
+/// 获取文件元信息
+export async function fileInfo(taskId: string, path: string): Promise<{ size: number; type: string; lastModified: string }> {
+  const response = await fetch(`/api/files/${taskId}/${path}`, { method: 'HEAD' });
+  if (!response.ok) {
+    throw new Error(`Failed to get file info: ${response.statusText}`);
+  }
+  return {
+    size: parseInt(response.headers.get('Content-Length') || '0', 10),
+    type: response.headers.get('Content-Type') || 'application/octet-stream',
+    lastModified: response.headers.get('Last-Modified') || '',
+  };
 }
 
 /// Subscribe to all events for a task (all agents)
@@ -168,6 +220,34 @@ export async function tasksSubscribe(taskId: string): Promise<TasksSubscribeResu
   const response: WsMessage = await getWsClient().send('tasks.subscribe', { task_id: taskId });
   if (response.payload && typeof response.payload === 'object') {
     return response.payload as TasksSubscribeResult;
+  }
+  throw new Error('Invalid response');
+}
+
+/// Export prompt context
+export interface ExportPromptParams {
+  task_id: string;
+  agent_id?: string;
+  focused_file?: string;
+  selection?: {
+    text: string;
+    start_line: number;
+    end_line: number;
+    byte_offset: number;
+    byte_count: number;
+  };
+  history_limit?: number;
+}
+
+export interface ExportPromptResult {
+  markdown: string;
+  bytes: number;
+}
+
+export async function tasksExportPrompt(params: ExportPromptParams): Promise<ExportPromptResult> {
+  const response: WsMessage = await getWsClient().send('tasks.export_prompt', params);
+  if (response.payload && typeof response.payload === 'object') {
+    return response.payload as ExportPromptResult;
   }
   throw new Error('Invalid response');
 }
@@ -271,6 +351,8 @@ export interface RunStartContext {
     text: string;
     start_line: number;
     end_line: number;
+    byte_offset: number;
+    byte_count: number;
   };
 }
 
@@ -928,6 +1010,8 @@ export async function estimateTokens(
       text: string;
       start_line: number;
       end_line: number;
+      byte_offset: number;
+      byte_count: number;
     };
   },
   historyMode?: string

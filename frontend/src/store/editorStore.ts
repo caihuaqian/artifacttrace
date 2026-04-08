@@ -376,6 +376,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
 
     // Create new tab
+    // If initialContent is provided, set loadedAt to now (skip loading)
+    // Otherwise, set loadedAt to 0 (trigger loading in EditorArea)
+    const hasInitialContent = initialContent !== undefined;
     const newTab: Tab = {
       fileId,
       fileName: file.name,
@@ -384,13 +387,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       isUnsaved: false,
       isActive: true,
       isExternallyModified: false,
-      loadedAt: Date.now(),
+      loadedAt: hasInitialContent ? Date.now() : 0,
     };
 
     const newTabs = [...tabs.map(t => ({ ...t, isActive: false })), newTab];
 
-    // If initial content provided, set it
-    if (initialContent !== undefined) {
+    // Set content if initialContent provided
+    if (hasInitialContent) {
       set({
         tabs: newTabs,
         activeTabId: fileId,

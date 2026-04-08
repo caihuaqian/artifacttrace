@@ -453,8 +453,20 @@ impl AgenticLoop {
                                     }).to_string());
                                 }
                                 LlmStreamChunk::ToolCallDelta { id, name, arguments_delta } => {
-                                    if !id.is_empty() && id != current_tool_id {
-                                        if !current_tool_id.is_empty() {
+                                    // Tool call id management:
+                                    // - LLM returns an id (like "functions.write_file:2") for the first delta of each tool
+                                    // - Subsequent deltas have empty id (continuation)
+                                    // - We generate a UUID for each new tool call to ensure uniqueness
+                                    // - Map LLM's id to our UUID for tracking continuation deltas
+
+                                    if !id.is_empty() {
+                                        // LLM sent a new id - this is either a new tool call or the first delta
+                                        // Generate a new UUID for this tool call
+                                        let new_uuid = uuid::Uuid::new_v4().to_string();
+                                        tracing::debug!("New tool call started: llm_id={}, uuid={}", id, new_uuid);
+
+                                        // Save the previous tool call if exists
+                                        if !current_tool_id.is_empty() && !current_tool_name.is_empty() {
                                             let args: serde_json::Value =
                                                 serde_json::from_str(&current_tool_args).unwrap_or(serde_json::Value::Null);
                                             accumulated_tool_calls.push(ToolCallRequest {
@@ -463,12 +475,32 @@ impl AgenticLoop {
                                                 arguments: args,
                                             });
                                         }
-                                        current_tool_id = id.clone();
+
+                                        // Start new tool call with UUID
+                                        current_tool_id = new_uuid;
                                         current_tool_name = String::new();
                                         current_tool_args = String::new();
                                     }
+                                    // If id is empty, this is a continuation of current_tool_id
+
                                     if !name.is_empty() { current_tool_name = name.clone(); }
                                     current_tool_args.push_str(&arguments_delta);
+
+                                    // Emit tool_call_chunk event for frontend progress display
+                                    // Use UUID as tool_call_id for uniqueness
+                                    let effective_tool_id = if current_tool_id.is_empty() {
+                                        // Fallback: generate a UUID based on tool name (shouldn't happen normally)
+                                        format!("tool-{}", current_tool_name)
+                                    } else {
+                                        current_tool_id.clone()
+                                    };
+                                    self.emit_event("tool_call_chunk", &serde_json::json!({
+                                        "run_id": ctx.run_id,
+                                        "tool_call_id": effective_tool_id,
+                                        "tool_name": current_tool_name,
+                                        "arguments_delta": arguments_delta,
+                                        "arguments_length": current_tool_args.len()
+                                    }).to_string());
                                 }
                                 LlmStreamChunk::Done { response } => {
                                     if !current_tool_id.is_empty() && !accumulated_tool_calls.iter().any(|t| t.id == current_tool_id) {

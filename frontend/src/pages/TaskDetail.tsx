@@ -11,7 +11,7 @@
 import { useEffect, useState, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Panel, Group, Separator } from 'react-resizable-panels';
-import { tasksList, agentsList, subscribeRunEvents, tasksSubscribe, artifactsList, tasksReadFile } from '../services/api';
+import { tasksList, agentsList, subscribeRunEvents, tasksSubscribe, artifactsList, fileRead } from '../services/api';
 import { connectWs } from '../services/ws';
 import type { Task, Agent } from '../services/api';
 import type { WsMessage } from '../services/ws';
@@ -372,10 +372,10 @@ export default function TaskDetailPage() {
 
         if (matchingTab) {
           console.log('[TaskDetail] Reloading open file:', matchingTab.filePath);
-          // Reload the file content using tasksReadFile
-          tasksReadFile(task.id, matchingTab.filePath)
-            .then((result) => {
-              reloadTab(matchingTab.fileId, result.content);
+          // Reload the file content using fileRead
+          fileRead(task.id, matchingTab.filePath)
+            .then((content) => {
+              reloadTab(matchingTab.fileId, content);
               console.log('[TaskDetail] File reloaded successfully');
             })
             .catch((e) => {
@@ -474,9 +474,9 @@ export default function TaskDetailPage() {
   }
 
   // File selection state
-  const [currentSelection, setCurrentSelection] = useState<{ text: string; startLine: number; endLine: number } | null>(null);
+  const [currentSelection, setCurrentSelection] = useState<{ text: string; startLine: number; endLine: number; byteOffset: number; byteCount: number } | null>(null);
 
-  function handleSelectionChange(selection: { text: string; startLine: number; endLine: number } | null) {
+  function handleSelectionChange(selection: { text: string; startLine: number; endLine: number; byteOffset: number; byteCount: number } | null) {
     setCurrentSelection(selection);
   }
 

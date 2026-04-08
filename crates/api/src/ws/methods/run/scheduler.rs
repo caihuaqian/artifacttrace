@@ -170,6 +170,8 @@ async fn execute_run_worker(
                 text: s.text.clone(),
                 start_line: s.start_line,
                 end_line: s.end_line,
+                byte_offset: s.byte_offset,
+                byte_count: s.byte_count,
             }),
         };
         prompt_builder = prompt_builder.with_ui_context(ui_context);
@@ -361,6 +363,8 @@ async fn execute_run_worker(
                                 text: s.text.clone(),
                                 start_line: s.start_line,
                                 end_line: s.end_line,
+                                byte_offset: s.byte_offset,
+                                byte_count: s.byte_count,
                             }),
                         };
                         retry_prompt_builder = retry_prompt_builder.with_ui_context(ui_context);
@@ -729,6 +733,15 @@ fn parse_executor_event(
         "model_call_chunk" => {
             let content = json.get("content").and_then(|v| v.as_str()).unwrap_or_default();
             Some(TraceEvent::model_call_chunk_with_context(run_id, agent_id, task_id, content))
+        }
+        "tool_call_chunk" => {
+            // Tool call streaming progress - not persisted, only pushed to frontend
+            let tool_call_id = json.get("tool_call_id").and_then(|v| v.as_str()).unwrap_or_default();
+            let tool_name = json.get("tool_name").and_then(|v| v.as_str()).unwrap_or_default();
+            let arguments_delta = json.get("arguments_delta").and_then(|v| v.as_str()).unwrap_or_default();
+            let arguments_length = json.get("arguments_length").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+
+            Some(TraceEvent::tool_call_chunk(run_id, tool_call_id, tool_name, arguments_delta, arguments_length))
         }
         "tool_call_started" => {
             let step_id = json.get("step_id").and_then(|v| v.as_str());

@@ -6,8 +6,11 @@ use crate::run_registry::{get_run_registry, TaskMessage};
 use crate::history::get_history_manager;
 use crate::ws::methods::artifact::is_artifact_file;
 use crate::ws::handler::SubscriptionTracker;
+use crate::ws::methods::run::utils;
 use artifacttrace_core::Task;
+use artifacttrace_executor::runner::{PromptBuilder, UiContext, TextSelection};
 use artifacttrace_indexer::ArtifactStore;
+use artifacttrace_workspace::{get_task_status_manager, MarkedStatus};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 
@@ -25,12 +28,11 @@ pub async fn handle_tasks(msg: &ClientMessage, event_tx: &mpsc::Sender<TaskMessa
         MSG_TASKS_CREATE => handle_tasks_create(msg),
         MSG_TASKS_GET => handle_tasks_get(msg),
         MSG_TASKS_BROWSE => handle_tasks_browse(msg).await,
-        MSG_TASKS_READ_FILE => handle_tasks_read_file(msg),
-        MSG_TASKS_WRITE_FILE => handle_tasks_write_file(msg).await,
         MSG_TASKS_DELETE_FILE => handle_tasks_delete_file(msg),
         MSG_TASKS_SUBSCRIBE => handle_tasks_subscribe(msg, event_tx, subscription_tracker).await,
         MSG_TASKS_UPDATE => handle_tasks_update(msg),
         MSG_TASKS_DELETE => handle_tasks_delete(msg),
+        MSG_TASKS_EXPORT_PROMPT => handle_tasks_export_prompt(msg).await,
         _ => ServerMessage::error_str(&msg.msg_type, msg.id.clone(), ErrorCode::MethodNotFound.as_str(), "Unknown task method"),
     }
 }
@@ -49,6 +51,10 @@ fn handle_tasks_list(msg: &ClientMessage) -> ServerMessage {
     // 获取 store 用于查询 token 统计
     let store = get_store().ok();
 
+    // 获取任务标注状态
+    let status_manager = get_task_status_manager(&workspace_root);
+    let marked_statuses = status_manager.get_all_statuses();
+
     let mut tasks = Vec::new();
 
     // 扫描 tasks 目录
@@ -65,7 +71,15 @@ fn handle_tasks_list(msg: &ClientMessage) -> ServerMessage {
                         (0, 0)
                     };
 
-                    tasks.push(task_to_json_with_tokens(&task, input_tokens, output_tokens));
+                    // 获取标注状态
+                    let marked_status = marked_statuses.get(&task.id).map(|s| {
+                        match s {
+                            MarkedStatus::Completed => "completed",
+                            MarkedStatus::InProgress => "in_progress",
+                        }
+                    });
+
+                    tasks.push(task_to_json_with_tokens_and_status(&task, input_tokens, output_tokens, marked_status));
                 }
             }
         }
@@ -242,100 +256,6 @@ async fn handle_tasks_browse(msg: &ClientMessage) -> ServerMessage {
     }
 }
 
-/// tasks.read_file - 读取 Task 目录中的文件内容
-fn handle_tasks_read_file(msg: &ClientMessage) -> ServerMessage {
-    let params: Result<TasksReadFileParams, _> = msg.parse_payload();
-
-    match params {
-        Ok(p) => {
-            let workspace_root = get_workspace_root();
-            let task_path = workspace_root.join("tasks").join(&p.task_id);
-
-            if !task_path.exists() || !task_path.is_dir() {
-                return ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::TaskNotFound, &format!("Task {} not found", p.task_id));
-            }
-
-            // 安全检查：防止路径遍历攻击
-            let file_path = p.path.trim();
-            if file_path.contains("..") || file_path.starts_with('/') {
-                return ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::InvalidParams, "Invalid path: path traversal not allowed");
-            }
-
-            let full_path = task_path.join(file_path);
-
-            // 检查文件是否存在且是文件（不是目录）
-            if !full_path.exists() {
-                return ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::InvalidParams, &format!("File not found: {}", p.path));
-            }
-
-            if !full_path.is_file() {
-                return ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::InvalidParams, &format!("Path is not a file: {}", p.path));
-            }
-
-            // 读取文件内容
-            match std::fs::read_to_string(&full_path) {
-                Ok(content) => ServerMessage::success(&msg.msg_type, msg.id.clone(), serde_json::json!({
-                    "task_id": p.task_id,
-                    "path": p.path,
-                    "content": content
-                })),
-                Err(e) => ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::InternalError, &format!("Failed to read file: {}", e)),
-            }
-        }
-        Err(_) => ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::InvalidParams, "Invalid parameters. Required: task_id, path"),
-    }
-}
-
-/// tasks.write_file - 写入文件内容到 Task 目录
-async fn handle_tasks_write_file(msg: &ClientMessage) -> ServerMessage {
-    let params: Result<TasksWriteFileParams, _> = msg.parse_payload();
-
-    match params {
-        Ok(p) => {
-            let workspace_root = get_workspace_root();
-            let task_path = workspace_root.join("tasks").join(&p.task_id);
-
-            if !task_path.exists() || !task_path.is_dir() {
-                return ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::TaskNotFound, &format!("Task {} not found", p.task_id));
-            }
-
-            // 安全检查：防止路径遍历攻击
-            let file_path = p.path.trim();
-            if file_path.contains("..") || file_path.starts_with('/') {
-                return ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::InvalidParams, "Invalid path: path traversal not allowed");
-            }
-
-            // 检查是否是 artifact 文件（不允许覆盖）
-            if is_artifact_file(&p.task_id, &p.path).await {
-                return ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::InvalidParams, "Cannot overwrite artifact file. Artifacts are protected.");
-            }
-
-            let full_path = task_path.join(file_path);
-
-            // 确保父目录存在
-            if let Some(parent) = full_path.parent() {
-                if !parent.exists() {
-                    if let Err(e) = std::fs::create_dir_all(parent) {
-                        return ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::InternalError, &format!("Failed to create parent directory: {}", e));
-                    }
-                }
-            }
-
-            // 写入文件内容
-            match std::fs::write(&full_path, &p.content) {
-                Ok(_) => ServerMessage::success(&msg.msg_type, msg.id.clone(), serde_json::json!({
-                    "task_id": p.task_id,
-                    "path": p.path,
-                    "written": true,
-                    "size": p.content.len()
-                })),
-                Err(e) => ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::InternalError, &format!("Failed to write file: {}", e)),
-            }
-        }
-        Err(_) => ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::InvalidParams, "Invalid parameters. Required: task_id, path, content"),
-    }
-}
-
 /// tasks.delete_file - 删除 Task 目录中的文件
 fn handle_tasks_delete_file(msg: &ClientMessage) -> ServerMessage {
     let params: Result<TasksDeleteFileParams, _> = msg.parse_payload();
@@ -485,14 +405,158 @@ async fn handle_tasks_subscribe(msg: &ClientMessage, event_tx: &mpsc::Sender<Tas
     }
 }
 
-/// tasks.update - 更新 Task (暂不实现)
+/// tasks.update - 更新 Task 属性（如标注状态）
 fn handle_tasks_update(msg: &ClientMessage) -> ServerMessage {
-    ServerMessage::error_str(&msg.msg_type, msg.id.clone(), ErrorCode::MethodNotFound.as_str(), "tasks.update not implemented yet")
+    let params: Result<TasksUpdateParams, _> = msg.parse_payload();
+
+    match params {
+        Ok(p) => {
+            let workspace_root = get_workspace_root();
+
+            // 验证 task 存在
+            let task_path = workspace_root.join("tasks").join(&p.task_id);
+            if !task_path.exists() {
+                return ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::TaskNotFound, &format!("Task {} not found", p.task_id));
+            }
+
+            // 处理 marked_status 更新
+            if let Some(marked_status) = &p.marked_status {
+                let status_manager = get_task_status_manager(&workspace_root);
+
+                let status = match marked_status.as_str() {
+                    "completed" => MarkedStatus::Completed,
+                    "in_progress" => MarkedStatus::InProgress,
+                    _ => return ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::InvalidParams, "Invalid marked_status. Must be 'completed' or 'in_progress'"),
+                };
+
+                match status_manager.mark_status(&p.task_id, status.clone()) {
+                    Ok(record) => {
+                        return ServerMessage::success(&msg.msg_type, msg.id.clone(), serde_json::json!({
+                            "task_id": p.task_id,
+                            "marked_status": marked_status,
+                            "marked_at": record.marked_at
+                        }));
+                    }
+                    Err(e) => {
+                        return ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::InternalError, &e);
+                    }
+                }
+            }
+
+            // 未来可扩展 title 等其他字段的更新
+
+            ServerMessage::success(&msg.msg_type, msg.id.clone(), serde_json::json!({
+                "task_id": p.task_id,
+                "updated": true
+            }))
+        }
+        Err(_) => ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::InvalidParams, "Invalid parameters. Required: task_id"),
+    }
 }
 
 /// tasks.delete - 删除 Task (暂不实现)
 fn handle_tasks_delete(msg: &ClientMessage) -> ServerMessage {
     ServerMessage::error_str(&msg.msg_type, msg.id.clone(), ErrorCode::MethodNotFound.as_str(), "tasks.delete not implemented yet")
+}
+
+/// tasks.export_prompt - 导出提示词
+async fn handle_tasks_export_prompt(msg: &ClientMessage) -> ServerMessage {
+    let params: Result<TasksExportPromptParams, _> = msg.parse_payload();
+
+    match params {
+        Ok(p) => {
+            let workspace_root = get_workspace_root();
+            let task_path = workspace_root.join("tasks").join(&p.task_id);
+
+            if !task_path.exists() {
+                return ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::TaskNotFound, &format!("Task {} not found", p.task_id));
+            }
+
+            let mut markdown = String::new();
+
+            // Header
+            let now = chrono::Local::now();
+            markdown.push_str(&format!("# Task Context Export\n\n"));
+            markdown.push_str(&format!("**Task ID**: {}\n", p.task_id));
+            if let Some(ref agent_id) = p.agent_id {
+                markdown.push_str(&format!("**Agent**: {}\n", agent_id));
+            }
+            markdown.push_str(&format!("**Exported at**: {}\n\n", now.format("%Y-%m-%d %H:%M:%S %Z")));
+            markdown.push_str("---\n\n");
+
+            // 1. History Summary
+            let history_manager = get_history_manager();
+            if let Some(summary) = history_manager.get_summary(&p.task_id).await {
+                markdown.push_str("## History Summary\n\n");
+                markdown.push_str(&summary);
+                markdown.push_str("\n\n---\n\n");
+            }
+
+            // 2. History Messages
+            let history_messages = if let Some(ref agent_id) = p.agent_id {
+                // Agent mode
+                let agent_run_dir = workspace_root.join("agents").join(agent_id).join("run");
+                utils::load_agent_history_messages(&agent_run_dir, agent_id, 10)
+            } else {
+                // Task mode - use .at/run directory
+                let at_run_dir = task_path.join(".at/run");
+                utils::load_history_messages(&at_run_dir, &p.task_id, "", p.history_limit, false, None)
+            };
+
+            if !history_messages.is_empty() {
+                markdown.push_str("## Conversation History\n\n");
+                for msg in &history_messages {
+                    let role = match msg.role.as_str() {
+                        "user" => "User",
+                        "assistant" => "Assistant",
+                        "system" => "System",
+                        _ => &msg.role,
+                    };
+                    if let Some(content) = &msg.content {
+                        markdown.push_str(&format!("### {}\n", role));
+                        markdown.push_str(content);
+                        markdown.push_str("\n\n");
+                    }
+                }
+                markdown.push_str("---\n\n");
+            }
+
+            // 3. Current Environment
+            let mut prompt_builder = PromptBuilder::new(Some(task_path.clone()), None)
+                .with_working_dir(task_path.clone());
+
+            // Build UI context
+            let ui_context = UiContext {
+                focused_file: p.focused_file.clone(),
+                selection: p.selection.as_ref().map(|s| TextSelection {
+                    text: s.text.clone(),
+                    start_line: s.start_line,
+                    end_line: s.end_line,
+                    byte_offset: s.byte_offset,
+                    byte_count: s.byte_count,
+                }),
+            };
+            prompt_builder = prompt_builder.with_ui_context(ui_context);
+
+            let environment_section = prompt_builder.build_layer4();
+            if !environment_section.is_empty() {
+                markdown.push_str("## Current Environment\n\n");
+                markdown.push_str(&environment_section);
+                markdown.push_str("\n\n");
+            }
+
+            // Footer
+            markdown.push_str("---\n\n*Exported from ArtifactTrace*\n");
+
+            let bytes = markdown.len();
+
+            ServerMessage::success(&msg.msg_type, msg.id.clone(), serde_json::json!({
+                "markdown": markdown,
+                "bytes": bytes
+            }))
+        }
+        Err(_) => ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::InvalidParams, "Invalid parameters. Required: task_id"),
+    }
 }
 
 /// Task 转 JSON
@@ -517,4 +581,23 @@ fn task_to_json_with_tokens(task: &Task, input_tokens: i64, output_tokens: i64) 
         "total_input_tokens": input_tokens,
         "total_output_tokens": output_tokens
     })
+}
+
+/// Task 转 JSON (包含 token 统计和标注状态)
+fn task_to_json_with_tokens_and_status(task: &Task, input_tokens: i64, output_tokens: i64, marked_status: Option<&str>) -> serde_json::Value {
+    let mut json = serde_json::json!({
+        "id": task.id,
+        "title": task.title,
+        "status": task.status,
+        "created_at": task.created_at.to_rfc3339(),
+        "updated_at": task.updated_at.to_rfc3339(),
+        "total_input_tokens": input_tokens,
+        "total_output_tokens": output_tokens
+    });
+
+    if let Some(status) = marked_status {
+        json["marked_status"] = serde_json::json!(status);
+    }
+
+    json
 }

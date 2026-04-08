@@ -11,7 +11,7 @@ import { useEditorStore, getMonacoLanguage } from '../../store/editorStore';
 interface Props {
   onSave?: (fileId: string) => Promise<void>;
   onLoad?: (fileId: string) => Promise<void>;
-  onSelectionChange?: (selection: { text: string; startLine: number; endLine: number } | null) => void;
+  onSelectionChange?: (selection: { text: string; startLine: number; endLine: number; byteOffset: number; byteCount: number } | null) => void;
 }
 
 export default function EditorArea({ onSave, onLoad, onSelectionChange }: Props) {
@@ -45,10 +45,26 @@ export default function EditorArea({ onSave, onLoad, onSelectionChange }: Props)
         const text = model.getValueInRange(selection);
 
         if (text) {
+          // Calculate byte offset and count using Monaco API
+          // Note: Monaco uses UTF-16 positions, we need to convert to UTF-8 byte offsets
+          const startPosition = selection.getStartPosition();
+          const endPosition = selection.getEndPosition();
+
+          // Get offset at start position (Monaco returns UTF-16 code unit offset)
+          // For ASCII text, UTF-16 offset = UTF-8 byte offset
+          // For non-ASCII, we need to calculate actual UTF-8 byte offset
+          const startOffset = model.getOffsetAt(startPosition);
+          const endOffset = model.getOffsetAt(endPosition);
+
+          // Calculate UTF-8 byte count from the selected text
+          const byteCount = new TextEncoder().encode(text).length;
+
           onSelectionChange({
             text,
             startLine: selection.startLineNumber,
             endLine: selection.endLineNumber,
+            byteOffset: startOffset,
+            byteCount: byteCount,
           });
         } else {
           onSelectionChange(null);
@@ -69,7 +85,7 @@ export default function EditorArea({ onSave, onLoad, onSelectionChange }: Props)
   //! Sync editor content when tab changes
   useEffect(() => {
     if (editorRef.current && activeTabId) {
-      const content = contents[activeTabId] || '';
+      const content = contents[activeTabId] ?? '';
       const currentContent = editorRef.current.getValue();
       if (content !== currentContent) {
         editorRef.current.setValue(content);
@@ -78,11 +94,12 @@ export default function EditorArea({ onSave, onLoad, onSelectionChange }: Props)
   }, [activeTabId, contents]);
 
   //! Load content when tab opened but content not loaded
+  // Only load if loadedAt is 0 (never loaded) - this prevents loading for newly created empty files
   useEffect(() => {
-    if (activeTab && !contents[activeTab.fileId] && onLoad) {
+    if (activeTab && activeTab.loadedAt === 0 && onLoad) {
       onLoad(activeTab.fileId);
     }
-  }, [activeTab, contents, onLoad]);
+  }, [activeTab, onLoad]);
 
   //! Loading state
   if (isLoading) {

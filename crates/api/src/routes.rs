@@ -72,10 +72,16 @@ pub fn create_app(frontend_path: Option<PathBuf>) -> App<impl actix_web::dev::Se
 >> {
     tracing::info!("Creating app with frontend_path: {:?}", frontend_path);
 
+    // 文件上传大小限制 (100MB)
+    let payload_config = web::PayloadConfig::default()
+        .limit(100 * 1024 * 1024);
+
     let app = App::new()
+        // 全局 Payload 配置
+        .app_data(payload_config)
         // 健康检查
         .service(health_check)
-        // Chrome 管理 API - 像 health_check 一样直接注册
+        // Chrome 管理 API
         .service(crate::chrome::chrome_detect)
         .service(crate::chrome::chrome_status)
         .service(crate::chrome::chrome_start)
@@ -83,6 +89,11 @@ pub fn create_app(frontend_path: Option<PathBuf>) -> App<impl actix_web::dev::Se
         .service(crate::chrome::playwright_status)
         // MCP 管理 API
         .service(crate::mcp::mcp_restart)
+        // 文件操作 API
+        .route("/api/files/{task_id}/{path:.*}", web::get().to(crate::http::read_file))
+        .route("/api/files/{task_id}/{path:.*}", web::put().to(crate::http::write_file))
+        .route("/api/files/{task_id}/{path:.*}", web::delete().to(crate::http::delete_file))
+        .route("/api/files/{task_id}/{path:.*}", web::head().to(crate::http::head_file))
         // WebSocket 入口
         .route("/ws", actix_web::web::get().to(ws::ws_index));
 

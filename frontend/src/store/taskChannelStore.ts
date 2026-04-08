@@ -629,6 +629,7 @@ export const useTaskChannelStore = create<TaskChannelStore>((set, get) => ({
 
       // Use handleRealtimeTraceEvent for streaming events
       case 'model_call_chunk':
+      case 'tool_call_chunk':
       case 'tool_call_started':
       case 'tool_call_completed':
       case 'tool_call_failed': {

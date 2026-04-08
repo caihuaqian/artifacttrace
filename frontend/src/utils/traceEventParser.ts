@@ -287,6 +287,94 @@ export function handleRealtimeTraceEvent(
       break;
     }
 
+    case 'tool_call_chunk': {
+      // Streaming tool call chunk - show progress in placeholder or progress message
+      console.log('[handleRealtimeTraceEvent] tool_call_chunk received');
+
+      if (event.content) {
+        try {
+          const chunkData = JSON.parse(event.content);
+          const toolName = chunkData.tool_name || 'tool';
+          const toolCallId = chunkData.tool_call_id || 'default';
+          const argsLength = chunkData.arguments_length || 0;
+
+          // 使用 tool_call_id 作为进度消息的唯一标识（每个工具调用一个进度）
+          const progressId = `tool-progress-${event.run_id}-${toolCallId}`;
+          const placeholderId = `stream-${event.run_id}`;
+
+          // 占位符内容列表
+          const placeholderTexts = ['...', '正在处理...', '正在思考...'];
+
+          // 首先查找是否有该工具的专门进度消息
+          const progressIdx = messages.findIndex(m => m.id === progressId);
+          if (progressIdx >= 0) {
+            // 更新现有进度消息
+            const updated = [...messages];
+            updated[progressIdx] = {
+              ...updated[progressIdx],
+              content: `🔧 正在构造 ${toolName}... (${argsLength} 字节)`,
+            };
+            console.log('[handleRealtimeTraceEvent] tool_call_chunk updated progress:', toolName, argsLength);
+            return updated;
+          }
+
+          // 查找 placeholder
+          const placeholderIdx = messages.findIndex(m => m.id === placeholderId);
+          if (placeholderIdx >= 0) {
+            const updated = [...messages];
+            const currentContent = updated[placeholderIdx].content || '';
+
+            // 如果当前内容是占位符文本或空的，更新为进度显示
+            if (placeholderTexts.includes(currentContent) || currentContent === '') {
+              updated[placeholderIdx] = {
+                ...updated[placeholderIdx],
+                // 更改 id 为 progressId，这样后续更新会找到这个消息
+                id: progressId,
+                content: `🔧 正在构造 ${toolName}... (${argsLength} 字节)`,
+              };
+              console.log('[handleRealtimeTraceEvent] tool_call_chunk set placeholder to progress:', toolName, argsLength);
+              return updated;
+            } else {
+              // placeholder 已经有实际文本内容，创建一个独立的进度消息
+              // 插入到 placeholder 之前
+              const progressMessage: ChatMessage = {
+                id: progressId,
+                role: 'assistant' as const,
+                content: `🔧 正在构造 ${toolName}... (${argsLength} 字节)`,
+                timestamp: event.timestamp,
+                runId: event.run_id,
+                agentId: agentInfo?.id,
+                agentName: agentInfo?.name,
+                agentAvatar: agentInfo?.avatar,
+              };
+              updated.splice(placeholderIdx, 0, progressMessage);
+              console.log('[handleRealtimeTraceEvent] tool_call_chunk created progress message before placeholder');
+              return updated;
+            }
+          } else {
+            // 没有找到 placeholder，创建一个新的显示进度
+            console.log('[handleRealtimeTraceEvent] tool_call_chunk: no placeholder, creating one');
+            return [
+              ...messages,
+              {
+                id: progressId,
+                role: 'assistant' as const,
+                content: `🔧 正在构造 ${toolName}... (${argsLength} 字节)`,
+                timestamp: event.timestamp,
+                runId: event.run_id,
+                agentId: agentInfo?.id,
+                agentName: agentInfo?.name,
+                agentAvatar: agentInfo?.avatar,
+              },
+            ];
+          }
+        } catch (e) {
+          console.error('[handleRealtimeTraceEvent] Failed to parse tool_call_chunk:', e);
+        }
+      }
+      break;
+    }
+
     case 'tool_call_started': {
       const toolName = event.tail?.algorithm?.algo_id || 'tool';
       const placeholderId = `stream-${event.run_id}`;

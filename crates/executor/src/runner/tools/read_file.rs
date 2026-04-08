@@ -35,7 +35,7 @@ impl Tool for ReadFileTool {
     }
 
     fn description(&self) -> &str {
-        "Read the contents of a file. Returns the file content as a string. Maximum file size is 1MB - use offset/limit for larger files."
+        "Read the contents of a file. Returns the file content as a string. Maximum file size is 1MB - use start_line/limit for larger files."
     }
 
     fn parameters_schema(&self) -> serde_json::Value {
@@ -46,14 +46,19 @@ impl Tool for ReadFileTool {
                     "type": "string",
                     "description": "Path to the file to read. Can be absolute or relative to workspace root."
                 },
-                "offset": {
+                "start_line": {
                     "type": "integer",
-                    "description": "Line number to start reading from (1-indexed, optional)",
+                    "description": "Starting line number (1-indexed). Default: 1.",
                     "minimum": 1
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "Maximum number of lines to read (optional)",
+                    "description": "Number of lines to read. Use with start_line.",
+                    "minimum": 1
+                },
+                "end_line": {
+                    "type": "integer",
+                    "description": "Ending line number (1-indexed, inclusive). Mutually exclusive with limit.",
                     "minimum": 1
                 }
             },
@@ -94,7 +99,7 @@ impl Tool for ReadFileTool {
 
         if metadata.len() > MAX_READ_SIZE {
             return Err(ToolError::ExecutionFailed(format!(
-                "File too large ({} bytes, max {} bytes). Use offset and limit parameters to read in chunks.",
+                "File too large ({} bytes, max {} bytes). Use start_line and limit parameters to read in chunks.",
                 metadata.len(),
                 MAX_READ_SIZE
             )));
@@ -111,32 +116,59 @@ impl Tool for ReadFileTool {
                 }
             })?;
 
-        // Handle offset and limit
-        let offset = optional_str(&params, "offset")
+        // Parse line mode parameters
+        let start_line = optional_str(&params, "start_line")
             .and_then(|s| s.parse::<usize>().ok())
-            .map(|n| if n > 0 { n - 1 } else { 0 })  // Convert to 0-indexed
-            .unwrap_or(0);
-
+            .unwrap_or(1);
         let limit = optional_str(&params, "limit")
             .and_then(|s| s.parse::<usize>().ok());
+        let end_line = optional_str(&params, "end_line")
+            .and_then(|s| s.parse::<usize>().ok());
+
+        // Legacy: support old "offset" parameter as start_line
+        let legacy_offset = optional_str(&params, "offset")
+            .and_then(|s| s.parse::<usize>().ok());
+        let start_line = if start_line == 1 && legacy_offset.is_some() {
+            legacy_offset.unwrap()
+        } else {
+            start_line
+        };
+
+        // Validate mutually exclusive limit/end_line
+        if limit.is_some() && end_line.is_some() {
+            return Err(ToolError::ExecutionFailed(
+                "Parameters 'limit' and 'end_line' are mutually exclusive. Use only one.".to_string()
+            ));
+        }
 
         let lines: Vec<&str> = content.lines().collect();
         let total_lines = lines.len();
 
-        // Apply offset/limit, or default line limit when file is large
-        let (result, truncated) = if offset > 0 || limit.is_some() {
-            // User explicitly specified offset/limit — respect exactly
-            let start_idx = offset.min(total_lines);
-            let end_idx = limit
-                .map(|l| (start_idx + l).min(total_lines))
-                .unwrap_or(total_lines);
-            (lines[start_idx..end_idx].join("\n"), false)
-        } else if total_lines > DEFAULT_MAX_LINES {
-            // No offset/limit specified and file exceeds default limit — auto-truncate
-            (lines[..DEFAULT_MAX_LINES].join("\n"), true)
+        // Convert 1-indexed start_line to 0-indexed
+        let start_idx = if start_line > 0 { start_line - 1 } else { 0 };
+        let start_idx = start_idx.min(total_lines);
+
+        // Calculate end index
+        let end_idx = if let Some(lim) = limit {
+            (start_idx + lim).min(total_lines)
+        } else if let Some(end) = end_line {
+            if end < start_line {
+                start_idx // Invalid: end before start, return empty
+            } else {
+                end.min(total_lines) // end_line is 1-indexed, so end works directly
+            }
         } else {
-            // Small file — return everything
-            (content, false)
+            total_lines
+        };
+
+        // Apply line-based reading
+        let (result, truncated) = if start_idx == 0 && end_idx == total_lines && total_lines > DEFAULT_MAX_LINES {
+            // No explicit range but file is large - auto-truncate
+            (lines[..DEFAULT_MAX_LINES].join("\n"), true)
+        } else if start_idx < total_lines {
+            (lines[start_idx..end_idx].join("\n"), false)
+        } else {
+            (String::new(), false)
         };
 
         let duration = start.elapsed();
@@ -149,9 +181,10 @@ impl Tool for ReadFileTool {
                     "content": result,
                     "lines": total_lines,
                     "shown_lines": shown_lines,
+                    "start_line": 1,
                     "truncated": true,
                     "hint": format!(
-                        "File has {} lines, showing first {}. Use offset and limit parameters to read other sections.",
+                        "File has {} lines, showing first {}. Use start_line and limit/end_line parameters to read other sections.",
                         total_lines, shown_lines
                     )
                 }),
@@ -162,7 +195,9 @@ impl Tool for ReadFileTool {
                 serde_json::json!({
                     "path": path_str,
                     "content": result,
-                    "lines": shown_lines
+                    "lines": total_lines,
+                    "shown_lines": shown_lines,
+                    "start_line": start_line
                 }),
                 duration,
             ))
@@ -208,7 +243,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_read_file_with_offset_and_limit() {
+    async fn test_read_file_with_start_line_and_limit() {
         let temp_dir = TempDir::new().unwrap();
         let file_path = temp_dir.path().join("test.txt");
         tokio::fs::write(&file_path, "Line 1\nLine 2\nLine 3\nLine 4\nLine 5").await.unwrap();
@@ -218,14 +253,82 @@ mod tests {
 
         let params = serde_json::json!({
             "path": "test.txt",
+            "start_line": 2,
+            "limit": 2
+        });
+
+        let result = tool.execute(params, &ctx).await.unwrap();
+        let content = result.result["content"].as_str().unwrap();
+        assert!(content.contains("Line 2"));
+        assert!(content.contains("Line 3"));
+        assert!(!content.contains("Line 1"));
+        assert!(!content.contains("Line 4"));
+    }
+
+    #[tokio::test]
+    async fn test_read_file_with_start_line_and_end_line() {
+        let temp_dir = TempDir::new().unwrap();
+        let file_path = temp_dir.path().join("test.txt");
+        tokio::fs::write(&file_path, "Line 1\nLine 2\nLine 3\nLine 4\nLine 5").await.unwrap();
+
+        let ctx = RunnerContext::new("run-1", "step-1", "agent-1", temp_dir.path().to_path_buf());
+        let tool = ReadFileTool::new();
+
+        let params = serde_json::json!({
+            "path": "test.txt",
+            "start_line": 2,
+            "end_line": 4
+        });
+
+        let result = tool.execute(params, &ctx).await.unwrap();
+        let content = result.result["content"].as_str().unwrap();
+        assert!(content.contains("Line 2"));
+        assert!(content.contains("Line 3"));
+        assert!(content.contains("Line 4"));
+        assert!(!content.contains("Line 1"));
+        assert!(!content.contains("Line 5"));
+    }
+
+    #[tokio::test]
+    async fn test_read_file_limit_and_end_line_mutually_exclusive() {
+        let temp_dir = TempDir::new().unwrap();
+        let file_path = temp_dir.path().join("test.txt");
+        tokio::fs::write(&file_path, "Line 1\nLine 2\nLine 3").await.unwrap();
+
+        let ctx = RunnerContext::new("run-1", "step-1", "agent-1", temp_dir.path().to_path_buf());
+        let tool = ReadFileTool::new();
+
+        let params = serde_json::json!({
+            "path": "test.txt",
+            "start_line": 1,
+            "limit": 2,
+            "end_line": 2
+        });
+
+        let result = tool.execute(params, &ctx).await;
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("mutually exclusive"));
+    }
+
+    #[tokio::test]
+    async fn test_read_file_legacy_offset_parameter() {
+        // Test backward compatibility: old "offset" parameter should still work as start_line
+        let temp_dir = TempDir::new().unwrap();
+        let file_path = temp_dir.path().join("test.txt");
+        tokio::fs::write(&file_path, "Line 1\nLine 2\nLine 3\nLine 4\nLine 5").await.unwrap();
+
+        let ctx = RunnerContext::new("run-1", "step-1", "agent-1", temp_dir.path().to_path_buf());
+        let tool = ReadFileTool::new();
+
+        // Old style: offset=2, limit=2 (meaning start from line 2, read 2 lines)
+        let params = serde_json::json!({
+            "path": "test.txt",
             "offset": 2,
             "limit": 2
         });
 
         let result = tool.execute(params, &ctx).await.unwrap();
         let content = result.result["content"].as_str().unwrap();
-        // offset=2 means start from line 2 (1-indexed becomes index 1 in 0-indexed)
-        // So we get lines 2 and 3
         assert!(content.contains("Line 2"));
         assert!(content.contains("Line 3"));
     }

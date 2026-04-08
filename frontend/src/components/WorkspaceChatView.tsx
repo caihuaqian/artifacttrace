@@ -31,7 +31,7 @@ interface WorkspaceChatViewProps {
   /// Selected file path (for context in TargetedInputBox)
   selectedFilePath?: string | null;
   /// Current text selection in editor (for context in TargetedInputBox)
-  currentSelection?: { text: string; startLine: number; endLine: number } | null;
+  currentSelection?: { text: string; startLine: number; endLine: number; byteOffset: number; byteCount: number } | null;
   /// Callback to toggle back to overview mode
   onToggleToOverview?: () => void;
 }

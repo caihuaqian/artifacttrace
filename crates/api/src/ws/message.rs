@@ -16,12 +16,11 @@ pub const MSG_TASKS_LIST: &str = "tasks.list";
 pub const MSG_TASKS_CREATE: &str = "tasks.create";
 pub const MSG_TASKS_GET: &str = "tasks.get";
 pub const MSG_TASKS_BROWSE: &str = "tasks.browse";
-pub const MSG_TASKS_READ_FILE: &str = "tasks.read_file";
-pub const MSG_TASKS_WRITE_FILE: &str = "tasks.write_file";
 pub const MSG_TASKS_DELETE_FILE: &str = "tasks.delete_file";
 pub const MSG_TASKS_SUBSCRIBE: &str = "tasks.subscribe";
 pub const MSG_TASKS_UPDATE: &str = "tasks.update";
 pub const MSG_TASKS_DELETE: &str = "tasks.delete";
+pub const MSG_TASKS_EXPORT_PROMPT: &str = "tasks.export_prompt";
 
 /// Agent 相关方法
 pub const MSG_AGENTS_LIST: &str = "agents.list";
@@ -330,6 +329,18 @@ pub struct TasksCreateParams {
     pub title: String,
 }
 
+/// tasks.update 参数 - 更新任务属性
+#[derive(Debug, Clone, Deserialize)]
+pub struct TasksUpdateParams {
+    pub task_id: String,
+    /// 用户标注状态 ("completed" | "in_progress" | null 清除)
+    #[serde(default)]
+    pub marked_status: Option<String>,
+    /// 任务标题（可选，未来扩展）
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
 /// tasks.get 参数
 #[derive(Debug, Clone, Deserialize)]
 pub struct TasksGetParams {
@@ -346,26 +357,6 @@ pub struct TasksBrowseParams {
     pub path: Option<String>,
 }
 
-/// tasks.read_file 参数 - 读取 Task 目录中的文件内容
-#[derive(Debug, Clone, Deserialize)]
-pub struct TasksReadFileParams {
-    /// Task ID
-    pub task_id: String,
-    /// 文件路径（相对于 task 目录）
-    pub path: String,
-}
-
-/// tasks.write_file 参数 - 写入文件内容到 Task 目录
-#[derive(Debug, Clone, Deserialize)]
-pub struct TasksWriteFileParams {
-    /// Task ID
-    pub task_id: String,
-    /// 文件路径（相对于 task 目录）
-    pub path: String,
-    /// 文件内容
-    pub content: String,
-}
-
 /// tasks.delete_file 参数 - 删除 Task 目录中的文件
 #[derive(Debug, Clone, Deserialize)]
 pub struct TasksDeleteFileParams {
@@ -380,6 +371,26 @@ pub struct TasksDeleteFileParams {
 pub struct TasksSubscribeParams {
     /// Task ID
     pub task_id: String,
+}
+
+/// tasks.export_prompt 参数 - 导出提示词
+#[derive(Debug, Clone, Deserialize)]
+pub struct TasksExportPromptParams {
+    /// Task ID
+    pub task_id: String,
+    /// Agent ID (用于获取历史)
+    pub agent_id: Option<String>,
+    /// 当前聚焦的文件路径
+    pub focused_file: Option<String>,
+    /// 选中的文本
+    pub selection: Option<artifacttrace_core::TextSelection>,
+    /// 历史消息限制
+    #[serde(default = "default_history_limit")]
+    pub history_limit: usize,
+}
+
+fn default_history_limit() -> usize {
+    20
 }
 
 /// runs.list 参数

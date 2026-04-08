@@ -15,8 +15,8 @@ import type { ActivityItem } from '../utils/activity';
 import { useTaskChannelStore } from '../store/taskChannelStore';
 import { useDefaultAgentStore } from '../store/defaultAgentStore';
 import type { Agent } from '../services/api';
-import { runsStart, estimateTokens } from '../services/api';
-import { Send, User, Loader2 } from './Icons';
+import { runsStart, estimateTokens, tasksExportPrompt } from '../services/api';
+import { Send, User, Loader2, Copy } from './Icons';
 
 // Token color based on count
 function getTokenColor(tokens: number): string {
@@ -56,7 +56,7 @@ interface TargetedInputBoxProps {
   /// Currently selected file path (for context)
   selectedFilePath?: string | null;
   /// Current text selection in editor (for context)
-  currentSelection?: { text: string; startLine: number; endLine: number } | null;
+  currentSelection?: { text: string; startLine: number; endLine: number; byteOffset: number; byteCount: number } | null;
   /// History mode for run context (default: 'workgroup')
   historyMode?: 'one_on_one' | 'workgroup';
 }
@@ -94,6 +94,7 @@ export function TargetedInputBox({
   const [isComposing, setIsComposing] = useState(false);  // IME composition state
   const [tokenEstimate, setTokenEstimate] = useState<TokenEstimate | null>(null);
   const [isEstimating, setIsEstimating] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const highlightItemRef = useRef<HTMLButtonElement>(null);
 
@@ -161,6 +162,8 @@ export function TargetedInputBox({
             text: currentSelection.text,
             start_line: currentSelection.startLine,
             end_line: currentSelection.endLine,
+            byte_offset: currentSelection.byteOffset,
+            byte_count: currentSelection.byteCount,
           } : undefined,
         };
 
@@ -246,6 +249,8 @@ export function TargetedInputBox({
             text: currentSelection.text,
             start_line: currentSelection.startLine,
             end_line: currentSelection.endLine,
+            byte_offset: currentSelection.byteOffset,
+            byte_count: currentSelection.byteCount,
           } : undefined,
         };
 
@@ -315,6 +320,38 @@ export function TargetedInputBox({
 
     if (startedRunIds.length > 0) {
       setSelectedRun(taskId, startedRunIds[0]);
+    }
+  }
+
+  // Export prompt to clipboard
+  async function handleExport() {
+    if (isExporting) return;
+
+    setIsExporting(true);
+    try {
+      const result = await tasksExportPrompt({
+        task_id: taskId,
+        agent_id: selectedAgent?.id,
+        focused_file: selectedFilePath || undefined,
+        selection: currentSelection ? {
+          text: currentSelection.text,
+          start_line: currentSelection.startLine,
+          end_line: currentSelection.endLine,
+          byte_offset: currentSelection.byteOffset,
+          byte_count: currentSelection.byteCount,
+        } : undefined,
+        history_limit: 20,
+      });
+
+      // Copy to clipboard
+      await navigator.clipboard.writeText(result.markdown);
+
+      // Show success feedback (could use a toast notification)
+      console.log(`Exported ${result.bytes} bytes to clipboard`);
+    } catch (e) {
+      console.error('Failed to export prompt:', e);
+    } finally {
+      setIsExporting(false);
     }
   }
 
@@ -448,8 +485,8 @@ export function TargetedInputBox({
           )}
         </div>
 
-        {/* Token estimate display */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
+        {/* Token estimate display and Export button */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
           {isEstimating ? (
             <span style={{ color: 'var(--text-tertiary)' }}>~...</span>
           ) : tokenEstimate && tokenEstimate.total_tokens > 0 && (
@@ -457,6 +494,32 @@ export function TargetedInputBox({
               ~{formatTokens(tokenEstimate.total_tokens)}
             </span>
           )}
+          <button
+            onClick={handleExport}
+            disabled={isExporting}
+            className="focus-ring"
+            style={{
+              padding: '2px 6px',
+              fontSize: 'var(--text-caption2)',
+              borderRadius: 'var(--radius-sm)',
+              border: '1px solid var(--separator)',
+              background: 'var(--bg-secondary)',
+              color: 'var(--text-secondary)',
+              cursor: isExporting ? 'wait' : 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 4,
+              opacity: isExporting ? 0.6 : 1,
+            }}
+            title="导出提示词到剪贴板"
+          >
+            {isExporting ? (
+              <Loader2 size={12} className="animate-spin" />
+            ) : (
+              <Copy size={12} />
+            )}
+            <span>Export</span>
+          </button>
         </div>
       </div>
 

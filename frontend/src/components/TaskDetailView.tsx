@@ -20,7 +20,7 @@ interface TaskDetailViewProps {
   /// Callback when file is saved
   onFileSaved?: () => void;
   /// Callback when selection changes in editor
-  onSelectionChange?: (selection: { text: string; startLine: number; endLine: number } | null) => void;
+  onSelectionChange?: (selection: { text: string; startLine: number; endLine: number; byteOffset: number; byteCount: number } | null) => void;
   /// 是否是 Artifact 文件
   isArtifact?: boolean;
   /// 打开 Artifact Trace 抽屉

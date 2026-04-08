@@ -6,14 +6,35 @@
 //! - 卡片网格展示任务
 //! - 前端分页
 //! - 点击卡片进入详情页
+//! - 任务完成状态标注（marked_status）
+//! - 筛选：全部/进行中/已完成
 
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { tasksList, tasksCreate, agentsList } from '../services/api';
+import { tasksList, tasksCreate, tasksUpdate, agentsList } from '../services/api';
 import { connectWs } from '../services/ws';
 import type { Task, Agent } from '../services/api';
 import { useTaskChannelStore } from '../store/taskChannelStore';
-import { FolderIcon, Plus, RefreshCw, Loader2, Search, ChevronLeft, ChevronRight } from '../components/Icons';
+import { FolderIcon, Plus, RefreshCw, Loader2, Search, ChevronLeft, ChevronRight, Check, ChevronDown } from '../components/Icons';
+
+/// Filter type
+type FilterType = 'all' | 'in_progress' | 'completed';
+
+/// Filter labels
+const FILTER_LABELS: Record<FilterType, string> = {
+  'all': '全部',
+  'in_progress': '进行中',
+  'completed': '已归档',
+};
+
+/// Parse filter from URL hash
+function parseFilterFromHash(): FilterType {
+  const hash = window.location.hash.slice(1); // Remove #
+  if (hash === 'filter=all') return 'all';
+  if (hash === 'filter=completed') return 'completed';
+  // Default to 'in_progress' (no hash or filter=in_progress)
+  return 'in_progress';
+}
 
 /// Status color mapping
 const STATUS_COLORS: Record<string, string> = {
@@ -49,36 +70,56 @@ function formatTokenUsage(input: number | undefined, output: number | undefined)
 }
 
 /// Task card component
-function TaskCard({ task, runningAgents, onClick }: {
+function TaskCard({ task, runningAgents, onClick, onMarkStatus }: {
   task: Task;
   runningAgents: number;
   onClick: () => void;
+  onMarkStatus: (status: 'completed' | 'in_progress') => void;
 }) {
   const displayStatus = task.status || 'pending';
   const statusColor = STATUS_COLORS[displayStatus] || 'var(--text-tertiary)';
   const statusLabel = STATUS_LABELS[displayStatus] || displayStatus;
+  const isMarkedCompleted = task.marked_status === 'completed';
+
+  // Handle status button click (stop propagation)
+  const handleStatusClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onMarkStatus(isMarkedCompleted ? 'in_progress' : 'completed');
+  };
 
   return (
-    <button
+    <div
       onClick={onClick}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onClick();
+        }
+      }}
+      role="button"
+      tabIndex={0}
       className="focus-ring"
       style={{
         width: '100%',
         padding: 'var(--space-4)',
         background: 'var(--bg-card)',
-        border: '1px solid var(--separator)',
+        border: `1px solid ${isMarkedCompleted ? 'var(--system-green)' : 'var(--separator)'}`,
         borderRadius: 'var(--radius-md)',
         cursor: 'pointer',
         textAlign: 'left',
         transition: 'box-shadow 0.15s ease, border-color 0.15s ease',
+        opacity: isMarkedCompleted ? 0.75 : 1,
+        borderLeftWidth: isMarkedCompleted ? '3px' : '1px',
       }}
       onMouseEnter={(e) => {
         e.currentTarget.style.boxShadow = 'var(--shadow-card)';
-        e.currentTarget.style.borderColor = 'var(--accent)';
+        if (!isMarkedCompleted) {
+          e.currentTarget.style.borderColor = 'var(--accent)';
+        }
       }}
       onMouseLeave={(e) => {
         e.currentTarget.style.boxShadow = 'none';
-        e.currentTarget.style.borderColor = 'var(--separator)';
+        e.currentTarget.style.borderColor = isMarkedCompleted ? 'var(--system-green)' : 'var(--separator)';
       }}
     >
       {/* Header: icon + title */}
@@ -138,10 +179,11 @@ function TaskCard({ task, runningAgents, onClick }: {
             </span>
           )}
         </div>
-        {runningAgents > 0 && (
-          <span style={{
-            fontSize: 'var(--text-caption1)',
-            color: 'var(--system-blue)',
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+          {runningAgents > 0 && (
+            <span style={{
+              fontSize: 'var(--text-caption1)',
+              color: 'var(--system-blue)',
             display: 'flex',
             alignItems: 'center',
             gap: 'var(--space-1)',
@@ -150,8 +192,36 @@ function TaskCard({ task, runningAgents, onClick }: {
             {runningAgents} Agent
           </span>
         )}
+          {/* Status button */}
+          <button
+            onClick={handleStatusClick}
+            className="focus-ring"
+            style={{
+              padding: '2px 8px',
+              fontSize: 'var(--text-caption2)',
+              fontWeight: 'var(--weight-medium)',
+              borderRadius: 'var(--radius-sm)',
+              border: 'none',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 'var(--space-1)',
+              background: isMarkedCompleted ? 'var(--system-green)' : 'var(--fill-tertiary)',
+              color: isMarkedCompleted ? 'white' : 'var(--text-secondary)',
+            }}
+          >
+            {isMarkedCompleted ? (
+              <>
+                <Check size={12} />
+                已归档
+              </>
+            ) : (
+              '归档'
+            )}
+          </button>
+        </div>
       </div>
-    </button>
+    </div>
   );
 }
 
@@ -231,10 +301,100 @@ export default function TasksListPage() {
   // Search and pagination state
   const [searchQuery, setSearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
-  const pageSize = 8; // 8 cards per page (2 rows of 4)
+
+  // Filter state with URL hash sync
+  const [filter, setFilter] = useState<FilterType>(parseFilterFromHash());
+  const [filterDropdownOpen, setFilterDropdownOpen] = useState(false);
+  const filterDropdownRef = useRef<HTMLDivElement>(null);
+
+  // Dynamic pageSize based on container height
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [pageSize, setPageSize] = useState(8); // Default fallback
 
   // Task channel store for running status
   const { isRunning, getActiveAgentCount } = useTaskChannelStore();
+
+  // Sync filter with URL hash
+  useEffect(() => {
+    const handleHashChange = () => {
+      setFilter(parseFilterFromHash());
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
+  // Update URL hash when filter changes
+  const updateFilter = useCallback((newFilter: FilterType) => {
+    setFilter(newFilter);
+    setFilterDropdownOpen(false);
+    if (newFilter === 'in_progress') {
+      window.history.replaceState(null, '', window.location.pathname);
+    } else {
+      window.history.replaceState(null, '', `#filter=${newFilter}`);
+    }
+  }, []);
+
+  // Close dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (filterDropdownRef.current && !filterDropdownRef.current.contains(e.target as Node)) {
+        setFilterDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Calculate pageSize based on container height AND width (dynamic columns)
+  const calculatePageSize = useCallback((totalHeight: number, containerWidth: number) => {
+    // Top bar height: ~130px (header + search + padding)
+    const topBarHeight = 130;
+    // Pagination bar height: ~56px
+    const paginationHeight = 56;
+    // Card height estimate: ~140px per card (including gap)
+    const cardHeight = 140;
+    // Grid padding: 32px
+    const gridPadding = 32;
+    // Card min-width: 280px, gap: ~16px (space-4)
+    const cardWidthPlusGap = 280 + 16;
+
+    const availableHeight = totalHeight - topBarHeight - paginationHeight - gridPadding;
+    if (availableHeight <= 0) return 8; // Fallback
+
+    // Calculate rows that fit
+    const rows = Math.floor(availableHeight / cardHeight);
+    // Calculate columns based on actual width (auto-fill logic)
+    const columns = Math.max(1, Math.floor(containerWidth / cardWidthPlusGap));
+    // Return exactly full rows (no partial rows)
+    const cards = rows * columns;
+    return Math.max(columns, Math.min(columns * 10, cards));
+  }, []);
+
+  // Update pageSize when container size changes
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const updatePageSize = () => {
+      const height = container.clientHeight;
+      const width = container.clientWidth;
+      const newSize = calculatePageSize(height, width);
+      if (height > 0 && width > 0) {
+        setPageSize(newSize);
+      }
+    };
+
+    // Initial calculation with delay to ensure layout is ready
+    setTimeout(updatePageSize, 100);
+
+    // Observe resize
+    const resizeObserver = new ResizeObserver(() => {
+      updatePageSize();
+    });
+    resizeObserver.observe(container);
+
+    return () => resizeObserver.disconnect();
+  }, [calculatePageSize]);
 
   // Initialize WebSocket connection
   useEffect(() => {
@@ -292,15 +452,46 @@ export default function TasksListPage() {
     }
   }
 
-  // Filter tasks by search query
+  // Handle mark status
+  async function handleMarkStatus(taskId: string, status: 'completed' | 'in_progress') {
+    // Optimistic update
+    setTasks(prev => prev.map(t =>
+      t.id === taskId ? { ...t, marked_status: status } : t
+    ));
+
+    try {
+      await tasksUpdate({ task_id: taskId, marked_status: status });
+    } catch (e) {
+      console.error('Failed to update task status:', e);
+      // Revert on error
+      setTasks(prev => prev.map(t =>
+        t.id === taskId ? { ...t, marked_status: undefined } : t
+      ));
+    }
+  }
+
+  // Filter tasks by search query and marked_status
   const filteredTasks = useMemo(() => {
-    if (!searchQuery.trim()) return tasks;
-    const query = searchQuery.toLowerCase();
-    return tasks.filter(task =>
-      task.id.toLowerCase().includes(query) ||
-      (task.title && task.title.toLowerCase().includes(query))
-    );
-  }, [tasks, searchQuery]);
+    let result = tasks;
+
+    // Filter by marked_status
+    if (filter === 'completed') {
+      result = result.filter(t => t.marked_status === 'completed');
+    } else if (filter === 'in_progress') {
+      result = result.filter(t => t.marked_status !== 'completed');
+    }
+
+    // Filter by search query
+    if (searchQuery.trim()) {
+      const query = searchQuery.toLowerCase();
+      result = result.filter(task =>
+        task.id.toLowerCase().includes(query) ||
+        (task.title && task.title.toLowerCase().includes(query))
+      );
+    }
+
+    return result;
+  }, [tasks, searchQuery, filter]);
 
   // Paginate filtered tasks
   const totalPages = Math.ceil(filteredTasks.length / pageSize);
@@ -309,10 +500,10 @@ export default function TasksListPage() {
     return filteredTasks.slice(start, start + pageSize);
   }, [filteredTasks, currentPage, pageSize]);
 
-  // Reset to page 1 when search changes
+  // Reset to page 1 when search or filter changes
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery]);
+  }, [searchQuery, filter]);
 
   // Handle task card click
   function handleTaskClick(task: Task) {
@@ -323,63 +514,58 @@ export default function TasksListPage() {
   const totalTasks = tasks.length;
   const runningTasks = tasks.filter(t => isRunning(t.id)).length;
 
-  // Connection state
-  if (connecting) {
-    return (
-      <div style={{
-        height: '100%',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 'var(--space-3)',
-        color: 'var(--text-secondary)',
-      }}>
-        <Loader2 size={24} className="animate-spin" />
-        <span style={{ fontSize: 'var(--text-footnote)' }}>连接后端服务...</span>
-      </div>
-    );
-  }
-
-  // Error state
-  if (error && tasks.length === 0) {
-    return (
-      <div style={{
-        height: '100%',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 'var(--space-3)',
-        padding: 'var(--space-8)',
-        textAlign: 'center',
-      }}>
-        <div style={{ color: 'var(--system-red)', fontSize: 'var(--text-footnote)' }}>{error}</div>
-        <button
-          onClick={loadTasks}
-          className="btn-secondary focus-ring"
-          style={{
-            padding: '8px 16px',
-            borderRadius: 'var(--radius-sm)',
-            fontSize: 'var(--text-caption1)',
-            fontWeight: 'var(--weight-medium)',
-          }}
-        >
-          重试
-        </button>
-      </div>
-    );
-  }
-
   return (
-    <div style={{
-      height: '100%',
-      display: 'flex',
-      flexDirection: 'column',
-      background: 'var(--bg)',
-      overflow: 'hidden',
-    }}>
-      {/* Top bar */}
+    <div ref={containerRef} style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+      {/* Connection state */}
+      {connecting ? (
+        <div style={{
+          height: '100%',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 'var(--space-3)',
+          color: 'var(--text-secondary)',
+        }}>
+          <Loader2 size={24} className="animate-spin" />
+          <span style={{ fontSize: 'var(--text-footnote)' }}>连接后端服务...</span>
+        </div>
+      ) : error && tasks.length === 0 ? (
+        /* Error state */
+        <div style={{
+          height: '100%',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 'var(--space-3)',
+          padding: 'var(--space-8)',
+          textAlign: 'center',
+        }}>
+          <div style={{ color: 'var(--system-red)', fontSize: 'var(--text-footnote)' }}>{error}</div>
+          <button
+            onClick={loadTasks}
+            className="btn-secondary focus-ring"
+            style={{
+              padding: '8px 16px',
+              borderRadius: 'var(--radius-sm)',
+              fontSize: 'var(--text-caption1)',
+              fontWeight: 'var(--weight-medium)',
+            }}
+          >
+            重试
+          </button>
+        </div>
+      ) : (
+        /* Main content */
+        <div style={{
+          height: '100%',
+          display: 'flex',
+          flexDirection: 'column',
+          background: 'var(--bg)',
+          overflow: 'hidden',
+        }}>
+          {/* Top bar */}
       <div style={{
         padding: 'var(--space-3) var(--space-4)',
         borderBottom: '1px solid var(--separator)',
@@ -424,6 +610,62 @@ export default function TasksListPage() {
               <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
               刷新
             </button>
+            {/* Filter dropdown */}
+            <div ref={filterDropdownRef} style={{ position: 'relative' }}>
+              <button
+                onClick={() => setFilterDropdownOpen(!filterDropdownOpen)}
+                className="btn-secondary focus-ring"
+                style={{
+                  borderRadius: 'var(--radius-sm)',
+                  padding: '6px 12px',
+                  fontSize: 'var(--text-caption1)',
+                  fontWeight: 'var(--weight-medium)',
+                  border: 'none',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  minWidth: 80,
+                }}
+              >
+                筛选: {FILTER_LABELS[filter]}
+                <ChevronDown size={14} />
+              </button>
+              {filterDropdownOpen && (
+                <div style={{
+                  position: 'absolute',
+                  top: '100%',
+                  right: 0,
+                  marginTop: 4,
+                  background: 'var(--bg-card)',
+                  border: '1px solid var(--separator)',
+                  borderRadius: 'var(--radius-sm)',
+                  boxShadow: 'var(--shadow-dropdown)',
+                  zIndex: 100,
+                  minWidth: 120,
+                }}>
+                  {(['all', 'in_progress', 'completed'] as FilterType[]).map((f) => (
+                    <button
+                      key={f}
+                      onClick={() => updateFilter(f)}
+                      className="focus-ring"
+                      style={{
+                        width: '100%',
+                        padding: '8px 12px',
+                        fontSize: 'var(--text-caption1)',
+                        fontWeight: filter === f ? 'var(--weight-semibold)' : 'var(--weight-normal)',
+                        color: filter === f ? 'var(--accent)' : 'var(--text-primary)',
+                        background: filter === f ? 'var(--fill-tertiary)' : 'transparent',
+                        border: 'none',
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {FILTER_LABELS[f]}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             <button
               onClick={handleCreateTask}
               className="btn-primary focus-ring"
@@ -525,6 +767,7 @@ export default function TasksListPage() {
                 task={task}
                 runningAgents={getActiveAgentCount(task.id)}
                 onClick={() => handleTaskClick(task)}
+                onMarkStatus={(status) => handleMarkStatus(task.id, status)}
               />
             ))}
           </div>
@@ -537,6 +780,8 @@ export default function TasksListPage() {
         totalPages={totalPages}
         onPageChange={setCurrentPage}
       />
+        </div>
+      )}
     </div>
   );
 }

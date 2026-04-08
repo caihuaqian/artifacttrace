@@ -33,25 +33,30 @@ pub struct OpenAiProvider {
 
 impl OpenAiProvider {
     /// Create a new OpenAI provider.
+    /// Note: We don't use a total timeout for streaming - only connect timeout.
+    /// The stream can run as long as needed as long as data keeps coming.
     pub fn new(base_url: String, api_key: String, model: String) -> Self {
         Self {
             client: Client::builder()
-                .timeout(Duration::from_secs(120))
+                // No total timeout - let streaming complete naturally
+                // Only timeout on initial connection
+                .connect_timeout(Duration::from_secs(30))
                 .build()
                 .unwrap_or_else(|_| Client::new()),
             base_url,
             api_key,
             model,
-            timeout: Duration::from_secs(120),
+            timeout: Duration::from_secs(600), // Used for non-streaming only
         }
     }
 
-    /// Create with custom timeout.
+    /// Create with custom timeout (for non-streaming requests).
     pub fn with_timeout(base_url: String, api_key: String, model: String, timeout_secs: u64) -> Self {
         let timeout = Duration::from_secs(timeout_secs);
         Self {
             client: Client::builder()
                 .timeout(timeout)
+                .connect_timeout(Duration::from_secs(30))
                 .build()
                 .unwrap_or_else(|_| Client::new()),
             base_url,
@@ -354,6 +359,10 @@ impl LlmProvider for OpenAiProvider {
                     Ok(bytes) => {
                         let text = String::from_utf8_lossy(&bytes);
 
+                        // Log raw bytes for debugging (first 200 chars)
+                        let preview: String = text.chars().take(200).collect();
+                        tracing::trace!("Received {} bytes: {}", bytes.len(), preview);
+
                         // Add to buffer
                         {
                             let mut buffer = sse_buffer.lock().unwrap();
@@ -447,7 +456,27 @@ impl LlmProvider for OpenAiProvider {
                         }
                     }
                     Err(e) => {
+                        // Log more detailed error context
                         tracing::error!("Stream error: {}", e);
+                        tracing::error!("Stream error is_timeout: {}, is_connect: {}, is_body: {}",
+                            e.is_timeout(), e.is_connect(), e.is_body());
+                        if e.is_body() {
+                            tracing::error!("Stream body error: {:?}", e.to_string());
+                        }
+                        // Try to get more context from the error
+                        if let Some(source) = std::error::Error::source(&e) {
+                            tracing::error!("Stream error source: {}", source);
+                            // Try to get the underlying source
+                            if let Some(source2) = std::error::Error::source(source) {
+                                tracing::error!("Stream error source2: {}", source2);
+                            }
+                        }
+                        // Log current buffer state for debugging
+                        {
+                            let buffer = sse_buffer.lock().unwrap();
+                            let buffer_preview: String = buffer.chars().take(500).collect();
+                            tracing::error!("SSE buffer at error (len={}, preview): {}", buffer.len(), buffer_preview);
+                        }
                         chunks.push(LlmStreamChunk::Error(e.to_string()));
                     }
                 }

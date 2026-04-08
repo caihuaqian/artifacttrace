@@ -8,8 +8,9 @@
 
 import { useState, useEffect } from 'react';
 import { message } from 'antd';
-import { tasksBrowse, tasksDeleteFile, artifactsMark, artifactsUnmark } from '../services/api';
+import { tasksBrowse, fileDelete, fileWrite, artifactsMark, artifactsUnmark } from '../services/api';
 import { useFolderStatusStore } from '../store/folderStatusStore';
+import { useEditorStore } from '../store/editorStore';
 import { FolderIcon, FileIcon, ChevronRight, Trash2, Star, Loader2, GitBranch } from './Icons';
 
 /// Check if file extension is editable (not binary)
@@ -248,6 +249,7 @@ function TreeNodeView({ node, taskId, selectedFilePath, onFileSelect, onUpdateNo
   const [menuPos, setMenuPos] = useState({ x: 0, y: 0 });
 
   const { setFolderExpanded, isFolderExpanded, isArtifact: checkIsArtifact } = useFolderStatusStore();
+  const { openFile } = useEditorStore();
 
   const isFolder = node.type === 'folder';
   const isArtifact = node.is_artifact || checkIsArtifact(node.path);
@@ -302,18 +304,25 @@ function TreeNodeView({ node, taskId, selectedFilePath, onFileSelect, onUpdateNo
     }
   }, [isFolder, node.expanded, node.loaded, node.loading, node.path, taskId, onUpdateNode, isFolderExpanded]);
 
-  // Close menu when clicking outside
+  // Close menu when clicking outside or when another menu opens
   useEffect(() => {
     if (!showMenu) return;
+
     const handleClick = (e: MouseEvent) => {
       if (!(e.target as HTMLElement).closest('.context-menu')) {
         setShowMenu(false);
       }
     };
+
+    // Listen for other menus opening
+    const handleOtherMenuOpen = () => setShowMenu(false);
+    window.addEventListener('context-menu-open', handleOtherMenuOpen);
+
     const timer = setTimeout(() => document.addEventListener('click', handleClick), 0);
     return () => {
       clearTimeout(timer);
       document.removeEventListener('click', handleClick);
+      window.removeEventListener('context-menu-open', handleOtherMenuOpen);
     };
   }, [showMenu]);
 
@@ -385,6 +394,8 @@ function TreeNodeView({ node, taskId, selectedFilePath, onFileSelect, onUpdateNo
   const handleContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    // 关闭其他菜单
+    window.dispatchEvent(new CustomEvent('context-menu-open'));
     setMenuPos({ x: e.clientX, y: e.clientY });
     setShowMenu(true);
   };
@@ -397,7 +408,7 @@ function TreeNodeView({ node, taskId, selectedFilePath, onFileSelect, onUpdateNo
       return;
     }
     try {
-      await tasksDeleteFile(taskId, node.path);
+      await fileDelete(taskId, node.path);
       setShowMenu(false);
       // FileWatcher 会自动通过 file_changed 事件更新文件树，无需手动刷新
     } catch (e) {
@@ -422,6 +433,65 @@ function TreeNodeView({ node, taskId, selectedFilePath, onFileSelect, onUpdateNo
     } catch (e) {
       console.error('Failed to mark/unmark:', e);
       alert(isArtifact ? '取消标记失败' : '标记失败');
+    }
+  };
+
+  // 获取操作的目标路径（文件夹直接操作，文件则在其父目录操作）
+  const getTargetPath = () => {
+    if (isFolder) {
+      return node.path; // 文件夹路径
+    } else {
+      // 文件的父目录路径
+      const parts = node.path.split('/');
+      parts.pop();
+      return parts.join('/');
+    }
+  };
+
+  const handleNewFolder = async () => {
+    if (!taskId) return;
+    const folderName = prompt('请输入文件夹名称:');
+    if (!folderName?.trim()) {
+      setShowMenu(false);
+      return;
+    }
+    const targetPath = getTargetPath();
+    const newFolderPath = targetPath ? `${targetPath}/${folderName.trim()}` : folderName.trim();
+    try {
+      // 通过创建 .gitkeep 文件来创建文件夹
+      await fileWrite(taskId, `${newFolderPath}/.gitkeep`, '');
+      setShowMenu(false);
+      message.success('文件夹已创建');
+    } catch (e) {
+      console.error('Failed to create folder:', e);
+      alert('创建文件夹失败');
+    }
+  };
+
+  const handleNewFile = async () => {
+    if (!taskId) return;
+    const fileName = prompt('请输入文件名称:');
+    if (!fileName?.trim()) {
+      setShowMenu(false);
+      return;
+    }
+    const targetPath = getTargetPath();
+    const newFilePath = targetPath ? `${targetPath}/${fileName.trim()}` : fileName.trim();
+    try {
+      await fileWrite(taskId, newFilePath, '');
+      setShowMenu(false);
+      message.success('文件已创建');
+      // 直接打开文件并设置初始内容为空字符串，避免自动加载
+      openFile({
+        name: fileName.trim(),
+        path: newFilePath,
+        isDirectory: false,
+      }, ''); // 传递空字符串作为初始内容
+      // 同时通知父组件更新 selectedFilePath
+      onFileSelect(newFilePath);
+    } catch (e) {
+      console.error('Failed to create file:', e);
+      alert('创建文件失败');
     }
   };
 
@@ -501,8 +571,8 @@ function TreeNodeView({ node, taskId, selectedFilePath, onFileSelect, onUpdateNo
           {node.name}
         </span>
 
-        {/* Size for files */}
-        {!isFolder && node.size && (
+        {/* Size for files (only show if > 0) */}
+        {!isFolder && (node.size ?? 0) > 0 && (
           <span style={{
             fontSize: 'var(--text-caption2)',
             color: 'var(--text-tertiary)',
@@ -614,6 +684,46 @@ function TreeNodeView({ node, taskId, selectedFilePath, onFileSelect, onUpdateNo
               查看 Trace
             </button>
           )}
+          {/* 新建文件夹 */}
+          <button
+            onClick={handleNewFolder}
+            style={{
+              width: '100%',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 'var(--space-2)',
+              padding: 'var(--space-2) var(--space-3)',
+              border: 'none',
+              background: 'transparent',
+              cursor: 'pointer',
+              borderRadius: 'var(--radius-sm)',
+              fontSize: 'var(--text-footnote)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <FolderIcon size={14} />
+            新建文件夹
+          </button>
+          {/* 新建文件 */}
+          <button
+            onClick={handleNewFile}
+            style={{
+              width: '100%',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 'var(--space-2)',
+              padding: 'var(--space-2) var(--space-3)',
+              border: 'none',
+              background: 'transparent',
+              cursor: 'pointer',
+              borderRadius: 'var(--radius-sm)',
+              fontSize: 'var(--text-footnote)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <FileIcon size={14} />
+            新建文件
+          </button>
           <button
             onClick={handleDelete}
             style={{

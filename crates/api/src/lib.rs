@@ -1,7 +1,7 @@
 //! ArtifactTrace API - WebSocket API 层
 //!
 //! 提供 Task/Run/Step/Artifact/Trace 的 WebSocket 接口
-//! HTTP 提供 /health 健康检查和 Chrome 管理接口
+//! HTTP 提供 /health 健康检查、Chrome 管理、文件操作接口
 
 pub mod config;
 pub mod routes;
@@ -14,6 +14,7 @@ pub mod callagent_handler;
 pub mod chrome;
 pub mod mcp;
 pub mod history;
+pub mod http;
 
 pub use routes::{create_app, run_server, health_check};
 pub use error::ApiError;

@@ -2,12 +2,12 @@
 //!
 //! Combined multi-tab file editor with TabBar, EditorArea, Preview, StatusBar
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { Button, Spin, message } from 'antd';
 import { EditOutlined, EyeOutlined, SaveOutlined } from '@ant-design/icons';
 import { useEditorStore, FileType } from '../../store/editorStore';
 import { TabBar, EditorArea, MarkdownPreview, EditorStatusBar, EmptyState } from './index';
-import { tasksReadFile, tasksWriteFile } from '../../services/api';
+import { fileRead, fileWrite } from '../../services/api';
 import './MultiTabEditor.css';
 
 interface Props {
@@ -16,7 +16,7 @@ interface Props {
   //! Callback when file is saved
   onFileSaved?: () => void;
   //! Callback when selection changes in editor
-  onSelectionChange?: (selection: { text: string; startLine: number; endLine: number } | null) => void;
+  onSelectionChange?: (selection: { text: string; startLine: number; endLine: number; byteOffset: number; byteCount: number } | null) => void;
   //! Callback to expand editor
   onExpand?: () => void;
   //! Whether current file is an artifact
@@ -74,8 +74,8 @@ export default function MultiTabEditor({
     if (!tab) return;
 
     try {
-      const result = await tasksReadFile(taskId, tab.filePath);
-      loadContent(fileId, result.content);
+      const content = await fileRead(taskId, tab.filePath);
+      loadContent(fileId, content);
     } catch (e) {
       console.error('Failed to load file:', e);
       message.error('加载文件失败');
@@ -89,7 +89,7 @@ export default function MultiTabEditor({
     if (!tab || !content) return;
 
     try {
-      await tasksWriteFile(taskId, tab.filePath, content);
+      await fileWrite(taskId, tab.filePath, content);
       markSaved(fileId);
       message.success('文件已保存');
       onFileSaved?.();
@@ -105,14 +105,32 @@ export default function MultiTabEditor({
     if (!tab) return;
 
     try {
-      const result = await tasksReadFile(taskId, tab.filePath);
-      loadContent(fileId, result.content);
+      const content = await fileRead(taskId, tab.filePath);
+      loadContent(fileId, content);
       message.success('文件已重新加载');
     } catch (e) {
       console.error('Failed to reload file:', e);
       message.error('重新加载失败');
     }
   }, [taskId, tabs, loadContent]);
+
+  //! Keyboard shortcut: Ctrl+S / Cmd+S to save
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+        e.preventDefault();
+        if (activeTabId) {
+          const tab = tabs.find(t => t.fileId === activeTabId);
+          if (tab && !tab.isDirectory) {
+            handleSaveFile(activeTabId);
+          }
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [activeTabId, tabs, handleSaveFile]);
 
   //! Toggle preview mode for markdown files
   const togglePreviewMode = () => {

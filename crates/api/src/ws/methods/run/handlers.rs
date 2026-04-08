@@ -415,6 +415,8 @@ async fn handle_runs_estimate(msg: &ClientMessage) -> ServerMessage {
                         text: s.text.clone(),
                         start_line: s.start_line,
                         end_line: s.end_line,
+                        byte_offset: s.byte_offset,
+                        byte_count: s.byte_count,
                     }),
                 };
                 prompt_builder = prompt_builder.with_ui_context(ui_context);

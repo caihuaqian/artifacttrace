@@ -42,7 +42,7 @@ interface TaskChannelProps {
   /// Callback when file is selected
   onFileSelect?: (path: string) => void;
   /// Current text selection in file editor (for context)
-  currentSelection?: { text: string; startLine: number; endLine: number } | null;
+  currentSelection?: { text: string; startLine: number; endLine: number; byteOffset: number; byteCount: number } | null;
   /// Currently selected file path in file tree
   selectedFilePath?: string | null;
   /// Currently selected agent (for default target or agent mode)

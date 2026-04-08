@@ -26,4 +26,10 @@ pub struct TextSelection {
     pub start_line: u32,
     /// 结束行号（1-based）
     pub end_line: u32,
+    /// 选中文本在文件中的字节偏移量（从文件开头算起，UTF-8）
+    #[serde(default)]
+    pub byte_offset: u64,
+    /// 选中文本的字节长度（UTF-8）
+    #[serde(default)]
+    pub byte_count: u64,
 }
