@@ -4,7 +4,6 @@
 //! 业务操作通过 WebSocket 实现
 
 use actix_web::{App, HttpServer, get, web, HttpRequest, HttpResponse, Responder};
-use actix_web::dev::ServerHandle;
 use actix_files::NamedFile;
 use std::path::PathBuf;
 use std::sync::Arc;

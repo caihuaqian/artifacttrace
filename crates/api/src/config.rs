@@ -138,7 +138,7 @@ pub fn reload_settings() -> Result<Settings, String> {
     let guard = GLOBAL_SETTINGS.get().ok_or("GLOBAL_SETTINGS not initialized")?;
 
     // 获取当前 workspace_root 和 settings 路径
-    let (workspace_root, settings_path) = {
+    let (_workspace_root, settings_path) = {
         let read_guard = guard.read()
             .map_err(|_| "Failed to acquire read lock on GLOBAL_SETTINGS".to_string())?;
         let workspace_root = read_guard.1.clone();

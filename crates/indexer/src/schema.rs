@@ -2,7 +2,7 @@
 //!
 //! 存储 Artifact 元数据和 Run-Artifact 关系
 
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 /// Artifact 记录

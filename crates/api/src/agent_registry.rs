@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::{OnceLock, RwLock};
 
 use artifacttrace_core::Agent;
-use tracing::{info, warn, debug};
+use tracing::{info, warn};
 
 /// Cached agent data
 #[derive(Debug, Clone)]

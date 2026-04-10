@@ -1,7 +1,6 @@
 //! Tracer 实现
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::PathBuf;
 use tokio::sync::Mutex;
 use artifacttrace_core::TraceEvent;
 

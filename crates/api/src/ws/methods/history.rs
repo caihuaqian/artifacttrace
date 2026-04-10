@@ -20,7 +20,7 @@ pub async fn handle_history(
 /// history.compact - 压缩历史消息
 async fn handle_history_compact(
     msg: &ClientMessage,
-    event_tx: &mpsc::Sender<TaskMessage>,
+    _event_tx: &mpsc::Sender<TaskMessage>,
 ) -> ServerMessage {
     let params: Result<HistoryCompactParams, _> = msg.parse_payload();
 
@@ -54,7 +54,7 @@ async fn handle_history_compact(
                         "compacted_runs": result.compacted_runs,
                         "saved_tokens": result.saved_tokens,
                     }));
-                    if let Ok(json) = compacted_event.to_json() {
+                    if let Ok(_json) = compacted_event.to_json() {
                         // 使用 registry 的 broadcast 发送
                         let registry = get_run_registry();
                         let _ = registry.publish_history_stats(

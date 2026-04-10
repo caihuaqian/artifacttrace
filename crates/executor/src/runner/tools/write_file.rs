@@ -82,20 +82,20 @@ impl Tool for WriteFileTool {
         // Check if the target file is an artifact (protected)
         // Only check for write mode, not append
         let mut redirected = false;
-        let mut new_path_str = String::new();
+        let redirected_path;
         if mode == "write" {
             if let Some(_relative_path) = ctx.check_artifact(path_str) {
                 // File is an artifact, need to redirect
                 // Get existing files in the directory to find available path
                 let existing_files = get_existing_files_in_dir(&ctx.resolve_path(path_str).parent().unwrap_or(&ctx.workspace_root));
 
-                new_path_str = find_available_path(path_str, &existing_files);
+                redirected_path = find_available_path(path_str, &existing_files);
                 tracing::info!(
                     original = %path_str,
-                    redirected = %new_path_str,
+                    redirected = %redirected_path,
                     "Artifact protected, redirecting write"
                 );
-                path_str = &new_path_str;
+                path_str = &redirected_path;
                 redirected = true;
             }
         }

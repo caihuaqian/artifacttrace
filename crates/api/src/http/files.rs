@@ -60,8 +60,26 @@ pub async fn read_file(
     }
 
     // 普通请求：返回整个文件
+    // 注意：禁止浏览器缓存，确保总是获取最新内容
     match NamedFile::open(&full_path) {
-        Ok(file) => file.into_response(&req),
+        Ok(file) => {
+            // 设置 Cache-Control 头禁止缓存
+            let response = file.into_response(&req);
+            let mut builder = HttpResponse::build(response.status());
+
+            // 复制原有头部
+            for (name, value) in response.headers() {
+                builder.insert_header((name.clone(), value.clone()));
+            }
+
+            // 添加禁止缓存的头部
+            builder
+                .insert_header(("Cache-Control", "no-cache, no-store, must-revalidate"))
+                .insert_header(("Pragma", "no-cache"))
+                .insert_header(("Expires", "0"));
+
+            builder.body(response.into_body())
+        }
         Err(e) => HttpResponse::InternalServerError().json(serde_json::json!({
             "error": "INTERNAL_ERROR",
             "message": format!("Failed to read file: {}", e)

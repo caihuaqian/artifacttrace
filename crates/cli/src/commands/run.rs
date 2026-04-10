@@ -61,7 +61,7 @@ pub fn create(task_id: &str, agent_id: &str, workspace_root: &Path) -> anyhow::R
     Ok(())
 }
 
-pub async fn start(run_id: &str, workspace_root: &Path) -> anyhow::Result<()> {
+pub async fn start(run_id: &str, _workspace_root: &Path) -> anyhow::Result<()> {
     println!("🚀 Starting run: {}", run_id);
 
     // TODO: 实现实际的运行启动逻辑

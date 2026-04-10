@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 
-use crate::runner::tool::{Tool, ToolError, ToolOutput, require_str, optional_str};
+use crate::runner::tool::{Tool, ToolError, ToolOutput, require_str};
 use crate::runner::RunnerContext;
 
 /// Tool for copying files.

@@ -69,7 +69,7 @@ impl Tool for HttpTool {
     async fn execute(
         &self,
         params: serde_json::Value,
-        ctx: &RunnerContext,
+        _ctx: &RunnerContext,
     ) -> Result<ToolOutput, ToolError> {
         let start = Instant::now();
 

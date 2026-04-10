@@ -1,7 +1,6 @@
 //! Side effect handling for run registry
 
-use artifacttrace_core::{DpmlDataRef, RefType, SideEffect, SideEffectType, TraceEvent, TraceEventType};
-use tokio::sync::mpsc;
+use artifacttrace_core::{DpmlDataRef, RefType, SideEffect, SideEffectType, TraceEvent};
 use super::types::{TaskMessage, TaskSubscriber};
 
 /// 合并或添加 side effect

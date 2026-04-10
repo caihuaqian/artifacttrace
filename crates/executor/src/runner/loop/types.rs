@@ -4,7 +4,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
 
 /// Event callback type for streaming events
 pub type EventCallback = Box<dyn Fn(&str, &str) + Send + Sync>;

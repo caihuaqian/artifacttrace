@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use artifacttrace_core::{DpmlDataRef, RefType, SideEffect, TraceEvent};
+use artifacttrace_core::{SideEffect, TraceEvent};
 use artifacttrace_trace::FileTracer;
 use tokio::sync::{broadcast, mpsc};
 use serde::Serialize;

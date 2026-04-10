@@ -233,7 +233,7 @@ impl RunnerContext {
     /// Returns the relative path if it's an artifact, None otherwise.
     pub fn check_artifact(&self, path: &str) -> Option<String> {
         // Need task_id to check artifacts
-        let task_id = self.task_id.as_ref()?;
+        let _task_id = self.task_id.as_ref()?;
 
         // Get the relative path
         let relative_path = if path.starts_with("workspace://") ||

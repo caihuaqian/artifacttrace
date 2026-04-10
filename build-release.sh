@@ -98,12 +98,14 @@ copy_common_files() {
 build_linux() {
     log_info "Building for Linux x86_64..."
 
-    if ! command -v cross &> /dev/null; then
-        log_error "cross not found. Install with: cargo install cross"
+    # 使用 cargo-zigbuild 进行交叉编译
+    if command -v cargo-zigbuild &> /dev/null; then
+        log_info "Using cargo-zigbuild for Linux cross-compilation..."
+        cargo zigbuild --release --target x86_64-unknown-linux-gnu
+    else
+        log_error "cargo-zigbuild not found. Install with: cargo install cargo-zigbuild"
         return 1
     fi
-
-    cross build --release --target x86_64-unknown-linux-gnu
 
     mkdir -p "${DIST_DIR}/at-linux-x86_64/at"
     cp target/x86_64-unknown-linux-gnu/release/at "${DIST_DIR}/at-linux-x86_64/at/"
@@ -203,19 +205,14 @@ show_help() {
     echo "  -h, --help            Show this help"
     echo ""
     echo "Available platforms:"
-    echo "  linux        - Linux x86_64 (requires cross)"
+    echo "  linux        - Linux x86_64 (uses rustup target)"
     echo "  macos-arm    - macOS ARM64 (Apple Silicon)"
     echo "  macos-x86    - macOS x86_64 (Intel Mac)"
-    echo "  windows      - Windows x86_64 (requires cross)"
+    echo "  windows      - Windows x86_64 (requires cargo-zigbuild)"
     echo ""
     echo "Requirements:"
-    echo "  - cross: cargo install cross (for linux on macOS)"
     echo "  - cargo-zigbuild: cargo install cargo-zigbuild (for windows on macOS)"
-    echo "  - Docker running (for cross)"
     echo "  - pnpm: for frontend build"
-    echo ""
-    echo "Note: Windows cross-compilation on macOS requires cargo-zigbuild"
-    echo "      cross does not support Windows targets on macOS well"
 }
 
 # ========================================

@@ -179,7 +179,7 @@ fn get_runs_to_compact(
 /// 生成新的 HistorySummary
 async fn generate_summary(
     history_manager: &HistoryManager,
-    task_id: &str,
+    _task_id: &str,
     runs_to_compact: &[RunInfo],
     previous_summary: Option<&HistorySummary>,
 ) -> Result<HistorySummary, String> {
@@ -692,7 +692,7 @@ async fn call_llm_for_summary(
     } else {
         serde_json::json!({
             "type": "tool_calls",
-            "tool_calls": response.as_tool_calls().map(|(calls, content)| {
+            "tool_calls": response.as_tool_calls().map(|(calls, _content)| {
                 calls.iter().map(|c| serde_json::json!({
                     "id": c.id,
                     "name": c.name,

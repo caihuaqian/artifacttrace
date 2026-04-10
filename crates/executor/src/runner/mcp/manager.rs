@@ -14,7 +14,6 @@ use artifacttrace_core::config::{McpServerConfig, McpTransportConfig, Settings};
 
 use super::client::McpClient;
 use super::tool_wrapper::McpToolWrapper;
-use super::stdio_transport::StdioTransport;
 use crate::runner::ToolRegistry;
 
 /// Global MCP manager state.

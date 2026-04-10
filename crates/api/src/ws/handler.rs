@@ -16,8 +16,12 @@ use crate::ws::message::*;
 use crate::ws::methods::*;
 use crate::ws::methods::run::handle_runs_with_sub;
 use crate::ws::methods::trace::handle_trace;
-use crate::run_registry::{get_run_registry, TaskMessage};
-use artifacttrace_core::TraceEvent;
+use crate::run_registry::TaskMessage;
+
+/// 心跳超时时间（秒）
+const HEARTBEAT_TIMEOUT_SECS: u64 = 120;
+/// 心跳间隔（秒）
+const HEARTBEAT_INTERVAL_SECS: u64 = 30;
 
 /// 订阅追踪器 - 防止同一 WebSocket 连接重复订阅
 #[derive(Clone)]
@@ -144,16 +148,39 @@ async fn ws_handler(
     let subscription_tracker = SubscriptionTracker::new();
 
     // 心跳定时器
-    let mut heartbeat = interval(Duration::from_secs(30));
+    let mut heartbeat = interval(Duration::from_secs(HEARTBEAT_INTERVAL_SECS));
     let mut last_pong = Instant::now();
 
     loop {
+        // 使用 biased 模式确保心跳检测能执行，不会被大量事件饿死
         tokio::select! {
+            biased;
+
+            // 优先发送心跳（确保心跳不被饿死）
+            _ = heartbeat.tick() => {
+                let elapsed = last_pong.elapsed();
+                if elapsed > Duration::from_secs(HEARTBEAT_TIMEOUT_SECS) {
+                    tracing::warn!(
+                        "WebSocket heartbeat timeout ({}s > {}s), closing connection for session {}",
+                        elapsed.as_secs(),
+                        HEARTBEAT_TIMEOUT_SECS,
+                        session_id
+                    );
+                    break;
+                }
+
+                if session.ping(b"").await.is_err() {
+                    tracing::error!("Failed to send ping");
+                    break;
+                }
+                tracing::trace!("Sent heartbeat ping for session {}", session_id);
+            }
+
             // 处理客户端消息
             msg = msg_stream.next() => {
                 match msg {
                     Some(Ok(msg)) => {
-                        if !handle_message(&mut session, &mut last_pong, msg, &event_tx, &subscription_tracker).await {
+                        if !handle_message(&mut session, msg, &event_tx, &subscription_tracker, &mut last_pong).await {
                             break;
                         }
                     }
@@ -188,20 +215,6 @@ async fn ws_handler(
                     }
                 }
             }
-
-            // 发送心跳
-            _ = heartbeat.tick() => {
-                // 检查心跳超时
-                if last_pong.elapsed() > Duration::from_secs(60) {
-                    tracing::warn!("WebSocket heartbeat timeout, closing connection");
-                    break;
-                }
-
-                if session.ping(b"").await.is_err() {
-                    tracing::error!("Failed to send ping");
-                    break;
-                }
-            }
         }
     }
 
@@ -213,10 +226,10 @@ async fn ws_handler(
 /// 处理单条消息
 async fn handle_message(
     session: &mut Session,
-    last_pong: &mut Instant,
     msg: Message,
     event_tx: &mpsc::Sender<TaskMessage>,
     subscription_tracker: &SubscriptionTracker,
+    last_pong: &mut Instant,
 ) -> bool {
     match msg {
         Message::Text(text) => {
@@ -251,6 +264,7 @@ async fn handle_message(
 
         Message::Pong(_) => {
             *last_pong = Instant::now();
+            tracing::trace!("Received pong");
             true
         }
 

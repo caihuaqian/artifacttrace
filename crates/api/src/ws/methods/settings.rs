@@ -237,7 +237,7 @@ fn get_mcp_status() -> serde_json::Value {
     use artifacttrace_executor::runner::mcp::manager::get_mcp_manager;
 
     // 使用 try_read 避免阻塞
-    let manager = get_mcp_manager();
+    let _manager = get_mcp_manager();
     let rt = tokio::runtime::Handle::try_current();
 
     if rt.is_err() {

@@ -8,10 +8,9 @@ mod types;
 
 pub use types::*;
 
-use std::sync::Arc;
 use std::time::Duration;
 
-use artifacttrace_core::{DpmlDataRef, TraceEvent};
+use artifacttrace_core::DpmlDataRef;
 use artifacttrace_llm::{ChatMessage, LlmResponse, LlmResponseContent, LlmStreamChunk, ToolCallRequest, ToolDefinition};
 use futures::StreamExt;
 use tokio::time::timeout;
@@ -425,7 +424,6 @@ impl AgenticLoop {
                 let mut current_tool_id = String::new();
                 let mut current_tool_name = String::new();
                 let mut current_tool_args = String::new();
-                let mut final_response: Option<LlmResponse> = None;
 
                 loop {
                     if self.is_cancelled() {
@@ -523,17 +521,16 @@ impl AgenticLoop {
                                                 if accumulated_text.is_empty() { None } else { Some(accumulated_text.clone()) },
                                                 usage.input, usage.output);
                                         }
-                                        final_response = Some(resp);
+                                        return Ok(resp);
                                     } else if !accumulated_text.is_empty() {
                                         let mut resp = LlmResponse::text(accumulated_text.clone());
                                         if let Some(usage) = token_usage {
                                             resp = LlmResponse::text_with_usage(accumulated_text.clone(), usage.input, usage.output);
                                         }
-                                        final_response = Some(resp);
+                                        return Ok(resp);
                                     } else {
-                                        final_response = Some(response);
+                                        return Ok(response);
                                     }
-                                    break;
                                 }
                                 LlmStreamChunk::Error(e) => {
                                     return Err(ExecutorError::ExecutionFailed(format!("LLM stream error: {}", e)));
@@ -542,17 +539,14 @@ impl AgenticLoop {
                         }
                         Ok(None) => {
                             if !accumulated_tool_calls.is_empty() {
-                                final_response = Some(LlmResponse::tool_calls(accumulated_tool_calls, if accumulated_text.is_empty() { None } else { Some(accumulated_text.clone()) }));
+                                return Ok(LlmResponse::tool_calls(accumulated_tool_calls, if accumulated_text.is_empty() { None } else { Some(accumulated_text.clone()) }));
                             } else {
-                                final_response = Some(LlmResponse::text(accumulated_text.clone()));
+                                return Ok(LlmResponse::text(accumulated_text.clone()));
                             }
-                            break;
                         }
                         Err(_) => { continue; }
                     }
                 }
-
-                final_response.ok_or_else(|| ExecutorError::ExecutionFailed("No response from LLM".to_string()))
             }
             Err(e) => {
                 self.emit_event("model_call_failed", &serde_json::json!({

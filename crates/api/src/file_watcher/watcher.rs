@@ -7,7 +7,6 @@
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use std::time::Duration;
 
 use notify::{recommended_watcher, RecursiveMode, Watcher, Event};
 use tokio::sync::mpsc;

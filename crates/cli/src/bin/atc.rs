@@ -314,7 +314,7 @@ impl WsClient {
     async fn connect_interactive(
         &self,
         conn_state: &Arc<ConnectionState>,
-        debug: bool,
+        _debug: bool,
     ) -> anyhow::Result<InteractiveSession> {
         println!("Connecting to {} ...", self.url);
 

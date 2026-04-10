@@ -52,7 +52,7 @@
 //! 2. Agent directory (agent defaults)
 //! 3. Built-in defaults
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use chrono::Datelike;
 use artifacttrace_llm::ChatMessage;
 

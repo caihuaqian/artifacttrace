@@ -1,7 +1,6 @@
 //! Run WebSocket 消息处理函数
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use artifacttrace_core::TraceEvent;
 use artifacttrace_indexer::ArtifactStore;
@@ -351,8 +350,8 @@ fn handle_runs_token_stats(msg: &ClientMessage) -> ServerMessage {
 /// - user_input
 /// - context (focused file, selection)
 async fn handle_runs_estimate(msg: &ClientMessage) -> ServerMessage {
-    use artifacttrace_executor::runner::{PromptBuilder, ToolRegistry, UiContext, TextSelection, register_builtin_tools};
-    use artifacttrace_executor::runner::mcp::manager::get_mcp_manager;
+    use artifacttrace_executor::runner::{PromptBuilder, UiContext, TextSelection};
+    
 
     #[derive(serde::Deserialize)]
     struct Params {
@@ -370,7 +369,7 @@ async fn handle_runs_estimate(msg: &ClientMessage) -> ServerMessage {
             let workspace_root = get_workspace_root();
 
             // 验证 task 和 agent
-            let agent = match utils::load_agent(&workspace_root, &p.agent_id) {
+            let _agent = match utils::load_agent(&workspace_root, &p.agent_id) {
                 Ok(a) => a,
                 Err(e) => {
                     return ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::InternalError, &format!("Agent not found: {}", e));
@@ -422,17 +421,8 @@ async fn handle_runs_estimate(msg: &ClientMessage) -> ServerMessage {
                 prompt_builder = prompt_builder.with_ui_context(ui_context);
             }
 
-            // 获取工具定义
-            let tools = Arc::new(ToolRegistry::new());
-            register_builtin_tools(&tools);
-            artifacttrace_executor::runner::register_callagent_tool(&tools);
-
-            // 注册 MCP 工具
-            let mcp_manager = get_mcp_manager();
-            let _ = mcp_manager.register_tools(&tools).await;
-
-            let tool_definitions = tools.get_definitions();
-            let system_prompt = prompt_builder.build_with_tools(&tool_definitions);
+            // 使用 build_layer1() 获取 Identity + Tooling 部分
+            let system_prompt = prompt_builder.build_layer1();
 
             // 计算各部分 token
             let system_tokens = estimate_text_tokens(&system_prompt);

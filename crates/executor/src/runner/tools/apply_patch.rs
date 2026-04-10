@@ -74,9 +74,17 @@ impl Tool for ApplyPatchTool {
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
 
+        tracing::info!(
+            path = %path_str,
+            old_string_len = old_string.len(),
+            new_string_len = new_string.len(),
+            replace_all,
+            "apply_patch: received request"
+        );
+
         // Check if the target file is an artifact (protected)
         let mut redirected = false;
-        let mut new_path_str = String::new();
+        let redirected_path;
         if let Some(_relative_path) = ctx.check_artifact(path_str) {
             // File is an artifact, need to redirect
             // First copy the original file to new path, then apply patch to the copy
@@ -86,36 +94,46 @@ impl Tool for ApplyPatchTool {
             let parent_dir = original_path.parent().unwrap_or(&ctx.workspace_root);
             let existing_files = get_existing_files_in_dir(parent_dir);
 
-            new_path_str = find_available_path(path_str, &existing_files);
+            redirected_path = find_available_path(path_str, &existing_files);
             tracing::info!(
                 original = %path_str,
-                redirected = %new_path_str,
-                "Artifact protected, copying and redirecting patch"
+                redirected = %redirected_path,
+                "apply_patch: artifact protected, copying and redirecting"
             );
 
             // Copy original file to new path
-            let new_path = ctx.resolve_path(&new_path_str);
+            let new_path = ctx.resolve_path(&redirected_path);
             if original_path.exists() {
                 tokio::fs::copy(&original_path, &new_path)
                     .await
                     .map_err(|e| ToolError::ExecutionFailed(format!("Failed to copy artifact file: {}", e)))?;
             }
 
-            path_str = &new_path_str;
+            path_str = &redirected_path;
             redirected = true;
         }
 
         let path = ctx.resolve_path(path_str);
-
-        tracing::debug!(path = %path.display(), replace_all, "Applying patch");
+        tracing::info!(
+            resolved_path = %path.display(),
+            "apply_patch: resolved path"
+        );
 
         // Check if file exists
         if !path.exists() {
+            tracing::error!(
+                path = %path.display(),
+                "apply_patch: file not found"
+            );
             return Err(ToolError::FileNotFound(path.display().to_string()));
         }
 
         // Check if it's a file
         if !path.is_file() {
+            tracing::error!(
+                path = %path.display(),
+                "apply_patch: path is not a file"
+            );
             return Err(ToolError::ExecutionFailed(format!(
                 "Path is not a file: {}",
                 path.display()
@@ -125,10 +143,24 @@ impl Tool for ApplyPatchTool {
         // Read file content
         let content = tokio::fs::read_to_string(&path)
             .await
-            .map_err(|e| ToolError::ExecutionFailed(format!("Failed to read file: {}", e)))?;
+            .map_err(|e| {
+                tracing::error!(
+                    path = %path.display(),
+                    error = %e,
+                    "apply_patch: failed to read file"
+                );
+                ToolError::ExecutionFailed(format!("Failed to read file: {}", e))
+            })?;
+
+        tracing::info!(
+            path = %path.display(),
+            content_len = content.len(),
+            "apply_patch: file content read"
+        );
 
         // Check if old_string is empty
         if old_string.is_empty() {
+            tracing::error!("apply_patch: old_string is empty");
             return Err(ToolError::InvalidParameters(
                 "old_string cannot be empty".to_string(),
             ));
@@ -138,15 +170,31 @@ impl Tool for ApplyPatchTool {
         let (new_content, replacements) = if replace_all {
             let count = content.matches(old_string).count();
             if count == 0 {
+                tracing::error!(
+                    path = %path.display(),
+                    old_string_preview = %truncate_for_error(old_string, 100),
+                    "apply_patch: string not found (replace_all mode)"
+                );
                 return Err(ToolError::ExecutionFailed(format!(
                     "String not found in file: '{}'",
                     truncate_for_error(old_string, 50)
                 )));
             }
+            tracing::info!(
+                path = %path.display(),
+                count,
+                "apply_patch: replacing all occurrences"
+            );
             (content.replace(old_string, new_string), count)
         } else {
             // Check if old_string exists
             if !content.contains(old_string) {
+                tracing::error!(
+                    path = %path.display(),
+                    old_string_preview = %truncate_for_error(old_string, 100),
+                    content_preview = %truncate_for_error(&content, 200),
+                    "apply_patch: string not found"
+                );
                 return Err(ToolError::ExecutionFailed(format!(
                     "String not found in file: '{}'",
                     truncate_for_error(old_string, 50)
@@ -159,14 +207,24 @@ impl Tool for ApplyPatchTool {
                 tracing::warn!(
                     path = %path.display(),
                     occurrences,
-                    "old_string appears multiple times; consider using replace_all or a more specific string"
+                    "apply_patch: old_string appears multiple times; consider using replace_all or a more specific string"
                 );
             }
+
+            tracing::info!(
+                path = %path.display(),
+                occurrences,
+                "apply_patch: found occurrences, replacing first"
+            );
 
             // Replace only the first occurrence
             let new_content = content.replacen(old_string, new_string, 1);
 
             if new_content == content {
+                tracing::error!(
+                    path = %path.display(),
+                    "apply_patch: replacement produced identical content"
+                );
                 return Err(ToolError::ExecutionFailed(
                     "Failed to apply patch".to_string(),
                 ));
@@ -178,7 +236,21 @@ impl Tool for ApplyPatchTool {
         // Write back
         tokio::fs::write(&path, &new_content)
             .await
-            .map_err(|e| ToolError::ExecutionFailed(format!("Failed to write file: {}", e)))?;
+            .map_err(|e| {
+                tracing::error!(
+                    path = %path.display(),
+                    error = %e,
+                    "apply_patch: failed to write file"
+                );
+                ToolError::ExecutionFailed(format!("Failed to write file: {}", e))
+            })?;
+
+        tracing::info!(
+            path = %path.display(),
+            replacements,
+            duration_ms = start.elapsed().as_millis(),
+            "apply_patch: success"
+        );
 
         let duration = start.elapsed();
 

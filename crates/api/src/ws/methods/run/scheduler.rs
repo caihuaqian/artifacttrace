@@ -16,7 +16,7 @@ use artifacttrace_executor::runner::{
     register_builtin_tools,
 };
 use artifacttrace_executor::runner::mcp::manager::get_mcp_manager;
-use artifacttrace_llm::{ChatMessage, LlmProvider};
+use artifacttrace_llm::ChatMessage;
 use artifacttrace_trace::FileTracer;
 use tokio::sync::{broadcast, mpsc, Notify};
 
@@ -74,13 +74,13 @@ async fn execute_run_worker(
     run_id: String,
     task_id: String,
     agent_id: String,
-    event_tx: broadcast::Sender<TraceEvent>,
+    _event_tx: broadcast::Sender<TraceEvent>,
     cancelled_flag: Arc<AtomicBool>,
     _tracer: Arc<FileTracer>,  // tracer 已在预注册时创建，由 registry 管理
     notify: Arc<Notify>,
 ) {
     let request = queued_request.request;
-    let queue_id = queued_request.queue_id;
+    let _queue_id = queued_request.queue_id;
 
     // 解析参数获取 working_dir
     let mode = request.mode.as_deref().unwrap_or("task");
@@ -565,7 +565,7 @@ async fn execute_run_worker(
 
 fn parse_request_params(
     workspace_root: &PathBuf,
-    request: &crate::ws::message::RunsStartParams,
+    _request: &crate::ws::message::RunsStartParams,
     mode: &str,
     task_id: &str,
     agent_id: &str,

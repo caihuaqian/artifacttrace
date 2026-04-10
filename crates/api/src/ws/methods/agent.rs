@@ -499,7 +499,7 @@ fn parse_run_status(trace_path: &PathBuf) -> (String, Option<String>) {
 
 /// 解析 run 的消息历史
 fn parse_run_messages(run_dir: &PathBuf) -> Vec<serde_json::Value> {
-    let trace_path = run_dir.join("trace.jsonl");
+    let _trace_path = run_dir.join("trace.jsonl");
     let summary_path = run_dir.join("SUMMARY.txt");
 
     let mut messages: Vec<serde_json::Value> = Vec::new();

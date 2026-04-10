@@ -12,8 +12,7 @@
 
 use std::path::PathBuf;
 use std::io::Write;
-use artifacttrace_core::{DpmlHead, TraceEvent, TraceEventType};
-use chrono::Utc;
+use artifacttrace_core::TraceEvent;
 
 /// 终止事件类型
 const TERMINAL_EVENTS: &[&str] = &[
@@ -261,7 +260,7 @@ pub fn find_run_dir_by_run_id(workspace_root: &PathBuf, run_id: &str) -> Result<
 }
 
 /// 更新 SUMMARY.txt（可选）
-fn update_summary(run_dir: &PathBuf, state: &TraceState) -> Result<(), String> {
+fn update_summary(run_dir: &PathBuf, _state: &TraceState) -> Result<(), String> {
     let summary_path = run_dir.join("SUMMARY.txt");
 
     // 读取现有内容

@@ -3,13 +3,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use artifacttrace_core::{DpmlDataRef, DpmlHead, DpmlTail, SideEffect};
 use artifacttrace_llm::ToolCallRequest;
-use futures::StreamExt;
-use tokio::time::timeout;
 
 use super::types::{AgenticLoop, ToolCallResult};
-use crate::error::ExecutorError;
 use crate::runner::context::RunnerContext;
 use crate::runner::tool::{ToolError, ToolOutput};
 
