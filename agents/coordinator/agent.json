@@ -1,0 +1,1 @@
+{"id":"coordinator","name":"Coordinator","description":"Reads files and delegates tasks to worker agents.","tool_permissions":{"mode":"all"}}

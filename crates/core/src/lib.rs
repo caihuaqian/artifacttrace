@@ -14,6 +14,7 @@ pub mod artifact;
 pub mod trace_event;
 pub mod error;
 pub mod context;
+pub mod file_history;
 
 pub use config::{Settings, ApiConfig, ModelProvider, ModelDefinition, ModelCost, settings, validate_token, reload_settings};
 pub use agent::{Agent, AgentMetadata, ToolPermissions, ToolPermissionMode};

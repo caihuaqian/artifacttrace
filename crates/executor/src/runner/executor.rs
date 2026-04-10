@@ -24,10 +24,14 @@ pub struct RunResult {
     pub error: Option<String>,
     /// Tool steps executed during this run.
     pub tool_steps: Vec<ToolStep>,
-    /// Total input tokens used.
+    /// Total input tokens used (main LLM).
     pub total_input_tokens: u64,
-    /// Total output tokens used.
+    /// Total output tokens used (main LLM).
     pub total_output_tokens: u64,
+    /// Total input tokens used by summary LLM (file history).
+    pub summary_input_tokens: u64,
+    /// Total output tokens used by summary LLM (file history).
+    pub summary_output_tokens: u64,
 }
 
 /// Run executor configuration.
@@ -69,6 +73,7 @@ pub struct RunExecutor {
     tools: Arc<ToolRegistry>,
     config: RunExecutorConfig,
     event_callback: Option<Arc<EventCallback>>,
+    summary_llm: Option<Arc<dyn LlmProvider>>,
 }
 
 impl RunExecutor {
@@ -82,6 +87,7 @@ impl RunExecutor {
             tools,
             config: RunExecutorConfig::default(),
             event_callback: None,
+            summary_llm: None,
         }
     }
 
@@ -94,6 +100,12 @@ impl RunExecutor {
     /// Set event callback for streaming events.
     pub fn with_event_callback(mut self, callback: EventCallback) -> Self {
         self.event_callback = Some(Arc::new(callback));
+        self
+    }
+
+    /// Set the summary LLM provider for file history generation.
+    pub fn with_summary_llm(mut self, llm: Option<Arc<dyn LlmProvider>>) -> Self {
+        self.summary_llm = llm;
         self
     }
 
@@ -182,7 +194,11 @@ impl RunExecutor {
          .with_caller_agent_id(caller_agent_id)
          .with_history_mode(history_mode)
          .with_ui_context(ui_context)
-         .with_mode(mode);
+         .with_mode(mode)
+         .with_enable_file_history(
+             artifacttrace_core::settings()
+                 .map(|s| s.is_file_history_enabled()).unwrap_or(true)
+         );
 
         // Create agentic loop
         let loop_config = LoopConfig {
@@ -197,7 +213,8 @@ impl RunExecutor {
             Arc::clone(&self.llm),
             Arc::clone(&self.tools),
         ).with_config(loop_config)
-         .with_cancelled(cancelled);
+         .with_cancelled(cancelled)
+         .with_summary_llm(self.summary_llm.clone());
 
         // Set event callback if available - clone the Arc to satisfy 'static
         let agentic_loop = if let Some(callback) = self.event_callback.clone() {
@@ -229,6 +246,8 @@ impl RunExecutor {
                     tool_steps: vec![],
                     total_input_tokens: 0,
                     total_output_tokens: 0,
+                    summary_input_tokens: 0,
+                    summary_output_tokens: 0,
                 }
             }
         };
@@ -316,7 +335,11 @@ impl RunExecutor {
          .with_caller_agent_id(caller_agent_id)
          .with_history_mode(history_mode)
          .with_ui_context(ui_context)
-         .with_mode(mode);
+         .with_mode(mode)
+         .with_enable_file_history(
+             artifacttrace_core::settings()
+                 .map(|s| s.is_file_history_enabled()).unwrap_or(true)
+         );
 
         // Create agentic loop
         let loop_config = LoopConfig {
@@ -331,7 +354,8 @@ impl RunExecutor {
             Arc::clone(&self.llm),
             Arc::clone(&self.tools),
         ).with_config(loop_config)
-         .with_cancelled(cancelled);
+         .with_cancelled(cancelled)
+         .with_summary_llm(self.summary_llm.clone());
 
         // Set event callback if available - clone the Arc to satisfy 'static
         let agentic_loop = if let Some(callback) = self.event_callback.clone() {
@@ -350,11 +374,10 @@ impl RunExecutor {
         ).await;
 
         // Process result
-        let result = match summary {
+        let mut result = match summary {
             Ok(Ok(exec_summary)) => self.process_execution_result(Ok(exec_summary)),
             Ok(Err(e)) => self.process_execution_result(Err(e)),
             Err(_) => {
-                // Timeout exceeded
                 tracing::warn!("Run {} exceeded timeout of {:?}", run_id, timeout);
                 RunResult {
                     output: String::new(),
@@ -363,9 +386,16 @@ impl RunExecutor {
                     tool_steps: vec![],
                     total_input_tokens: 0,
                     total_output_tokens: 0,
+                    summary_input_tokens: 0,
+                    summary_output_tokens: 0,
                 }
             }
         };
+
+        // Fill in summary LLM token usage from context
+        let (sin, sout) = ctx.get_summary_tokens();
+        result.summary_input_tokens = sin;
+        result.summary_output_tokens = sout;
 
         Ok(result)
     }
@@ -387,6 +417,8 @@ impl RunExecutor {
                         tool_steps: exec_summary.tool_steps,
                         total_input_tokens: input_tokens,
                         total_output_tokens: output_tokens,
+                        summary_input_tokens: 0,
+                        summary_output_tokens: 0,
                     },
                     LoopOutcome::Stopped => RunResult {
                         output: String::new(),
@@ -395,6 +427,8 @@ impl RunExecutor {
                         tool_steps: exec_summary.tool_steps,
                         total_input_tokens: input_tokens,
                         total_output_tokens: output_tokens,
+                        summary_input_tokens: 0,
+                        summary_output_tokens: 0,
                     },
                     LoopOutcome::MaxIterations => RunResult {
                         output: String::new(),
@@ -403,6 +437,8 @@ impl RunExecutor {
                         tool_steps: exec_summary.tool_steps,
                         total_input_tokens: input_tokens,
                         total_output_tokens: output_tokens,
+                        summary_input_tokens: 0,
+                        summary_output_tokens: 0,
                     },
                     LoopOutcome::Failure(msg) => RunResult {
                         output: String::new(),
@@ -411,6 +447,8 @@ impl RunExecutor {
                         tool_steps: exec_summary.tool_steps,
                         total_input_tokens: input_tokens,
                         total_output_tokens: output_tokens,
+                        summary_input_tokens: 0,
+                        summary_output_tokens: 0,
                     },
                 }
             }
@@ -421,6 +459,8 @@ impl RunExecutor {
                 tool_steps: vec![],
                 total_input_tokens: 0,
                 total_output_tokens: 0,
+                summary_input_tokens: 0,
+                summary_output_tokens: 0,
             },
         }
     }

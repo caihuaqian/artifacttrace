@@ -156,6 +156,8 @@ pub struct AgenticLoop {
     pub(super) event_callback: Option<Arc<EventCallback>>,
     /// Cancellation flag
     pub(super) cancelled: Option<Arc<AtomicBool>>,
+    /// Summary LLM for file history generation
+    pub(super) summary_llm: Option<Arc<dyn artifacttrace_llm::LlmProvider>>,
 }
 
 impl AgenticLoop {
@@ -167,6 +169,7 @@ impl AgenticLoop {
             config: LoopConfig::default(),
             event_callback: None,
             cancelled: None,
+            summary_llm: None,
         }
     }
 
@@ -185,6 +188,12 @@ impl AgenticLoop {
     /// Set cancellation flag.
     pub fn with_cancelled(mut self, cancelled: Option<Arc<AtomicBool>>) -> Self {
         self.cancelled = cancelled;
+        self
+    }
+
+    /// Set summary LLM for file history generation.
+    pub fn with_summary_llm(mut self, llm: Option<Arc<dyn artifacttrace_llm::LlmProvider>>) -> Self {
+        self.summary_llm = llm;
         self
     }
 
@@ -215,10 +224,16 @@ impl AgenticLoop {
     pub(super) fn extract_file_refs(&self, tool_name: &str, arguments: &serde_json::Value) -> (Vec<String>, Vec<String>, Vec<String>) {
         let path = arguments.get("path").and_then(|v| v.as_str()).map(|s| s.to_string());
 
+        let source = arguments.get("source").and_then(|v| v.as_str()).map(|s| s.to_string());
+        let destination = arguments.get("destination").and_then(|v| v.as_str()).map(|s| s.to_string());
+
         match tool_name {
             "read_file" => (path.into_iter().collect(), vec![], vec![]),
             "write_file" => (vec![], path.into_iter().collect(), vec![]),
             "apply_patch" => (vec![], vec![], path.into_iter().collect()),
+            "delete_file" => (vec![], path.into_iter().collect(), vec![]),
+            "move_file" => (source.into_iter().collect(), destination.into_iter().collect(), vec![]),
+            "copy_file" => (vec![], destination.into_iter().collect(), vec![]),
             _ => (vec![], vec![], vec![])
         }
     }

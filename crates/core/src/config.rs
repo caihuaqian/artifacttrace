@@ -72,6 +72,15 @@ pub struct Settings {
     #[serde(rename = "defaultModel", skip_serializing_if = "Option::is_none")]
     pub default_model: Option<String>,
 
+    /// 小模型，用于文件历史总结 (格式: provider/modelId)
+    /// 如果未配置，fallback 到 default_model
+    #[serde(rename = "summaryModel", skip_serializing_if = "Option::is_none")]
+    pub summary_model: Option<String>,
+
+    /// 是否启用文件历史功能（默认 true）
+    #[serde(rename = "enableFileHistory", skip_serializing_if = "Option::is_none")]
+    pub enable_file_history: Option<bool>,
+
     /// API 服务配置
     pub api: ApiConfig,
 
@@ -170,6 +179,8 @@ impl Default for Settings {
             token: "default_token".to_string(),
             workspace_path: ".".to_string(),
             default_model: None,
+            summary_model: None,
+            enable_file_history: None,
             api: ApiConfig::default(),
             model_providers: HashMap::new(),
             mcp_servers: Vec::new(),
@@ -361,6 +372,17 @@ impl Settings {
                     .find(|m| m.id == model_id)
                     .map(|model| (provider, model))
             })
+    }
+
+    /// 获取 summary model 配置（优先 summaryModel，fallback 到 defaultModel）
+    pub fn get_summary_model_str(&self) -> Option<&str> {
+        self.summary_model.as_deref()
+            .or(self.default_model.as_deref())
+    }
+
+    /// 是否启用文件历史功能（默认 true）
+    pub fn is_file_history_enabled(&self) -> bool {
+        self.enable_file_history.unwrap_or(true)
     }
 
     /// 列出所有可用模型

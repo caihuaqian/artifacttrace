@@ -157,6 +157,39 @@ pub fn create_llm_provider(workspace_root: &PathBuf) -> Result<Arc<dyn LlmProvid
     Ok(Arc::new(llm))
 }
 
+/// Create a separate LLM provider for file history summarization.
+/// Uses summary_model if configured, otherwise falls back to default_model.
+pub fn create_summary_llm_provider(workspace_root: &PathBuf) -> Result<Arc<dyn LlmProvider>, String> {
+    use artifacttrace_core::Settings;
+
+    let settings_path = workspace_root.join(".at").join("settings.json");
+    if !settings_path.exists() {
+        return Err(format!("settings.json not found at {:?}", settings_path));
+    }
+
+    let settings = Settings::from_file(&settings_path)
+        .map_err(|e| format!("Failed to load settings: {}", e))?;
+
+    let model_str = settings.get_summary_model_str()
+        .ok_or("No summary or default model configured")?;
+
+    let parts: Vec<&str> = model_str.splitn(2, '/').collect();
+    if parts.len() != 2 {
+        return Err(format!("Invalid model format: {}. Expected: provider/modelId", model_str));
+    }
+
+    let (provider, _model_def) = settings.get_model(parts[0], parts[1])
+        .ok_or_else(|| format!("Summary model {}/{} not found in settings", parts[0], parts[1]))?;
+
+    let llm = OpenAiProvider::new(
+        provider.base_url.clone(),
+        provider.api_key.clone(),
+        parts[1].to_string(),
+    );
+
+    Ok(Arc::new(llm))
+}
+
 // ============================================================================
 // 其他工具函数
 // ============================================================================

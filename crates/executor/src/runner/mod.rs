@@ -75,6 +75,7 @@ pub mod tools;
 pub mod executor;
 pub mod prompt;
 pub mod mcp;
+pub mod file_history_processor;
 
 pub use tool::{Tool, ToolError, ToolOutput};
 pub use registry::ToolRegistry;

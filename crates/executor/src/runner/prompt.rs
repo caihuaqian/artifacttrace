@@ -92,6 +92,8 @@ pub struct PromptBuilder {
     ui_context: Option<UiContext>,
     /// History Summary content (Layer 3, from Compact operation)
     history_summary: Option<String>,
+    /// Foreign agent summary (injected only during delegate)
+    foreign_agent_summary: Option<String>,
 }
 
 impl PromptBuilder {
@@ -108,6 +110,7 @@ impl PromptBuilder {
             extra_context: Vec::new(),
             ui_context: None,
             history_summary: None,
+            foreign_agent_summary: None,
         }
     }
 
@@ -120,6 +123,7 @@ impl PromptBuilder {
             extra_context: Vec::new(),
             ui_context: None,
             history_summary: None,
+            foreign_agent_summary: None,
         }
     }
 
@@ -132,6 +136,7 @@ impl PromptBuilder {
             extra_context: Vec::new(),
             ui_context: None,
             history_summary: None,
+            foreign_agent_summary: None,
         }
     }
 
@@ -163,6 +168,12 @@ impl PromptBuilder {
     /// * `summary` - History Summary content in Markdown format
     pub fn with_history_summary(mut self, summary: impl Into<String>) -> Self {
         self.history_summary = Some(summary.into());
+        self
+    }
+
+    /// Set foreign agent summary (only used during delegate/callagent).
+    pub fn with_foreign_agent_summary(mut self, summary: impl Into<String>) -> Self {
+        self.foreign_agent_summary = Some(summary.into());
         self
     }
 
@@ -219,6 +230,11 @@ impl PromptBuilder {
         // Layer 2: History Summary (optional)
         if let Some(layer2) = self.build_layer2() {
             messages.push(ChatMessage::system(layer2));
+        }
+
+        // Layer 2.5: Foreign Agent Summary (only during delegate)
+        if let Some(ref summary) = self.foreign_agent_summary {
+            messages.push(ChatMessage::system(summary.clone()));
         }
 
         // Layer 3: Recent History (from caller)

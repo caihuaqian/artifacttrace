@@ -12,12 +12,41 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use artifacttrace_core::{DpmlDataRef, TraceEvent};
+use artifacttrace_core::file_history::realtime::PendingSummary;
 use artifacttrace_llm::{ChatMessage, LlmResponse, LlmResponseContent, LlmStreamChunk, ToolCallRequest, ToolDefinition};
 use futures::StreamExt;
 use tokio::time::timeout;
 
 use super::context::RunnerContext;
+use super::file_history_processor;
 use crate::error::ExecutorError;
+
+/// Drain pending file history summaries in background.
+fn drain_pending_summaries(
+    pending: &mut Vec<PendingSummary>,
+    ctx: &RunnerContext,
+    summary_llm: &Option<Arc<dyn artifacttrace_llm::LlmProvider>>,
+    final_text: &str,
+) {
+    if pending.is_empty() {
+        return;
+    }
+    let all_pending = std::mem::take(pending);
+    let run_id = ctx.run_id.clone();
+    let agent_id = ctx.agent_id.clone();
+    let task_id = ctx.task_id.clone();
+    let ws_root = ctx.workspace_root.clone();
+    let slm = summary_llm.clone();
+    let text = final_text.to_string();
+    let sin = Some(ctx.summary_input_tokens.clone());
+    let sout = Some(ctx.summary_output_tokens.clone());
+    tokio::spawn(async move {
+        file_history_processor::process_pending_summaries(
+            &run_id, &agent_id, task_id.as_deref(), &ws_root,
+            &all_pending, &text, slm.as_ref(), sin, sout,
+        ).await;
+    });
+}
 
 impl AgenticLoop {
     /// Run the agentic loop with pre-built messages (5-layer architecture).
@@ -46,6 +75,9 @@ impl AgenticLoop {
         let mut total_output_tokens: u64 = 0;
         let mut available_inputs: Vec<DpmlDataRef> = Vec::new();
 
+        // File history tracking
+        let mut pending_summaries: Vec<PendingSummary> = Vec::new();
+
         // Extract user message for input reference
         let user_message: String = messages.last()
             .and_then(|m| m.content.as_ref())
@@ -65,6 +97,7 @@ impl AgenticLoop {
                     "iteration": iteration
                 }).to_string());
 
+                drain_pending_summaries(&mut pending_summaries, ctx, &self.summary_llm, "");
                 return Ok(LoopExecutionSummary::stopped(tool_steps, iteration)
                     .with_tokens(total_input_tokens, total_output_tokens));
             }
@@ -107,7 +140,13 @@ impl AgenticLoop {
             tracing::info!("Calling LLM...");
             let llm_start = std::time::Instant::now();
 
-            let response = self.call_llm_streaming(&messages, &tool_defs, &step_id, &model_call_id, ctx).await?;
+            let response = match self.call_llm_streaming(&messages, &tool_defs, &step_id, &model_call_id, ctx).await {
+                Ok(r) => r,
+                Err(e) => {
+                    drain_pending_summaries(&mut pending_summaries, ctx, &self.summary_llm, "");
+                    return Err(e);
+                }
+            };
 
             let llm_duration_ms = llm_start.elapsed().as_millis() as u64;
             let token_usage_json = response.token_usage.as_ref().map(|u| serde_json::json!({"input": u.input, "output": u.output}));
@@ -134,6 +173,26 @@ impl AgenticLoop {
                         "token_usage": token_usage_json
                     }).to_string());
 
+                    // File history: process all pending summaries in background
+                    if !pending_summaries.is_empty() {
+                        let all_pending = std::mem::take(&mut pending_summaries);
+                        let agent_final_text = text.clone();
+                        let run_id = ctx.run_id.clone();
+                        let agent_id = ctx.agent_id.clone();
+                        let task_id = ctx.task_id.clone();
+                        let ws_root = ctx.workspace_root.clone();
+                        let slm = self.summary_llm.clone();
+                        let sin = Some(ctx.summary_input_tokens.clone());
+                        let sout = Some(ctx.summary_output_tokens.clone());
+                        tokio::spawn(async move {
+                            file_history_processor::process_pending_summaries(
+                                &run_id, &agent_id, task_id.as_deref(), &ws_root,
+                                &all_pending, &agent_final_text, slm.as_ref(),
+                                sin, sout,
+                            ).await;
+                        });
+                    }
+
                     return Ok(LoopExecutionSummary::response(text, tool_steps, iteration)
                         .with_tokens(total_input_tokens, total_output_tokens));
                 }
@@ -157,7 +216,11 @@ impl AgenticLoop {
                     messages.push(ChatMessage::assistant_with_tool_calls(content.as_deref().unwrap_or(""), calls.clone()));
 
                     tracing::info!("Executing tool calls...");
-                    let results = self.execute_tool_calls_with_trace(&calls, ctx, &step_id).await;
+                    // Enrich context with last model text and summary LLM for file history
+                    let mut tool_ctx = ctx.clone();
+                    tool_ctx.last_model_text = content.clone();
+                    tool_ctx.summary_llm = self.summary_llm.clone();
+                    let results = self.execute_tool_calls_with_trace(&calls, &tool_ctx, &step_id).await;
 
                     available_inputs.clear();
 
@@ -190,10 +253,42 @@ impl AgenticLoop {
                             available_inputs.push(DpmlDataRef::file_read(file));
                         }
                     }
+
+                    // File history: track file operations from this iteration
+                    if ctx.enable_file_history {
+                        let mut iteration_file_ops = Vec::new();
+                        for result in &results {
+                            iteration_file_ops.extend(file_history_processor::classify_as_file_ops(result, &ctx.workspace_root));
+                        }
+                        if !iteration_file_ops.is_empty() {
+                            pending_summaries.push(PendingSummary {
+                                file_ops: iteration_file_ops,
+                                model_text_with_tools: content.clone(),
+                            });
+                        }
+                    }
                 }
             }
 
             tracing::info!("=== Iteration {} Complete ===", iteration);
+        }
+
+        // File history: drain any remaining pending summaries on loop exit
+        if !pending_summaries.is_empty() {
+            let all_pending = std::mem::take(&mut pending_summaries);
+            let run_id = ctx.run_id.clone();
+            let agent_id = ctx.agent_id.clone();
+            let task_id = ctx.task_id.clone();
+            let ws_root = ctx.workspace_root.clone();
+            let slm = self.summary_llm.clone();
+            let sin = Some(ctx.summary_input_tokens.clone());
+            let sout = Some(ctx.summary_output_tokens.clone());
+            tokio::spawn(async move {
+                file_history_processor::process_pending_summaries(
+                    &run_id, &agent_id, task_id.as_deref(), &ws_root,
+                    &all_pending, "", slm.as_ref(), sin, sout,
+                ).await;
+            });
         }
 
         Ok(LoopExecutionSummary::max_iterations(tool_steps, self.config.max_iterations)
@@ -236,6 +331,9 @@ impl AgenticLoop {
         let mut total_output_tokens: u64 = 0;
         let mut available_inputs: Vec<DpmlDataRef> = Vec::new();
 
+        // File history tracking
+        let mut pending_summaries: Vec<PendingSummary> = Vec::new();
+
         for iteration in 1..=self.config.max_iterations {
             let step_id = format!("step_{}", iteration);
             tracing::info!("=== Loop Iteration {} ===", iteration);
@@ -249,6 +347,7 @@ impl AgenticLoop {
                     "iteration": iteration
                 }).to_string());
 
+                drain_pending_summaries(&mut pending_summaries, ctx, &self.summary_llm, "");
                 return Ok(LoopExecutionSummary::stopped(tool_steps, iteration)
                     .with_tokens(total_input_tokens, total_output_tokens));
             }
@@ -314,7 +413,13 @@ impl AgenticLoop {
             tracing::info!("Calling LLM...");
             let llm_start = std::time::Instant::now();
 
-            let response = self.call_llm_streaming(&messages, &tool_defs, &step_id, &model_call_id, ctx).await?;
+            let response = match self.call_llm_streaming(&messages, &tool_defs, &step_id, &model_call_id, ctx).await {
+                Ok(r) => r,
+                Err(e) => {
+                    drain_pending_summaries(&mut pending_summaries, ctx, &self.summary_llm, "");
+                    return Err(e);
+                }
+            };
 
             let llm_duration_ms = llm_start.elapsed().as_millis() as u64;
             let token_usage_json = response.token_usage.as_ref().map(|u| serde_json::json!({"input": u.input, "output": u.output}));
@@ -341,6 +446,26 @@ impl AgenticLoop {
                         "token_usage": token_usage_json
                     }).to_string());
 
+                    // File history: process all pending summaries in background
+                    if !pending_summaries.is_empty() {
+                        let all_pending = std::mem::take(&mut pending_summaries);
+                        let agent_final_text = text.clone();
+                        let run_id = ctx.run_id.clone();
+                        let agent_id = ctx.agent_id.clone();
+                        let task_id = ctx.task_id.clone();
+                        let ws_root = ctx.workspace_root.clone();
+                        let slm = self.summary_llm.clone();
+                        let sin = Some(ctx.summary_input_tokens.clone());
+                        let sout = Some(ctx.summary_output_tokens.clone());
+                        tokio::spawn(async move {
+                            file_history_processor::process_pending_summaries(
+                                &run_id, &agent_id, task_id.as_deref(), &ws_root,
+                                &all_pending, &agent_final_text, slm.as_ref(),
+                                sin, sout,
+                            ).await;
+                        });
+                    }
+
                     return Ok(LoopExecutionSummary::response(text, tool_steps, iteration)
                         .with_tokens(total_input_tokens, total_output_tokens));
                 }
@@ -364,7 +489,11 @@ impl AgenticLoop {
                     messages.push(ChatMessage::assistant_with_tool_calls(content.as_deref().unwrap_or(""), calls.clone()));
 
                     tracing::info!("Executing tool calls...");
-                    let results = self.execute_tool_calls_with_trace(&calls, ctx, &step_id).await;
+                    // Enrich context with last model text and summary LLM for file history
+                    let mut tool_ctx = ctx.clone();
+                    tool_ctx.last_model_text = content.clone();
+                    tool_ctx.summary_llm = self.summary_llm.clone();
+                    let results = self.execute_tool_calls_with_trace(&calls, &tool_ctx, &step_id).await;
 
                     available_inputs.clear();
 
@@ -397,10 +526,42 @@ impl AgenticLoop {
                             available_inputs.push(DpmlDataRef::file_read(file));
                         }
                     }
+
+                    // File history: track file operations from this iteration
+                    if ctx.enable_file_history {
+                        let mut iteration_file_ops = Vec::new();
+                        for result in &results {
+                            iteration_file_ops.extend(file_history_processor::classify_as_file_ops(result, &ctx.workspace_root));
+                        }
+                        if !iteration_file_ops.is_empty() {
+                            pending_summaries.push(PendingSummary {
+                                file_ops: iteration_file_ops,
+                                model_text_with_tools: content.clone(),
+                            });
+                        }
+                    }
                 }
             }
 
             tracing::info!("=== Iteration {} Complete ===", iteration);
+        }
+
+        // File history: drain any remaining pending summaries on loop exit
+        if !pending_summaries.is_empty() {
+            let all_pending = std::mem::take(&mut pending_summaries);
+            let run_id = ctx.run_id.clone();
+            let agent_id = ctx.agent_id.clone();
+            let task_id = ctx.task_id.clone();
+            let ws_root = ctx.workspace_root.clone();
+            let slm = self.summary_llm.clone();
+            let sin = Some(ctx.summary_input_tokens.clone());
+            let sout = Some(ctx.summary_output_tokens.clone());
+            tokio::spawn(async move {
+                file_history_processor::process_pending_summaries(
+                    &run_id, &agent_id, task_id.as_deref(), &ws_root,
+                    &all_pending, "", slm.as_ref(), sin, sout,
+                ).await;
+            });
         }
 
         Ok(LoopExecutionSummary::max_iterations(tool_steps, self.config.max_iterations)

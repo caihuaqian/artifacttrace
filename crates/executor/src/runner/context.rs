@@ -1,10 +1,14 @@
 //! Runner context for tool execution.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::fmt;
 use artifacttrace_core::{ToolPermissions, RunStartContext};
+use artifacttrace_llm::LlmProvider;
 
 /// Runner context passed to tools during execution.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RunnerContext {
     /// Run ID.
     pub run_id: String,
@@ -62,6 +66,31 @@ pub struct RunnerContext {
 
     /// 运行模式: "task" 或 "agent"
     pub mode: Option<String>,
+
+    /// 是否启用文件历史功能
+    pub enable_file_history: bool,
+
+    /// 最近一轮 model 输出文本（用于 file history sufficiency 判断）
+    pub last_model_text: Option<String>,
+
+    /// Summary LLM（用于 file history sufficiency 判断）
+    pub summary_llm: Option<Arc<dyn LlmProvider>>,
+
+    /// 小模型 token 累计（跨 Clone 共享）
+    pub summary_input_tokens: Arc<AtomicU64>,
+    pub summary_output_tokens: Arc<AtomicU64>,
+}
+
+impl fmt::Debug for RunnerContext {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RunnerContext")
+            .field("run_id", &self.run_id)
+            .field("agent_id", &self.agent_id)
+            .field("task_id", &self.task_id)
+            .field("enable_file_history", &self.enable_file_history)
+            .field("summary_llm", &self.summary_llm.as_ref().map(|_| "<LlmProvider>"))
+            .finish()
+    }
 }
 
 impl RunnerContext {
@@ -91,6 +120,11 @@ impl RunnerContext {
             history_mode: None,
             ui_context: None,
             mode: None,
+            enable_file_history: true,
+            last_model_text: None,
+            summary_llm: None,
+            summary_input_tokens: Arc::new(AtomicU64::new(0)),
+            summary_output_tokens: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -176,6 +210,26 @@ impl RunnerContext {
     pub fn with_mode(mut self, mode: Option<String>) -> Self {
         self.mode = mode;
         self
+    }
+
+    /// Set whether file history is enabled.
+    pub fn with_enable_file_history(mut self, enabled: bool) -> Self {
+        self.enable_file_history = enabled;
+        self
+    }
+
+    /// Record summary LLM token usage.
+    pub fn add_summary_tokens(&self, input: u32, output: u32) {
+        self.summary_input_tokens.fetch_add(input as u64, Ordering::Relaxed);
+        self.summary_output_tokens.fetch_add(output as u64, Ordering::Relaxed);
+    }
+
+    /// Get accumulated summary LLM token usage.
+    pub fn get_summary_tokens(&self) -> (u64, u64) {
+        (
+            self.summary_input_tokens.load(Ordering::Relaxed),
+            self.summary_output_tokens.load(Ordering::Relaxed),
+        )
     }
 
     /// Infer call source type based on run_mode.
@@ -287,6 +341,11 @@ impl Default for RunnerContext {
             history_mode: None,
             ui_context: None,
             mode: None,
+            enable_file_history: true,
+            last_model_text: None,
+            summary_llm: None,
+            summary_input_tokens: Arc::new(AtomicU64::new(0)),
+            summary_output_tokens: Arc::new(AtomicU64::new(0)),
         }
     }
 }

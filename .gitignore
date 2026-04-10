@@ -49,5 +49,9 @@ workspace/tasks/*/.at/
 workspace/agents/*/run/
 workspace/trace/
 
+# Auto-generated test task data (keep only hand-written test projects)
+tasks/04-*
+tasks/fh-*
+
 # Claude Code plans (local)
 .claude/plans/

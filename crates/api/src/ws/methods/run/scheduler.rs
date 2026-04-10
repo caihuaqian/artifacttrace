@@ -181,6 +181,25 @@ async fn execute_run_worker(
         tracing::debug!("Loaded history summary for task {}", task_id);
     }
 
+    // File history: inject parent agent's file history during delegate
+    let file_history_enabled = artifacttrace_core::settings()
+        .map(|s| s.is_file_history_enabled()).unwrap_or(true);
+
+    if file_history_enabled && request.run_mode.as_deref() == Some("delegate") {
+        if let Some(parent_agent_id) = &request.parent_agent_id {
+            let histories = artifacttrace_core::file_history::storage::load_all_file_histories(
+                &working_dir, &task_id, parent_agent_id,
+            );
+            if !histories.is_empty() {
+                let summary = artifacttrace_core::file_history::storage::format_agent_summary(
+                    parent_agent_id, &histories,
+                );
+                prompt_builder = prompt_builder.with_foreign_agent_summary(summary);
+                tracing::info!("Injected file history from parent agent {} for delegate", parent_agent_id);
+            }
+        }
+    }
+
     // 获取工具定义
     let tools = Arc::new(ToolRegistry::new());
     register_builtin_tools(&tools);
@@ -247,7 +266,14 @@ async fn execute_run_worker(
     });
 
     // 执行 - 同时处理事件转发以保证顺序
-    let executor = RunExecutor::new(llm, tools).with_event_callback(event_callback);
+    let summary_llm = if file_history_enabled {
+        utils::create_summary_llm_provider(&workspace_root).ok()
+    } else {
+        None
+    };
+    let executor = RunExecutor::new(llm, tools)
+        .with_event_callback(event_callback)
+        .with_summary_llm(summary_llm.clone());
 
     // 启动事件转发任务（使用 join 确保所有事件处理完再继续）
     let registry_clone = registry.clone();
@@ -300,11 +326,11 @@ async fn execute_run_worker(
     let _ = forwarder_handle.await;
 
     // 处理结果
-    let (mut status, mut output, mut error_msg, mut tool_steps, mut input_tokens, mut output_tokens) = match result {
-        Ok(r) => (r.status, r.output, r.error, r.tool_steps, r.total_input_tokens, r.total_output_tokens),
+    let (mut status, mut output, mut error_msg, mut tool_steps, mut input_tokens, mut output_tokens, summary_in_tokens, summary_out_tokens) = match result {
+        Ok(r) => (r.status, r.output, r.error, r.tool_steps, r.total_input_tokens, r.total_output_tokens, r.summary_input_tokens, r.summary_output_tokens),
         Err(e) => {
             tracing::error!("Run {} failed: {}", run_id, e);
-            (artifacttrace_core::RunStatus::Failed, String::new(), Some(e.to_string()), vec![], 0, 0)
+            (artifacttrace_core::RunStatus::Failed, String::new(), Some(e.to_string()), vec![], 0, 0, 0, 0)
         }
     };
 
@@ -370,6 +396,21 @@ async fn execute_run_worker(
                         retry_prompt_builder = retry_prompt_builder.with_history_summary(&summary);
                     }
 
+                    // Re-inject foreign agent summary for delegate mode
+                    if file_history_enabled && request.run_mode.as_deref() == Some("delegate") {
+                        if let Some(parent_agent_id) = &request.parent_agent_id {
+                            let histories = artifacttrace_core::file_history::storage::load_all_file_histories(
+                                &working_dir, &task_id, parent_agent_id,
+                            );
+                            if !histories.is_empty() {
+                                let fh_summary = artifacttrace_core::file_history::storage::format_agent_summary(
+                                    parent_agent_id, &histories,
+                                );
+                                retry_prompt_builder = retry_prompt_builder.with_foreign_agent_summary(fh_summary);
+                            }
+                        }
+                    }
+
                     let retry_messages = retry_prompt_builder.build_all_layers(&user_message, &retry_history);
                     tracing::info!(
                         "Retry: built {} messages (was {} before compact)",
@@ -425,7 +466,8 @@ async fn execute_run_worker(
                         });
 
                         let retry_executor = RunExecutor::new(retry_llm, retry_tools)
-                            .with_event_callback(retry_callback);
+                            .with_event_callback(retry_callback)
+                            .with_summary_llm(summary_llm.clone());
 
                         let retry_result = retry_executor.execute_with_messages(
                             &retry_run_id, &task_id, &agent_id,
@@ -506,6 +548,13 @@ async fn execute_run_worker(
                 .with_token_usage(input_tokens as u32, output_tokens as u32))
     };
     registry.publish(&task_id, &agent_id, end_event).await;
+
+    if summary_in_tokens > 0 || summary_out_tokens > 0 {
+        tracing::info!(
+            "[SummaryTokens] run={} agent={} summary_input={} summary_output={}",
+            run_id, agent_id, summary_in_tokens, summary_out_tokens
+        );
+    }
 
     // 生成 SUMMARY.txt
     let summary = utils::generate_summary(&run_id, &agent_id, &user_message, &tool_steps, &output, &status, &error_msg);

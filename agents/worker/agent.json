@@ -1,0 +1,1 @@
+{"id":"worker","name":"Worker","description":"Executes delegated tasks. Reads and writes files.","tool_permissions":{"mode":"all"}}

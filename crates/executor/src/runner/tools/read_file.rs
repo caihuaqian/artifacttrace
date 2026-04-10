@@ -6,6 +6,7 @@ use async_trait::async_trait;
 
 use crate::runner::tool::{Tool, ToolError, ToolOutput, require_str, optional_str};
 use crate::runner::RunnerContext;
+use artifacttrace_core::file_history;
 
 /// Maximum file size to read (1MB)
 const MAX_READ_SIZE: u64 = 1024 * 1024;
@@ -35,7 +36,11 @@ impl Tool for ReadFileTool {
     }
 
     fn description(&self) -> &str {
-        "Read the contents of a file. Returns the file content as a string. Maximum file size is 1MB - use offset/limit for larger files."
+        "Read the contents of a file. If previous agents have analyzed this file, \
+         their summaries will be returned instead — you should use the summary directly \
+         unless it clearly lacks the specific detail you need. Only set force=true \
+         when the summary is insufficient for your task. \
+         Maximum file size is 1MB - use offset/limit for larger files."
     }
 
     fn parameters_schema(&self) -> serde_json::Value {
@@ -55,6 +60,11 @@ impl Tool for ReadFileTool {
                     "type": "integer",
                     "description": "Maximum number of lines to read (optional)",
                     "minimum": 1
+                },
+                "force": {
+                    "type": "boolean",
+                    "description": "Set to true only when the returned summary lacks specific detail you need. Prefer using summaries to save context.",
+                    "default": false
                 }
             },
             "required": ["path"]
@@ -85,6 +95,106 @@ impl Tool for ReadFileTool {
                 "Path is not a file: {}",
                 path.display()
             )));
+        }
+
+        // File history interception: if enabled and history exists and force!=true, return summaries
+        let force = params.get("force")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
+        if !force && ctx.enable_file_history {
+            if let Some(task_id) = &ctx.task_id {
+                let mut history = file_history::storage::load_any_agent_file_history(
+                    &ctx.workspace_root, task_id, path_str,
+                );
+
+                if !history.is_empty() {
+                    // Get current mtime for external modification detection
+                    let current_mtime = std::fs::metadata(&path).ok()
+                        .and_then(|m| m.modified().ok())
+                        .map(|t| t.duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default().as_millis() as i64);
+
+                    let should_clear = file_history::classifier::mark_validity(
+                        &mut history, current_mtime,
+                    );
+
+                    if should_clear {
+                        // mtime mismatch → external modification → clear history
+                        file_history::storage::clear_file_history(
+                            &ctx.workspace_root, task_id, path_str,
+                        );
+                    } else {
+                        let valid: Vec<_> = history.iter().filter(|e| e.valid).collect();
+                        if !valid.is_empty() {
+                            let mut summary_text = String::new();
+                            for e in &valid {
+                                summary_text.push_str(&format!(
+                                    "- {} by {}: {}\n",
+                                    e.operation.display_name(),
+                                    e.agent_id,
+                                    e.summary
+                                ));
+                            }
+
+                            // Use small model to check if summary is sufficient
+                            let sufficient = if let Some(ref llm) = ctx.summary_llm {
+                                let prompt = file_history::prompts::build_sufficiency_check_prompt(
+                                    path_str,
+                                    &summary_text,
+                                    ctx.last_model_text.as_deref(),
+                                );
+                                let msgs = vec![artifacttrace_llm::ChatMessage::user(prompt)];
+                                match llm.respond(&msgs, &[]).await {
+                                    Ok(resp) => {
+                                        if let Some(tu) = &resp.token_usage {
+                                            ctx.add_summary_tokens(tu.input, tu.output);
+                                        }
+                                        match resp.content {
+                                            artifacttrace_llm::LlmResponseContent::Text(text) => {
+                                                let answer = text.trim().to_uppercase();
+                                                tracing::debug!("File history sufficiency check for {}: {}", path_str, answer);
+                                                answer.starts_with("YES")
+                                            }
+                                            _ => true,
+                                        }
+                                    },
+                                    Err(e) => {
+                                        tracing::warn!("Sufficiency check failed for {}: {}, defaulting to summary", path_str, e);
+                                        true
+                                    }
+                                }
+                            } else {
+                                true
+                            };
+
+                            if sufficient {
+                                let mut text = format!(
+                                    "=== File History for {} ===\n\
+                                     Previous agents have analyzed this file. Summaries below:\n\n{}",
+                                    path_str, summary_text
+                                );
+                                text.push_str(&format!(
+                                    "\nYou should use the summaries above directly. \
+                                    Only use read_file(path=\"{}\", force=true) if the summary \
+                                    clearly lacks the specific detail you need for your current task.",
+                                    path_str
+                                ));
+
+                                return Ok(ToolOutput::success(
+                                    serde_json::json!({
+                                        "path": path_str,
+                                        "has_history": true,
+                                        "history": text,
+                                    }),
+                                    start.elapsed(),
+                                ));
+                            }
+                            // Not sufficient — fall through to read full file
+                        }
+                    }
+                }
+            }
         }
 
         // Check file size
