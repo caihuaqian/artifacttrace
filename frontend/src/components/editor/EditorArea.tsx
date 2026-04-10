@@ -48,13 +48,11 @@ export default function EditorArea({ onSave, onLoad, onSelectionChange }: Props)
           // Calculate byte offset and count using Monaco API
           // Note: Monaco uses UTF-16 positions, we need to convert to UTF-8 byte offsets
           const startPosition = selection.getStartPosition();
-          const endPosition = selection.getEndPosition();
 
           // Get offset at start position (Monaco returns UTF-16 code unit offset)
           // For ASCII text, UTF-16 offset = UTF-8 byte offset
           // For non-ASCII, we need to calculate actual UTF-8 byte offset
           const startOffset = model.getOffsetAt(startPosition);
-          const endOffset = model.getOffsetAt(endPosition);
 
           // Calculate UTF-8 byte count from the selected text
           const byteCount = new TextEncoder().encode(text).length;

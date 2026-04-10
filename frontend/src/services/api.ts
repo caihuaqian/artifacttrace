@@ -452,6 +452,7 @@ export type TraceEventType =
   | 'tool_call_completed'
   | 'tool_call_failed'
   | 'model_call_chunk'  // 流式事件，不持久化
+  | 'tool_call_chunk'   // 工具调用流式进度，不持久化
   | 'file_changed';  // 文件变化事件，不持久化，用于前端刷新
 
 export interface ToolCallInfo {

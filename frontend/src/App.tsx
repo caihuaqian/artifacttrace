@@ -1,5 +1,5 @@
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
-import { ConfigProvider, App as AntdApp } from 'antd';
+import { ConfigProvider, App as AntdApp, Spin } from 'antd';
 import MainLayout from './layouts/MainLayout';
 import TasksListPage from './pages/Tasks';
 import TaskDetailPage from './pages/TaskDetail';
@@ -8,6 +8,65 @@ import SettingsPage from './pages/Settings';
 import ArtifactsPage from './pages/Artifacts';
 import ArtifactDetailPage from './pages/ArtifactDetail';
 import TracePage from './pages/Trace';
+import SetupWizard, { isSetupComplete } from './components/SetupWizard';
+import { useSettingsStore } from './store/settingsStore';
+import { useEffect, useState } from 'react';
+
+function AppContent() {
+  const { settings, isLoading, loadSettings } = useSettingsStore();
+  const [showWizard, setShowWizard] = useState(false);
+
+  // 加载设置
+  useEffect(() => {
+    loadSettings();
+  }, [loadSettings]);
+
+  // 判断是否需要显示配置向导
+  useEffect(() => {
+    if (!isLoading && settings) {
+      if (!isSetupComplete(settings)) {
+        setShowWizard(true);
+      }
+    }
+  }, [isLoading, settings]);
+
+  // 加载中
+  if (isLoading) {
+    return (
+      <div style={{
+        height: '100vh',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}>
+        <Spin size="large" tip="加载中..." />
+      </div>
+    );
+  }
+
+  // 显示配置向导
+  if (showWizard) {
+    return <SetupWizard onComplete={() => setShowWizard(false)} />;
+  }
+
+  // 显示主应用
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route path="/" element={<MainLayout />}>
+          <Route index element={<TasksListPage />} />
+          <Route path="tasks" element={<TasksListPage />} />
+          <Route path="tasks/:taskId" element={<TaskDetailPage />} />
+          <Route path="artifacts" element={<ArtifactsPage />} />
+          <Route path="artifacts/:id" element={<ArtifactDetailPage />} />
+          <Route path="trace" element={<TracePage />} />
+          <Route path="agents" element={<AgentsPage />} />
+          <Route path="settings" element={<SettingsPage />} />
+        </Route>
+      </Routes>
+    </BrowserRouter>
+  );
+}
 
 function App() {
   return (
@@ -19,20 +78,7 @@ function App() {
       }}
     >
       <AntdApp>
-        <BrowserRouter>
-          <Routes>
-            <Route path="/" element={<MainLayout />}>
-              <Route index element={<TasksListPage />} />
-              <Route path="tasks" element={<TasksListPage />} />
-              <Route path="tasks/:taskId" element={<TaskDetailPage />} />
-              <Route path="artifacts" element={<ArtifactsPage />} />
-              <Route path="artifacts/:id" element={<ArtifactDetailPage />} />
-              <Route path="trace" element={<TracePage />} />
-              <Route path="agents" element={<AgentsPage />} />
-              <Route path="settings" element={<SettingsPage />} />
-            </Route>
-          </Routes>
-        </BrowserRouter>
+        <AppContent />
       </AntdApp>
     </ConfigProvider>
   );

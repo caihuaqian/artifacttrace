@@ -120,17 +120,14 @@ export default function MultiTabEditor({
       if ((e.ctrlKey || e.metaKey) && e.key === 's') {
         e.preventDefault();
         if (activeTabId) {
-          const tab = tabs.find(t => t.fileId === activeTabId);
-          if (tab && !tab.isDirectory) {
-            handleSaveFile(activeTabId);
-          }
+          handleSaveFile(activeTabId);
         }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeTabId, tabs, handleSaveFile]);
+  }, [activeTabId, handleSaveFile]);
 
   //! Toggle preview mode for markdown files
   const togglePreviewMode = () => {
