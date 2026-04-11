@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>File-Level Knowledge Caching in Multi-Agent Code Systems</title>
+  <link rel="stylesheet" href="vendor/reveal.min.css">
+  <link rel="stylesheet" href="vendor/white.min.css">
+  <link rel="stylesheet" href="vendor/monokai.min.css">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    :root {
+      --r-heading-font: 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+      --r-main-font: 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+      --accent: #1a6b3c; --accent-light: #e8f5e9;
+      --warn: #c62828; --blue: #1565c0;
+    }
+    .reveal { font-size: 28px; }
+    .reveal .slides { border: 1.5px #ddd solid; border-radius: 4px; }
+    .reveal .slides section { padding: 30px 50px; }
+    .reveal h2 { font-size: 1.5em; font-weight: 400; border-bottom: 2px solid var(--accent); padding-bottom: 6px; display: inline-block; }
+    .reveal section { text-align: left; }
+    .reveal ul { margin: 0.2em 0; padding-left: 1.1em; }
+    .reveal li { margin-bottom: 0.4em; line-height: 1.5; }
+
+    .cover { text-align: center !important; }
+    .cover h1 { font-size: 1.9em; margin-bottom: 0.15em; line-height: 1.3; font-weight: 400; }
+    .cover .subtitle { font-size: 1.05em; color: #555; margin-bottom: 1.5em; }
+    .tag { display: inline-block; padding: 2px 10px; border-radius: 3px; font-size: 0.7em; margin: 3px 4px; border: 1px solid #ccc; color: #555; }
+
+    .box { padding: 12px 16px; margin: 8px 0; border-radius: 3px; border-left: 3px solid #ddd; background: #fafafa; }
+    .box.green { border-left-color: var(--accent); background: var(--accent-light); }
+    .box.red { border-left-color: var(--warn); background: #fbe9e7; }
+    .box.blue { border-left-color: var(--blue); background: #e3f2fd; }
+
+    .metrics { display: flex; gap: 16px; margin: 18px 0; flex-wrap: wrap; }
+    .metric { background: #fff; border: 1px solid #ddd; border-radius: 3px; padding: 16px 22px; text-align: center; flex: 1; min-width: 130px; }
+    .metric .number { font-size: 1.7em; font-weight: 700; color: var(--accent); }
+    .metric .label { font-size: 0.7em; color: #666; margin-top: 4px; }
+    .metric .sub { font-size: 0.55em; color: #999; margin-top: 2px; }
+
+    .split { display: flex; gap: 28px; align-items: flex-start; margin-top: 15px; }
+
+    .reveal table { font-size: 0.8em; border-collapse: collapse; width: 100%; margin-top: 10px; }
+    .reveal table th { background: #f5f5f5; font-weight: 600; text-align: left; padding: 8px 12px; border-bottom: 2px solid #ddd; }
+    .reveal table td { padding: 7px 12px; border-bottom: 1px solid #eee; }
+    .reveal table .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .reveal table .accent { color: var(--accent); font-weight: 700; }
+
+    .small { font-size: 0.72em; color: #888; }
+    .reveal .slide-number { font-size: 13px; color: #555; }
+    .reveal pre { box-shadow: none; border-radius: 3px; background: #1e1e1e; margin: 8px 0; }
+    .reveal pre code { padding: 14px; font-size: 0.72em; line-height: 1.5; }
+  </style>
+</head>
+<body>
+<div class="reveal">
+<div class="slides">
+
+  <!-- 1. 封面 -->
+  <section class="cover">
+    <h1>File-Level Knowledge Caching<br>in Multi-Agent Code Systems</h1>
+    <div class="subtitle">用文件摘要替代重复读取，token 省 74%</div>
+    <div style="margin: 30px 0;">
+      <span class="tag">多 Agent 协作</span>
+      <span class="tag">Token 优化</span>
+      <span class="tag">知识共享</span>
+    </div>
+    <div style="font-size: 0.8em; color: #888;">ArtifactTrace &middot; 2026.04</div>
+  </section>
+
+  <!-- 2. 问题 -->
+  <section>
+    <h2>问题：Agent 之间重复读文件</h2>
+
+    <div class="split">
+      <div style="flex: 1;">
+        <p>典型的 Coordinator &rarr; Worker 流程：</p>
+        <ul>
+          <li>Coordinator 读 <strong>13 个文件</strong>理解架构</li>
+          <li>Worker 接手任务，<strong>又把 13 个文件全读一遍</strong></li>
+          <li>Worker 其实只需要修改 2 个文件</li>
+        </ul>
+        <div class="box red" style="margin-top: 12px;">
+          实测：仅一个"添加优惠券"任务，Worker 就消耗了 <strong>393K input tokens</strong>，大部分是重复读取。
+        </div>
+        <div class="box blue">
+          <strong>洞察：</strong>现有 Agent 记忆都围绕 <strong>chat history</strong> 设计，但 coding agent 的核心交互对象是<strong>文件</strong>。正如 Linux 哲学 "Everything is a file" &mdash; <strong>对文件的缓存同样重要</strong>，却几乎没人做。
+        </div>
+      </div>
+      <div style="flex: 0 0 340px;">
+        <div style="background: #fff; border: 1.5px solid #ddd; border-radius: 4px; padding: 16px; font-size: 0.72em;">
+          <div style="background: #e3f2fd; border-radius: 3px; padding: 10px; margin: 4px 0;">
+            <strong>Coordinator</strong><br>
+            read &times;13 &rarr; 33K tokens
+          </div>
+          <div style="text-align: center; color: #999; font-size: 1.2em;">&darr; delegate</div>
+          <div style="background: #fbe9e7; border-radius: 3px; padding: 10px; margin: 4px 0;">
+            <strong>Worker</strong><br>
+            read &times;13（又来一遍）&rarr; 393K tokens<br>
+            25 次模型调用
+          </div>
+          <div style="text-align: center; margin-top: 8px; background: #fff3e0; border-radius: 3px; padding: 6px; font-weight: 600;">
+            总计 426K tokens
+          </div>
+        </div>
+        <div style="background: #fff; border: 1.5px solid #ddd; border-radius: 4px; padding: 14px; font-size: 0.72em; margin-top: 10px;">
+          <strong>同理：</strong>长对话触发 <strong>compact</strong> 后，之前读过的文件内容全部丢失，Agent 又要重读一遍。
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. 方案 -->
+  <section>
+    <h2>方案：文件级知识缓存</h2>
+
+    <div class="split" style="margin-top: 10px;">
+      <div style="flex: 1;">
+        <div class="box green">
+          <strong>核心：每次读文件，小模型自动生成结论</strong>
+          <p style="margin: 6px 0 0;">Agent 每次 read_file 后，后台用小模型（gemini-flash-lite）生成一条关于该文件的<strong>结论摘要</strong>，持久化存储在文件对应的 JSONL 中。</p>
+        </div>
+
+        <div class="box blue">
+          <strong>利用方式 1：read_file 拦截</strong>
+          <p style="margin: 6px 0 0;">Agent 调用 read_file 时，如果该文件已有历史结论，小模型先判断"结论能否满足当前需求"：</p>
+          <ul style="font-size: 0.9em; margin: 4px 0 0;">
+            <li><strong>能满足</strong> &rarr; 直接返回结论（省 token）</li>
+            <li><strong>不能</strong> &rarr; 直接返回全文（避免多一次 round-trip）</li>
+          </ul>
+        </div>
+
+        <div class="box" style="border-left-color: #7b1fa2;">
+          <strong>利用方式 2：子 Agent 初始化注入</strong>
+          <p style="margin: 6px 0 0;">主 Agent 调用子 Agent 时，自动把主 Agent 的所有文件结论插入子 Agent 的 system prompt（Layer 2.5）。子 Agent 启动即知道每个文件的角色。</p>
+        </div>
+
+        <div class="box">
+          <strong>安全保障</strong>：文件被修改后（mtime 变化），结论自动失效，必须重新读全文。
+        </div>
+      </div>
+
+      <div style="flex: 0 0 380px; font-size: 0.72em; background: #fff; border: 1.5px solid #ddd; border-radius: 4px; padding: 16px;">
+        <div style="font-weight: 600; margin-bottom: 8px; color: #7b1fa2;">注入给子 Agent 的内容示例</div>
+        <div style="background: #f3e5f5; border: 1px solid #ce93d8; border-radius: 2px; padding: 10px; font-family: monospace; font-size: 0.9em; line-height: 1.7;">
+          # Handoff from coordinator<br><br>
+          - read <code>cart.js</code>: 购物车操作...<br>
+          - read <code>User.js</code>: 用户 schema...<br>
+          - read <code>Order.js</code>: 订单模型...<br>
+          - read <code>Product.js</code>: 产品校验...<br>
+          - read <code>app.js</code>: Express 入口...<br>
+          <span style="color: #888;">... (共 8 个文件结论)</span>
+        </div>
+        <div style="margin-top: 8px; color: #555;">
+          子 Agent 启动即知道每个文件的角色，不需要重读
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. 结果 -->
+  <section>
+    <h2>A/B 实测结果</h2>
+    <p class="small">同一任务（13 文件电商系统 + 添加优惠券），完全重置后分别跑 FH ON / OFF</p>
+
+    <div class="metrics">
+      <div class="metric">
+        <div class="number">74%</div>
+        <div class="label">总 Token 节省</div>
+        <div class="sub">110K vs 426K</div>
+      </div>
+      <div class="metric">
+        <div class="number">4 vs 13</div>
+        <div class="label">Worker 读文件数</div>
+        <div class="sub">-69%</div>
+      </div>
+      <div class="metric">
+        <div class="number">9 vs 25</div>
+        <div class="label">Worker 模型调用</div>
+        <div class="sub">-64%</div>
+      </div>
+      <div class="metric">
+        <div class="number">0</div>
+        <div class="label">force=true</div>
+        <div class="sub">守门人完全避免</div>
+      </div>
+    </div>
+
+    <table>
+      <thead><tr><th></th><th class="num">FH ON</th><th class="num">FH OFF</th><th class="num">节省</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Worker input tokens</strong></td><td class="num accent">90,280</td><td class="num">392,898</td><td class="num accent">-77%</td></tr>
+        <tr style="background:#f5f5f5;"><td><strong>总 input tokens</strong></td><td class="num accent" style="font-weight:700;">110,429</td><td class="num" style="font-weight:700;">426,059</td><td class="num accent" style="font-weight:700;">-74%</td></tr>
+        <tr><td><strong>Worker read_file</strong></td><td class="num accent">4</td><td class="num">13</td><td class="num accent">-69%</td></tr>
+        <tr><td><strong>Worker 模型调用</strong></td><td class="num accent">9</td><td class="num">25</td><td class="num accent">-64%</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- 5. 代码质量 -->
+  <section>
+    <h2>意外收获：代码质量更高</h2>
+
+    <div class="split" style="margin-top: 10px;">
+      <div style="flex: 1;">
+        <table>
+          <thead><tr><th></th><th class="num">FH ON</th><th class="num">FH OFF</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Coupon.js</strong></td><td class="num accent">357 行</td><td class="num">213 行</td></tr>
+            <tr><td><strong>coupons.js 路由</strong></td><td class="num accent">479 行</td><td class="num">432 行</td></tr>
+            <tr><td><strong>校验项数</strong></td><td class="accent">6 项</td><td>3 项</td></tr>
+            <tr><td><strong>取消回滚</strong></td><td class="accent">有</td><td style="color:var(--warn);">无</td></tr>
+            <tr><td><strong>用户 / 产品限制</strong></td><td class="accent">有</td><td style="color:var(--warn);">无</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div style="flex: 1;">
+        <div class="box green">
+          <strong>为什么？上下文信噪比</strong>
+          <ul style="font-size: 0.88em; margin: 6px 0 0;">
+            <li>FH ON：Worker 只读了 4 个文件，上下文简洁</li>
+            <li>FH OFF：Worker 读了 13 个文件，大量无关代码</li>
+            <li>更少噪音 &rarr; LLM 注意力更集中 &rarr; 更完整的实现</li>
+          </ul>
+        </div>
+        <div class="box">
+          <strong>小模型额外开销</strong>
+          <p style="font-size: 0.88em; margin: 4px 0;">仅 686 tokens（占主 LLM 的 <strong>&lt;1%</strong>）</p>
+          <p style="font-size: 0.88em; margin: 4px 0;">每花 1 token 小模型 &rarr; 省 460 tokens 主模型</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6. 下一步 -->
+  <section>
+    <h2>下一步</h2>
+
+    <div style="margin-top: 20px; display: flex; gap: 20px;">
+      <div style="flex:1; background:#fff; border:1.5px solid #ddd; border-top:3px solid var(--accent); border-radius:4px; padding:16px;">
+        <div style="font-weight:600; color:var(--accent); margin-bottom:6px;">SWE-bench Verified</div>
+        <ul style="font-size:0.88em;">
+          <li>500 个真实 GitHub issue</li>
+          <li>证明 FH 不降低 resolve rate</li>
+        </ul>
+      </div>
+      <div style="flex:1; background:#fff; border:1.5px solid #ddd; border-top:3px solid #e65100; border-radius:4px; padding:16px;">
+        <div style="font-weight:600; color:#e65100; margin-bottom:6px;">SWE-Effi</div>
+        <ul style="font-size:0.88em;">
+          <li>加入 token / 成本效率指标</li>
+          <li>证明 FH 用更少 token 达相同效果</li>
+        </ul>
+      </div>
+      <div style="flex:1; background:#fff; border:1.5px solid #ddd; border-top:3px solid #7b1fa2; border-radius:4px; padding:16px;">
+        <div style="font-weight:600; color:#7b1fa2; margin-bottom:6px;">更多场景</div>
+        <ul style="font-size:0.88em;">
+          <li>大规模项目（50+ 文件）</li>
+          <li>多轮对比取均值</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="box green" style="margin-top: 24px;">
+      <strong>目标：</strong>用标准 benchmark 证明 &mdash; <strong>同等质量，50-75% 更少 token</strong>。
+    </div>
+  </section>
+
+  <!-- 7. 结束 -->
+  <section class="cover">
+    <h1 style="font-size: 2.2em; margin-top: 80px;">谢谢</h1>
+    <div class="subtitle" style="margin-top: 20px;">File-Level Knowledge Caching in Multi-Agent Code Systems</div>
+    <div style="margin: 30px 0;">
+      <span class="tag">Token 省 74%</span>
+      <span class="tag">代码质量更高</span>
+      <span class="tag">小模型开销 &lt;1%</span>
+    </div>
+  </section>
+
+</div>
+</div>
+<script src="vendor/reveal.min.js"></script>
+<script src="vendor/highlight.min.js"></script>
+<script>
+  Reveal.initialize({
+    width: 1280, height: 720, margin: 0.06,
+    center: true, slideNumber: 'c/t', hash: true,
+    transitionSpeed: 'fast', transition: 'slide',
+    plugins: [RevealHighlight]
+  });
+</script>
+</body>
+</html>
