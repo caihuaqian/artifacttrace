@@ -8,6 +8,37 @@ use artifacttrace_indexer::{ArtifactStore, RelationType};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+/// History 继承关系（单条边）
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct HistoryEdge {
+    /// 来源 Run ID
+    pub from_run: String,
+    /// 目标 Run ID
+    pub to_run: String,
+}
+
+/// Run 的 History 关系集合（前驱和后继）
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct HistoryRelations {
+    /// 前驱边列表：predecessor -> run
+    pub predecessors: Vec<HistoryEdge>,
+    /// 后继边列表：run -> successor
+    pub successors: Vec<HistoryEdge>,
+}
+
+/// Run 的 History 上下文
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RunHistoryContext {
+    /// 前驱 Run（History Summary 来源）
+    pub predecessor: Option<artifacttrace_indexer::RunRecord>,
+    /// 后继 Run 列表（使用了该 Run 的 History）
+    pub successors: Vec<artifacttrace_indexer::RunRecord>,
+    /// 在 Task 中的位置（第几个 Run）
+    pub position: usize,
+    /// Task 下总 Run 数
+    pub total_runs: usize,
+}
+
 /// 获取全局 ArtifactStore 单例
 fn get_store() -> Result<Arc<Mutex<ArtifactStore>>, String> {
     let workspace_root = get_workspace_root();
@@ -128,6 +159,47 @@ async fn handle_trace_get_relations(msg: &ClientMessage) -> ServerMessage {
                                 // 获取 run 信息
                                 let run = store.get_run_by_id(run_id).ok().flatten();
 
+                                // 计算 History 上下文：同 Task 下的前驱/后继 Run
+                                let history_context = if let Some(ref run_record) = run {
+                                    // 获取同 Task 下所有 Run，按时间排序
+                                    let task_runs = store.get_runs_by_task_id(&run_record.task_id)
+                                        .unwrap_or_default();
+
+                                    let mut sorted_runs = task_runs;
+                                    sorted_runs.sort_by(|a, b| {
+                                        a.started_at.unwrap_or(0).cmp(&b.started_at.unwrap_or(0))
+                                    });
+
+                                    // 找到当前 Run 的位置
+                                    let position = sorted_runs.iter()
+                                        .position(|r| r.run_id == *run_id);
+
+                                    if let Some(pos) = position {
+                                        let predecessor = if pos > 0 {
+                                            sorted_runs.get(pos - 1).cloned()
+                                        } else {
+                                            None
+                                        };
+
+                                        let successors: Vec<artifacttrace_indexer::RunRecord> = sorted_runs
+                                            .iter()
+                                            .skip(pos + 1)
+                                            .cloned()
+                                            .collect();
+
+                                        Some(RunHistoryContext {
+                                            predecessor,
+                                            successors,
+                                            position: pos + 1,  // 人类友好的计数（第几个）
+                                            total_runs: sorted_runs.len(),
+                                        })
+                                    } else {
+                                        None
+                                    }
+                                } else {
+                                    None
+                                };
+
                                 ServerMessage::success(&msg.msg_type, msg.id.clone(), serde_json::json!({
                                     "run_id": run_id,
                                     "produced": produced.iter().map(|r| serde_json::json!({
@@ -146,7 +218,8 @@ async fn handle_trace_get_relations(msg: &ClientMessage) -> ServerMessage {
                                         "data_type": r.data_type,
                                         "relation_type": r.relation_type.as_str()
                                     })).collect::<Vec<_>>(),
-                                    "run": run
+                                    "run": run,
+                                    "history_context": history_context
                                 }))
                             }
                             Err(e) => {
@@ -188,6 +261,56 @@ async fn handle_trace_get_relations(msg: &ClientMessage) -> ServerMessage {
                                 .filter_map(|run_id| store.get_run_by_id(run_id).ok().flatten())
                                 .collect();
 
+                            // 计算 History 关系：获取每个 Run 的前驱和后继
+                            let mut predecessors: Vec<HistoryEdge> = Vec::new();
+                            let mut successors: Vec<HistoryEdge> = Vec::new();
+
+                            for run in &runs {
+                                // 获取前驱 Run（时间上紧邻的前一个）
+                                if let Ok(Some(pred)) = store.get_run_predecessor(&run.run_id) {
+                                    predecessors.push(HistoryEdge {
+                                        from_run: pred.run_id.clone(),
+                                        to_run: run.run_id.clone(),
+                                    });
+                                }
+
+                                // 获取后继 Run（时间上紧邻的后一个）
+                                if let Ok(Some(succ)) = store.get_run_successor(&run.run_id) {
+                                    successors.push(HistoryEdge {
+                                        from_run: run.run_id.clone(),
+                                        to_run: succ.run_id.clone(),
+                                    });
+                                }
+                            }
+
+                            // 收集 history 关系涉及的额外 Run（不在当前 runs 列表中的）
+                            let existing_run_ids: std::collections::HashSet<String> = runs
+                                .iter()
+                                .map(|r| r.run_id.clone())
+                                .collect();
+
+                            let history_run_ids: std::collections::HashSet<String> = predecessors
+                                .iter()
+                                .chain(successors.iter())
+                                .flat_map(|e| [e.from_run.clone(), e.to_run.clone()])
+                                .collect();
+
+                            let additional_run_ids: Vec<String> = history_run_ids
+                                .difference(&existing_run_ids)
+                                .cloned()
+                                .collect();
+
+                            // 获取额外的 Run 信息（间接相关的 Run，只通过 History 关系关联）
+                            let indirect_runs: Vec<artifacttrace_indexer::RunRecord> = additional_run_ids
+                                .iter()
+                                .filter_map(|run_id| store.get_run_by_id(run_id).ok().flatten())
+                                .collect();
+
+                            let history_relations = HistoryRelations {
+                                predecessors,
+                                successors,
+                            };
+
                             ServerMessage::success(&msg.msg_type, msg.id.clone(), serde_json::json!({
                                 "data_id": data_id,
                                 "produced_by": produced_by.iter().map(|r| serde_json::json!({
@@ -206,7 +329,9 @@ async fn handle_trace_get_relations(msg: &ClientMessage) -> ServerMessage {
                                     "data_type": r.data_type,
                                     "relation_type": r.relation_type.as_str()
                                 })).collect::<Vec<_>>(),
-                                "runs": runs
+                                "runs": runs,
+                                "indirect_runs": indirect_runs,
+                                "history_relations": history_relations
                             }))
                         }
                         Err(e) => {

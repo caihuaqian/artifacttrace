@@ -3,6 +3,7 @@
 //! Edit agent configuration
 
 import { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Form,
   Input,
@@ -38,6 +39,7 @@ interface Props {
 
 export default function AgentDetailPanel({ agent }: Props) {
   const { message } = App.useApp();
+  const { t } = useTranslation();
   const { settings, updateAgent, deleteAgent, isSaving } = useSettingsStore();
   const [form] = Form.useForm();
 
@@ -72,7 +74,7 @@ export default function AgentDetailPanel({ agent }: Props) {
     });
 
     if (success) {
-      message.success('Agent saved');
+      message.success(t('settings.agentSaved'));
     }
   };
 
@@ -80,7 +82,7 @@ export default function AgentDetailPanel({ agent }: Props) {
   const handleDelete = async () => {
     const success = await deleteAgent(agent.id);
     if (success) {
-      message.success('Agent deleted');
+      message.success(t('settings.agentDeleted'));
     }
   };
 
@@ -100,7 +102,7 @@ export default function AgentDetailPanel({ agent }: Props) {
     });
 
     if (success) {
-      message.success('Permissions updated');
+      message.success(t('settings.permissionsUpdated'));
     }
   };
 
@@ -112,23 +114,23 @@ export default function AgentDetailPanel({ agent }: Props) {
         onFinish={handleSave}
       >
         {/* Basic Info */}
-        <Divider plain>Basic Info</Divider>
+        <Divider plain>{t('settings.basicInfo')}</Divider>
 
         <Form.Item label="ID">
           <Input value={agent.id} disabled />
         </Form.Item>
 
-        <Form.Item label="Name" name="name" rules={[{ required: true }]}>
+        <Form.Item label={t('settings.name')} name="name" rules={[{ required: true }]}>
           <Input />
         </Form.Item>
 
-        <Form.Item label="Description" name="description">
+        <Form.Item label={t('settings.description')} name="description">
           <Input.TextArea rows={2} />
         </Form.Item>
 
         <div style={{ marginBottom: 24 }}>
           <label style={{ display: 'block', marginBottom: 8, color: 'var(--text-primary)', fontSize: 14 }}>
-            Avatar (emoji)
+            {t('settings.avatarEmoji')}
           </label>
           <Space.Compact style={{ width: 'auto', display: 'flex', alignItems: 'stretch' }}>
             <Form.Item name="avatar" noStyle style={{ margin: 0 }}>
@@ -140,17 +142,17 @@ export default function AgentDetailPanel({ agent }: Props) {
                 form.setFieldValue('avatar', getRandomEmoji());
               }}
             >
-              Random
+              {t('settings.random')}
             </Button>
           </Space.Compact>
         </div>
 
         {/* Model Configuration */}
-        <Divider>Model Configuration</Divider>
+        <Divider>{t('settings.modelConfiguration')}</Divider>
 
-        <Form.Item label="Default Model" name="defaultModel">
+        <Form.Item label={t('settings.defaultModel')} name="defaultModel">
           <Select
-            placeholder="Select default model"
+            placeholder={t('settings.selectDefaultModel')}
             allowClear
             showSearch
             optionFilterProp="label"
@@ -159,7 +161,7 @@ export default function AgentDetailPanel({ agent }: Props) {
         </Form.Item>
 
         {/* Tool Permissions */}
-        <Divider>Tool Permissions</Divider>
+        <Divider>{t('settings.toolPermissions')}</Divider>
 
         <ToolPermissionsEditor
           permissions={agent.toolPermissions}
@@ -176,18 +178,18 @@ export default function AgentDetailPanel({ agent }: Props) {
             icon={<SaveOutlined />}
             loading={isSaving}
           >
-            Save Agent
+            {t('settings.saveAgent')}
           </Button>
 
           <Popconfirm
-            title="Delete this agent?"
-            description="This action cannot be undone."
+            title={t('settings.deleteConfirmTitle')}
+            description={t('settings.deleteConfirmDesc')}
             onConfirm={handleDelete}
-            okText="Delete"
+            okText={t('settings.deleteAgent')}
             okButtonProps={{ danger: true }}
           >
             <Button danger icon={<DeleteOutlined />}>
-              Delete Agent
+              {t('settings.deleteAgent')}
             </Button>
           </Popconfirm>
         </Space>

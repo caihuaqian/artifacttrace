@@ -33,6 +33,10 @@ pub struct StdioTransport {
     spawn_command: String,
     spawn_args: Vec<String>,
     spawn_env: HashMap<String, String>,
+    /// Timeout for regular requests
+    timeout: Duration,
+    /// Timeout for initialize requests (longer, for first connection)
+    init_timeout: Duration,
 }
 
 impl StdioTransport {
@@ -44,11 +48,15 @@ impl StdioTransport {
     /// * `command` - The command to execute.
     /// * `args` - Command-line arguments.
     /// * `env` - Additional environment variables.
+    /// * `timeout` - Timeout for regular requests (default: 30 seconds).
+    /// * `init_timeout` - Timeout for initialize requests (default: 60 seconds).
     pub async fn spawn(
         name: impl Into<String>,
         command: &str,
         args: Vec<String>,
         env: HashMap<String, String>,
+        timeout: Duration,
+        init_timeout: Duration,
     ) -> Result<Self, ToolError> {
         let server_name = name.into();
 
@@ -150,6 +158,8 @@ impl StdioTransport {
             spawn_command: command.to_string(),
             spawn_args: args,
             spawn_env: env,
+            timeout,
+            init_timeout,
         })
     }
 
@@ -260,12 +270,23 @@ impl McpTransport for StdioTransport {
         request: &McpRequest,
         _headers: &HashMap<String, String>,
     ) -> Result<McpResponse, ToolError> {
+        // Use longer init_timeout for initialize and tools/list requests
+        // These requests need more time, especially for browser extension initialization
+        let is_init_request = request.method == "initialize"
+            || request.method == "tools/list"
+            || request.method == "notifications/initialized";
+        let timeout = if is_init_request {
+            self.init_timeout
+        } else {
+            self.timeout
+        };
+
         stream_transport_send(
             &self.stdin,
             &self.pending,
             request,
             &self.server_name,
-            Duration::from_secs(30),
+            timeout,
         )
         .await
     }
@@ -317,6 +338,8 @@ mod tests {
             "this-command-does-not-exist-test",
             vec![],
             env,
+            Duration::from_secs(30),
+            Duration::from_secs(60),
         )
         .await;
 
@@ -332,9 +355,16 @@ mod tests {
     async fn test_spawn_and_shutdown() {
         // Use 'cat' as a simple test server (available on most Unix systems)
         let env = HashMap::new();
-        let transport = StdioTransport::spawn("test-cat", "cat", vec![], env)
-            .await
-            .expect("cat should be available");
+        let transport = StdioTransport::spawn(
+            "test-cat",
+            "cat",
+            vec![],
+            env,
+            Duration::from_secs(30),
+            Duration::from_secs(60),
+        )
+        .await
+        .expect("cat should be available");
 
         // Verify shutdown completes without error
         transport.shutdown().await.expect("shutdown should succeed");
@@ -343,9 +373,16 @@ mod tests {
     #[tokio::test]
     async fn test_pending_empty_after_shutdown() {
         let env = HashMap::new();
-        let transport = StdioTransport::spawn("test-cat", "cat", vec![], env)
-            .await
-            .expect("cat should be available");
+        let transport = StdioTransport::spawn(
+            "test-cat",
+            "cat",
+            vec![],
+            env,
+            Duration::from_secs(30),
+            Duration::from_secs(60),
+        )
+        .await
+        .expect("cat should be available");
 
         transport.shutdown().await.expect("shutdown should succeed");
 

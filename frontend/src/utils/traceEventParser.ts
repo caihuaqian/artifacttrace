@@ -161,10 +161,16 @@ export function parseTraceEventsToMessages(
       case 'tool_call_started': {
         const toolName = event.tail?.algorithm?.algo_id || 'tool';
         const args = event.tail?.configuration?.arguments || {};
+        // 格式化参数显示
+        const argsDisplay = Object.keys(args).length > 0
+          ? Object.entries(args)
+              .map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`)
+              .join(', ')
+          : '';
         messages.push({
           id: `${msgId}-tool-start`,
           role: 'system',
-          content: `🔧 ${toolName}(${JSON.stringify(args)})`,
+          content: `🔧 ${toolName}${argsDisplay ? `(${argsDisplay})` : ''}`,
           timestamp: event.timestamp,
           runId: event.run_id,
         });
@@ -377,6 +383,13 @@ export function handleRealtimeTraceEvent(
 
     case 'tool_call_started': {
       const toolName = event.tail?.algorithm?.algo_id || 'tool';
+      const args = event.tail?.configuration?.arguments || {};
+      // 格式化参数显示
+      const argsDisplay = Object.keys(args).length > 0
+        ? Object.entries(args)
+            .map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`)
+            .join(', ')
+        : '';
       const placeholderId = `stream-${event.run_id}`;
       const placeholderIdx = messages.findIndex(m => m.id === placeholderId);
 
@@ -389,7 +402,7 @@ export function handleRealtimeTraceEvent(
         const toolMessage: ChatMessage = {
           id: `tool-${Date.now()}`,
           role: 'system',
-          content: `🔧 执行工具: ${toolName}`,
+          content: `🔧 执行工具: ${toolName}${argsDisplay ? `(${argsDisplay})` : ''}`,
           timestamp: event.timestamp,
           runId: event.run_id,
         };
@@ -424,7 +437,7 @@ export function handleRealtimeTraceEvent(
         {
           id: `tool-${Date.now()}`,
           role: 'system' as const,
-          content: `🔧 执行工具: ${toolName}`,
+          content: `🔧 执行工具: ${toolName}${argsDisplay ? `(${argsDisplay})` : ''}`,
           timestamp: event.timestamp,
           runId: event.run_id,
         },

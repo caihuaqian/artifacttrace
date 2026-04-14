@@ -3,6 +3,7 @@
 //! 以 RUN 为粒度展示，替代 MessageList
 
 import { useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { RunFeedCard } from '../types/runFeed';
 import { RunFeedCardComponent } from './RunFeedCard';
 import { Loader2, Inbox } from './Icons';
@@ -29,13 +30,14 @@ interface RunFeedProps {
 export function RunFeed({
   feedCards,
   loading,
-  loadingText = '加载中...',
-  emptyText = '暂无执行记录',
+  loadingText,
+  emptyText,
   emptySubText,
   onCardClick,
   onStop,
   onDelete,
 }: RunFeedProps) {
+  const { t } = useTranslation();
   const feedEndRef = useRef<HTMLDivElement>(null);
   const isFirstRender = useRef(true);
 
@@ -62,7 +64,7 @@ export function RunFeed({
         color: 'var(--text-tertiary)',
       }}>
         <Loader2 size={20} className="animate-spin" />
-        <span style={{ fontSize: 'var(--text-caption1)' }}>{loadingText}</span>
+        <span style={{ fontSize: 'var(--text-caption1)' }}>{loadingText || t('message.loading')}</span>
       </div>
     );
   }
@@ -81,7 +83,7 @@ export function RunFeed({
         textAlign: 'center',
       }}>
         <Inbox size={32} style={{ opacity: 0.3, marginBottom: 'var(--space-2)' }} />
-        <div>{emptyText}</div>
+        <div>{emptyText || t('taskDetail.noExecutionRecords')}</div>
         {emptySubText && (
           <div style={{ fontSize: 'var(--text-caption2)', marginTop: 'var(--space-1)', opacity: 0.6 }}>
             {emptySubText}

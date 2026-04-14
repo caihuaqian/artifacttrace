@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { agentsList, agentsCreate } from '../services/api';
 import type { Agent } from '../services/api';
 import { connectWs } from '../services/ws';
@@ -10,6 +11,7 @@ import { AgentListItem } from '../components/AgentListItem';
 import { AgentChatPanel } from '../components/AgentChatPanel';
 
 export default function AgentsPage() {
+  const { t } = useTranslation();
   const [agents, setAgents] = useState<Agent[]>([]);
   const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState(true);
@@ -68,7 +70,7 @@ export default function AgentsPage() {
       loadAgents();
     } catch (e) {
       setConnecting(false);
-      setError('连接后端失败，请确保后端服务已启动 (ws://127.0.0.1:8080/ws)');
+      setError(t('agents.connectionFailed'));
       setLoading(false);
     }
   }
@@ -89,7 +91,7 @@ export default function AgentsPage() {
         }
       }
     } catch (e) {
-      setError('加载 Agent 列表失败');
+      setError(t('agents.loadFailed'));
     } finally {
       setLoading(false);
     }
@@ -121,7 +123,7 @@ export default function AgentsPage() {
       window.history.replaceState(null, '', `#${newAgent.id}`);
     } catch (e) {
       console.error('Failed to create agent:', e);
-      alert(`创建 Agent 失败: ${e}`);
+      alert(`${t('agents.createFailed')}: ${e}`);
     } finally {
       setCreating(false);
     }
@@ -140,7 +142,7 @@ export default function AgentsPage() {
         color: 'var(--text-secondary)',
       }}>
         <Loader2 size={24} className="animate-spin" />
-        <span style={{ fontSize: 'var(--text-footnote)' }}>连接后端服务...</span>
+        <span style={{ fontSize: 'var(--text-footnote)' }}>{t('tasks.connectingBackend')}</span>
       </div>
     );
   }
@@ -169,7 +171,7 @@ export default function AgentsPage() {
             fontWeight: 'var(--weight-medium)',
           }}
         >
-          重试
+          {t('common.retry')}
         </button>
       </div>
     );
@@ -196,7 +198,7 @@ export default function AgentsPage() {
           fontSize: 'var(--text-footnote)',
           color: 'var(--text-secondary)',
         }}>
-          Agent 列表 ({agents.length})
+          {t('agents.count', { count: agents.length })}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
           <button
@@ -215,7 +217,7 @@ export default function AgentsPage() {
             }}
           >
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-            刷新
+            {t('common.refresh')}
           </button>
           <button
             onClick={() => setShowCreateModal(true)}
@@ -232,7 +234,7 @@ export default function AgentsPage() {
             }}
           >
             <Plus size={14} />
-            新建
+            {t('common.create')}
           </button>
         </div>
       </div>
@@ -256,7 +258,7 @@ export default function AgentsPage() {
               gap: 'var(--space-2)',
             }}>
               <Loader2 size={16} className="animate-spin" />
-              加载中...
+              {t('common.loading')}
             </div>
           ) : agents.length === 0 ? (
             <div style={{
@@ -269,7 +271,7 @@ export default function AgentsPage() {
               fontSize: 'var(--text-caption1)',
             }}>
               <User size={24} style={{ opacity: 0.3, marginBottom: 'var(--space-2)' }} />
-              暂无 Agent
+              {t('agents.noAgents')}
             </div>
           ) : (
             <div>
@@ -301,9 +303,9 @@ export default function AgentsPage() {
               background: 'var(--bg-secondary)',
             }}>
               <User size={48} style={{ opacity: 0.2, marginBottom: 'var(--space-3)' }} />
-              <div>选择 Agent 开始对话</div>
+              <div>{t('agents.selectAgent')}</div>
               <div style={{ fontSize: 'var(--text-caption2)', marginTop: 'var(--space-1)', opacity: 0.6 }}>
-                可以修改 Agent 的 AGENTS.md、MEMORY.md 等文件
+                {t('agents.canModifyFiles')}
               </div>
             </div>
           )}
@@ -343,7 +345,7 @@ export default function AgentsPage() {
               marginBottom: 'var(--space-4)',
             }}>
               <div style={{ fontSize: 'var(--text-headline)', fontWeight: 'var(--weight-semibold)' }}>
-                新建 Agent
+                {t('agents.createTitle')}
               </div>
               <button
                 onClick={() => setShowCreateModal(false)}
@@ -367,13 +369,13 @@ export default function AgentsPage() {
                 marginBottom: 'var(--space-1)',
                 color: 'var(--text-secondary)',
               }}>
-                名称 *
+                {t('agents.nameRequired')}
               </label>
               <input
                 type="text"
                 value={createName}
                 onChange={(e) => setCreateName(e.target.value)}
-                placeholder="例如：小蜗牛"
+                placeholder={t('agents.namePlaceholder')}
                 style={{
                   width: '100%',
                   padding: 'var(--space-2) var(--space-3)',
@@ -394,12 +396,12 @@ export default function AgentsPage() {
                 marginBottom: 'var(--space-1)',
                 color: 'var(--text-secondary)',
               }}>
-                描述
+                {t('agents.description')}
               </label>
               <textarea
                 value={createDescription}
                 onChange={(e) => setCreateDescription(e.target.value)}
-                placeholder="可选，描述这个 Agent 的用途"
+                placeholder={t('agents.descriptionPlaceholder')}
                 rows={3}
                 style={{
                   width: '100%',
@@ -424,7 +426,7 @@ export default function AgentsPage() {
                   border: 'none',
                 }}
               >
-                取消
+                {t('common.cancel')}
               </button>
               <button
                 onClick={handleCreateAgent}
@@ -438,7 +440,7 @@ export default function AgentsPage() {
                   fontWeight: 'var(--weight-medium)',
                 }}
               >
-                {creating ? '创建中...' : '创建'}
+                {creating ? t('common.creating') : t('common.create')}
               </button>
             </div>
           </div>

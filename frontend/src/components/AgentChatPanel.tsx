@@ -4,6 +4,7 @@
 //! Mode 'task': Used in /tasks page, displays history for a specific task+agent
 
 import { useEffect, useState, useRef, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { runsHistory, runsStart, runsSubscribe, subscribeRunEvents, runsTokenStats } from '../services/api';
 import type { Agent, TraceEvent } from '../services/api';
 import type { WsMessage } from '../services/ws';
@@ -78,6 +79,7 @@ export function AgentChatPanel({
   selectedFilePath,
   currentSelection,
 }: AgentChatPanelProps) {
+  const { t } = useTranslation();
   // Determine effective taskId
   const effectiveTaskId = mode === 'agent' ? `agent:${agent.id}` : taskId!;
   const agentId = agent.id;
@@ -235,7 +237,7 @@ export function AgentChatPanel({
             addMessage(effectiveTaskId, agentId, {
               id: placeholderId,
               role: 'assistant',
-              content: '正在处理...',
+              content: t('chat.processing'),
               timestamp: event.timestamp,
               runId: event.run_id,
               agentId: agent.id,
@@ -276,13 +278,13 @@ export function AgentChatPanel({
           addMessage(effectiveTaskId, agentId, {
             id: `error-${Date.now()}`,
             role: 'system',
-            content: `执行失败: ${event.head?.error || '未知错误'}`,
+            content: t('chat.executionFailed', { error: event.head?.error || 'Unknown error' }),
             timestamp: event.timestamp,
           });
           break;
       }
     },
-    [mode, effectiveTaskId, agentId, runsState?.currentRunId, addMessage, setRunning, setMessages]
+    [mode, effectiveTaskId, agentId, runsState?.currentRunId, addMessage, setRunning, setMessages, t]
   );
 
   // Send message (agent mode only)
@@ -313,7 +315,7 @@ export function AgentChatPanel({
       addMessage(effectiveTaskId, agentId, {
         id: `msg-${Date.now()}-error`,
         role: 'system',
-        content: `错误: ${e}`,
+        content: t('chat.error', { error: String(e) }),
         timestamp: Date.now(),
       });
       setRunning(effectiveTaskId, agentId, false, null);
@@ -397,7 +399,7 @@ export function AgentChatPanel({
                   gap: 'var(--space-1)',
                 }}>
                   <Loader2 size={12} className="animate-spin" />
-                  工作中
+                  {t('chat.working')}
                 </span>
               )}
               {mode === 'task' && (inputTokens > 0 || outputTokens > 0) && (
@@ -411,7 +413,7 @@ export function AgentChatPanel({
               )}
             </div>
             <div style={{ fontSize: 'var(--text-caption2)', color: 'var(--text-tertiary)' }}>
-              {mode === 'agent' ? 'Agent 模式' : 'Task 模式'} · {userMessageCount} 条对话
+              {mode === 'agent' ? t('chat.agentMode') : t('chat.taskMode')} · {t('chat.conversations', { count: userMessageCount })}
             </div>
           </div>
         </div>
@@ -431,14 +433,14 @@ export function AgentChatPanel({
               }}
             >
               <Trash2 size={12} />
-              清空
+              {t('chat.clear')}
             </button>
           )}
           {mode === 'task' && onClose && (
             <button
               onClick={onClose}
               className="focus-ring"
-              title="关闭"
+              title={t('chat.close')}
               style={{
                 padding: 'var(--space-1)',
                 border: 'none',
@@ -467,11 +469,11 @@ export function AgentChatPanel({
           messages={messages}
           agents={mode === 'agent' ? [{ id: agent.id, name: agent.name, avatar: agent.avatar }] : agents?.map(a => ({ id: a.id, name: a.name, avatar: a.avatar }))}
           loading={mode === 'task' && !taskState?.historyLoaded}
-          loadingText="加载历史记录..."
-          emptyText={mode === 'agent' ? `开始与 ${agent.name} 对话` : '暂无对话记录'}
+          loadingText={t('chat.loadingHistory')}
+          emptyText={mode === 'agent' ? t('chat.startChat', { name: agent.name }) : t('chat.noChatHistory')}
           emptySubText={mode === 'agent'
-            ? '可以让 Agent 修改自己的 AGENTS.md、查看或更新 MEMORY.md 等文件'
-            : `在输入框中 @${agent.name} 发送消息开始对话`
+            ? t('chat.agentHint')
+            : t('chat.taskHint', { name: agent.name })
           }
           sortPlaceholdersLast={true}
         />
@@ -496,7 +498,7 @@ export function AgentChatPanel({
               onCompositionStart={() => setIsComposing(true)}
               onCompositionEnd={() => setIsComposing(false)}
               onKeyDown={handleKeyDown}
-              placeholder="输入消息... (Enter 发送, Shift+Enter 换行)"
+              placeholder={t('chat.inputPlaceholder')}
               disabled={isRunning}
               style={{
                 flex: 1,

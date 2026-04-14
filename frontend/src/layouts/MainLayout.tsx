@@ -7,39 +7,48 @@ import {
   FileSearchOutlined,
   MenuUnfoldOutlined,
   MenuFoldOutlined,
+  BookOutlined,
 } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 import { useLayoutStore } from '../store/layoutStore';
+import LanguageSwitch from '../components/LanguageSwitch';
 
 const { Sider, Content } = Layout;
 
-const menuItems = [
-  {
-    key: '/tasks',
-    icon: <AppstoreOutlined />,
-    label: 'Tasks',
-  },
-  {
-    key: '/artifacts',
-    icon: <FileSearchOutlined />,
-    label: 'Artifacts',
-  },
-  {
-    key: '/agents',
-    icon: <TeamOutlined />,
-    label: 'Agents',
-  },
-  {
-    key: '/settings',
-    icon: <SettingOutlined />,
-    label: 'Settings',
-  },
-];
-
 export default function MainLayout() {
+  const { t } = useTranslation();
   const location = useLocation();
   const navigate = useNavigate();
   const sidebarCollapsed = useLayoutStore((state) => state.sidebarCollapsed);
   const toggleSidebar = useLayoutStore((state) => state.toggleSidebar);
+
+  const menuItems = [
+    {
+      key: '/tasks',
+      icon: <AppstoreOutlined />,
+      label: t('nav.tasks'),
+    },
+    {
+      key: '/artifacts',
+      icon: <FileSearchOutlined />,
+      label: t('nav.artifacts'),
+    },
+    {
+      key: '/agents',
+      icon: <TeamOutlined />,
+      label: t('nav.agents'),
+    },
+    {
+      key: '/docs',
+      icon: <BookOutlined />,
+      label: t('nav.docs'),
+    },
+    {
+      key: '/settings',
+      icon: <SettingOutlined />,
+      label: t('nav.settings'),
+    },
+  ];
 
   const handleMenuClick = ({ key }: { key: string }) => {
     navigate(key);
@@ -80,7 +89,7 @@ export default function MainLayout() {
               cursor: 'pointer',
             }}
             onClick={toggleSidebar}
-            title={sidebarCollapsed ? '展开菜单' : '收起菜单'}
+            title={sidebarCollapsed ? t('common.expandMenu') : t('common.collapseMenu')}
           />
         </div>
         <Menu
@@ -93,36 +102,49 @@ export default function MainLayout() {
             marginTop: '8px',
           }}
         />
-        {/* Toggle button at bottom */}
+        {/* Bottom buttons - two rows */}
         <div
           style={{
             position: 'absolute',
             bottom: 0,
             left: 0,
             right: 0,
-            padding: '12px',
-            display: 'flex',
-            justifyContent: 'center',
             borderTop: '1px solid #f0f0f0',
           }}
         >
-          <button
-            onClick={toggleSidebar}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              cursor: 'pointer',
-              fontSize: '16px',
-              color: '#666',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: '4px',
-            }}
-            title={sidebarCollapsed ? '展开菜单' : '收起菜单'}
-          >
-            {sidebarCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
-          </button>
+          {/* Language switch - first row */}
+          <div style={{
+            padding: '8px',
+            display: 'flex',
+            justifyContent: 'center',
+            borderBottom: '1px solid #f0f0f0',
+          }}>
+            <LanguageSwitch />
+          </div>
+          {/* Toggle sidebar - second row */}
+          <div style={{
+            padding: '8px',
+            display: 'flex',
+            justifyContent: 'center',
+          }}>
+            <button
+              onClick={toggleSidebar}
+              style={{
+                background: 'transparent',
+                border: 'none',
+                cursor: 'pointer',
+                fontSize: '16px',
+                color: '#666',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '4px',
+              }}
+              title={sidebarCollapsed ? t('common.expandMenu') : t('common.collapseMenu')}
+            >
+              {sidebarCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+            </button>
+          </div>
         </div>
       </Sider>
       <Layout style={{ overflow: 'hidden' }}>

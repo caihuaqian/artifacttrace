@@ -1,6 +1,7 @@
 //! Message list component - reusable message display with loading and empty states
 
 import { useEffect, useRef, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { MessageBubble, type ChatMessage } from './MessageBubble';
 import { User, Loader2 } from './Icons';
 
@@ -104,12 +105,13 @@ export function MessageList({
   agents,
   mode = 'default',
   loading,
-  loadingText = '加载中...',
-  emptyText = '暂无消息',
+  loadingText,
+  emptyText,
   emptySubText,
   sortPlaceholdersLast = true,
   customEmptyState,
 }: MessageListProps) {
+  const { t } = useTranslation();
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const isFirstRender = useRef(true);
 
@@ -151,7 +153,7 @@ export function MessageList({
         color: 'var(--text-tertiary)',
       }}>
         <Loader2 size={20} className="animate-spin" />
-        <span style={{ fontSize: 'var(--text-caption1)' }}>{loadingText}</span>
+        <span style={{ fontSize: 'var(--text-caption1)' }}>{loadingText || t('message.loading')}</span>
       </div>
     );
   }
@@ -173,7 +175,7 @@ export function MessageList({
         textAlign: 'center',
       }}>
         <User size={32} style={{ opacity: 0.3, marginBottom: 'var(--space-2)' }} />
-        <div>{emptyText}</div>
+        <div>{emptyText || t('message.noMessages')}</div>
         {emptySubText && (
           <div style={{ fontSize: 'var(--text-caption2)', marginTop: 'var(--space-1)', opacity: 0.6 }}>
             {emptySubText}

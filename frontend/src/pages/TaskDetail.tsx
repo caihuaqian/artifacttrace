@@ -10,6 +10,7 @@
 
 import { useEffect, useState, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { Panel, Group, Separator } from 'react-resizable-panels';
 import { tasksList, agentsList, subscribeRunEvents, tasksSubscribe, artifactsList, fileRead } from '../services/api';
 import { connectWs } from '../services/ws';
@@ -37,12 +38,13 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 /// Task header - shows task info at top with back button and agent status bar
-function TaskHeader({ task, isRunning, activeAgentCount, onBack, agentStatusBar }: {
+function TaskHeader({ task, isRunning, activeAgentCount, onBack, agentStatusBar, t }: {
   task: Task | null;
   isRunning: boolean;
   activeAgentCount: number;
   onBack: () => void;
   agentStatusBar?: React.ReactNode;
+  t: (key: string, options?: any) => string;
 }) {
   if (!task) return null;
 
@@ -100,7 +102,7 @@ function TaskHeader({ task, isRunning, activeAgentCount, onBack, agentStatusBar 
             </span>
             {activeAgentCount > 0 && (
               <span style={{ color: 'var(--system-blue)' }}>
-                {activeAgentCount} Agent 活跃
+                {t('taskDetail.agentActive', { count: activeAgentCount })}
               </span>
             )}
           </div>
@@ -116,6 +118,7 @@ function TaskHeader({ task, isRunning, activeAgentCount, onBack, agentStatusBar 
 export default function TaskDetailPage() {
   const { taskId } = useParams<{ taskId: string }>();
   const navigate = useNavigate();
+  const { t } = useTranslation();
 
   // Task state
   const [task, setTask] = useState<Task | null>(null);
@@ -160,6 +163,14 @@ export default function TaskDetailPage() {
   const activeTabId = useEditorStore((state) => state.activeTabId);
   const reloadTab = useEditorStore((state) => state.reloadTab);
 
+  // Keep refs for latest state to use in handleRunEvent
+  const tabsRef = useRef(tabs);
+  const reloadTabRef = useRef(reloadTab);
+  const taskRef = useRef(task);
+  tabsRef.current = tabs;
+  reloadTabRef.current = reloadTab;
+  taskRef.current = task;
+
   // Focused file path for runs.start - uses editor's active tab, NOT tree selection
   const focusedFilePath = activeTabId
     ? tabs.find(t => t.fileId === activeTabId)?.filePath || null
@@ -199,7 +210,7 @@ export default function TaskDetailPage() {
       loadAgents();
     } catch (e) {
       setConnecting(false);
-      setError('连接后端失败，请确保后端服务已启动');
+      setError(t('taskDetail.connectionFailed'));
       setLoading(false);
     }
   }
@@ -231,10 +242,10 @@ export default function TaskDetailPage() {
           .then((paths) => setArtifactPaths(paths))
           .catch((e) => console.error('Failed to load artifacts:', e));
       } else {
-        setError('任务不存在');
+        setError(t('taskDetail.taskNotFound'));
       }
     } catch (e) {
-      setError('加载任务失败');
+      setError(t('taskDetail.loadTaskFailed'));
     } finally {
       setLoading(false);
     }
@@ -326,7 +337,8 @@ export default function TaskDetailPage() {
 
     // Handle file_changed event
     if (event.event_type === 'file_changed') {
-      if (task && event.task_id && event.task_id !== task.id) {
+      const currentTask = taskRef.current;
+      if (currentTask && event.task_id && event.task_id !== currentTask.id) {
         return;
       }
       console.log('[TaskDetail] File changed event:', event);
@@ -350,10 +362,13 @@ export default function TaskDetailPage() {
 
       console.log('[TaskDetail] Changed path:', changedPath);
 
-      if (changedPath && tabs.length > 0 && task) {
+      const currentTabs = tabsRef.current;
+      const currentReloadTab = reloadTabRef.current;
+
+      if (changedPath && currentTabs.length > 0 && currentTask) {
         // Extract relative path from "tasks/{taskId}/{relativePath}"
         let relativePath = changedPath;
-        const taskPrefix = `tasks/${task.id}/`;
+        const taskPrefix = `tasks/${currentTask.id}/`;
         if (relativePath.startsWith(taskPrefix)) {
           relativePath = relativePath.substring(taskPrefix.length);
         } else if (relativePath.startsWith('tasks/')) {
@@ -365,17 +380,17 @@ export default function TaskDetailPage() {
           }
         }
 
-        console.log('[TaskDetail] Relative path:', relativePath, 'tabs:', tabs.map(t => t.filePath));
+        console.log('[TaskDetail] Relative path:', relativePath, 'tabs:', currentTabs.map(t => t.filePath));
 
         // Find matching tab by relative path
-        const matchingTab = tabs.find(tab => tab.filePath === relativePath);
+        const matchingTab = currentTabs.find(tab => tab.filePath === relativePath);
 
         if (matchingTab) {
           console.log('[TaskDetail] Reloading open file:', matchingTab.filePath);
           // Reload the file content using fileRead
-          fileRead(task.id, matchingTab.filePath)
+          fileRead(currentTask.id, matchingTab.filePath)
             .then((content) => {
-              reloadTab(matchingTab.fileId, content);
+              currentReloadTab(matchingTab.fileId, content);
               console.log('[TaskDetail] File reloaded successfully');
             })
             .catch((e) => {
@@ -530,7 +545,7 @@ export default function TaskDetailPage() {
         color: 'var(--text-secondary)',
       }}>
         <Loader2 size={24} className="animate-spin" />
-        <span style={{ fontSize: 'var(--text-footnote)' }}>连接后端服务...</span>
+        <span style={{ fontSize: 'var(--text-footnote)' }}>{t('taskDetail.connectingBackend')}</span>
       </div>
     );
   }
@@ -559,7 +574,7 @@ export default function TaskDetailPage() {
             fontWeight: 'var(--weight-medium)',
           }}
         >
-          返回任务列表
+          {t('taskDetail.returnToTaskList')}
         </button>
       </div>
     );
@@ -578,7 +593,7 @@ export default function TaskDetailPage() {
         color: 'var(--text-secondary)',
       }}>
         <Loader2 size={24} className="animate-spin" />
-        <span style={{ fontSize: 'var(--text-footnote)' }}>加载任务...</span>
+        <span style={{ fontSize: 'var(--text-footnote)' }}>{t('taskDetail.loadingTask')}</span>
       </div>
     );
   }
@@ -598,6 +613,7 @@ export default function TaskDetailPage() {
         isRunning={hasRunning}
         activeAgentCount={activeAgentCount}
         onBack={handleBack}
+        t={t}
         agentStatusBar={
           <AgentStatusBar
             taskId={task.id}
@@ -624,7 +640,7 @@ export default function TaskDetailPage() {
             color: 'var(--text-tertiary)',
             borderBottom: '1px solid var(--separator)',
           }}>
-            文件区
+            {t('taskDetail.fileArea')}
           </div>
           <div style={{ flex: 1, overflow: 'auto' }}>
             <TaskBrowseTree

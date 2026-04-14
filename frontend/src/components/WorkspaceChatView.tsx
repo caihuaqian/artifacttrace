@@ -5,6 +5,7 @@
 //! Uses taskChannelStore (WebSocket subscription is in Tasks.tsx)
 
 import { useMemo, useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { MessageList } from './MessageList';
 import { TargetedInputBox } from './TargetedInputBox';
 import { HistoryStatusBar } from './HistoryStatusBar';
@@ -54,6 +55,7 @@ export function WorkspaceChatView({
   currentSelection,
   onToggleToOverview,
 }: WorkspaceChatViewProps) {
+  const { t } = useTranslation();
   const taskState = useTaskChannelStore((state) => state.taskStates[taskId] || DEFAULT_TASK_STATE);
 
   // Token stats state
@@ -135,7 +137,7 @@ export function WorkspaceChatView({
             alignItems: 'center',
             gap: 'var(--space-2)',
           }}>
-            工作群
+            {t('taskDetail.workspaceChat')}
             {runningCount > 0 && (
               <span style={{
                 fontSize: 'var(--text-caption2)',
@@ -145,7 +147,7 @@ export function WorkspaceChatView({
                 gap: 'var(--space-1)',
               }}>
                 <Loader2 size={12} className="animate-spin" />
-                {runningCount} 个智能体工作中
+                {t('taskDetail.agentsWorking', { count: runningCount })}
               </span>
             )}
             {(inputTokens > 0 || outputTokens > 0) && (
@@ -159,7 +161,7 @@ export function WorkspaceChatView({
             )}
           </div>
           <div style={{ fontSize: 'var(--text-caption2)', color: 'var(--text-tertiary)' }}>
-            {allMessages.filter(m => m.role === 'user').length} 条对话 · 所有智能体
+            {t('taskDetail.conversationsAllAgents', { count: allMessages.filter(m => m.role === 'user').length })}
           </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
@@ -168,7 +170,7 @@ export function WorkspaceChatView({
             <button
               onClick={onToggleToOverview}
               className="focus-ring"
-              title="切换至概览"
+              title={t('taskDetail.switchToOverview')}
               style={{
                 padding: '4px 8px',
                 border: '1px solid var(--separator)',
@@ -183,14 +185,14 @@ export function WorkspaceChatView({
               }}
             >
               <Activity size={12} />
-              切换至概览
+              {t('taskDetail.switchToOverview')}
             </button>
           )}
           {onClose && (
             <button
               onClick={onClose}
               className="focus-ring"
-              title="关闭"
+              title={t('taskDetail.close')}
               style={{
                 padding: 'var(--space-1)',
                 border: 'none',
@@ -226,9 +228,9 @@ export function WorkspaceChatView({
           agents={agents?.map(a => ({ id: a.id, name: a.name, avatar: a.avatar }))}
           mode="group_chat"
           loading={!taskState.historyLoaded}
-          loadingText="加载工作群消息..."
-          emptyText="暂无消息"
-          emptySubText="发送消息给智能体开始工作"
+          loadingText={t('taskDetail.loadingWorkspaceMessages')}
+          emptyText={t('taskDetail.noMessages')}
+          emptySubText={t('taskDetail.sendMessageToStart')}
           sortPlaceholdersLast={false}
         />
       </div>

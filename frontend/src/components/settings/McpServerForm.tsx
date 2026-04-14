@@ -3,6 +3,7 @@
 //! Display and edit MCP servers
 
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Collapse,
   Button,
@@ -33,6 +34,7 @@ async function restartMcpServer(serverName: string): Promise<{ success: boolean;
 }
 
 export default function McpServerForm({ servers, onSave }: Props) {
+  const { t } = useTranslation();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [form] = Form.useForm();
@@ -48,12 +50,12 @@ export default function McpServerForm({ servers, onSave }: Props) {
     try {
       const result = await restartMcpServer(server.name);
       if (result.success) {
-        message.success(`已重启，加载了 ${result.toolsCount} 个工具`);
+        message.success(t('editor.mcpRestartSuccess', { count: result.toolsCount }));
       } else {
-        message.error(result.error || '重启失败');
+        message.error(result.error || t('editor.mcpRestartFailed'));
       }
     } catch (e) {
-      message.error(`重启失败: ${e}`);
+      message.error(`${t('editor.mcpRestartFailed')}: ${e}`);
     } finally {
       setRestartingServers(prev => {
         const next = new Set(prev);
@@ -216,7 +218,7 @@ export default function McpServerForm({ servers, onSave }: Props) {
               </span>
               <Space onClick={(e) => e.stopPropagation()}>
                 {server.transport.type === 'stdio' && (
-                  <Tooltip title="重启子进程">
+                  <Tooltip title={t('editor.restartChildProcess')}>
                     <Button
                       type="text"
                       size="small"

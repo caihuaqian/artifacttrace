@@ -1,17 +1,22 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Layout, Typography, Button, Tag, Empty, Spin, Card, Divider } from 'antd';
-import { ArrowLeftOutlined, FileOutlined, UserOutlined, RobotOutlined, ToolOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
+import { Layout, Typography, Button, Tag, Empty, Spin, Card, Divider, Segmented } from 'antd';
+import { ArrowLeftOutlined, FileOutlined, UserOutlined, RobotOutlined, ToolOutlined, ClockCircleOutlined, LeftOutlined, RightOutlined, ApartmentOutlined, ShareAltOutlined } from '@ant-design/icons';
 import { traceGetRelations, traceGetRunRelations, type TraceRelationsResponse, type RunRelationsResponse, type RunRecord } from '../services/api';
-import TraceGraph from '../components/TraceGraph';
+import BipartiteTraceGraph from '../components/BipartiteTraceGraph';
+import LayeredTraceGraph from '../components/LayeredTraceGraph';
 import { RunProcessViewer } from '../components/RunProcessViewer';
 
 const { Sider, Content } = Layout;
 const { Title, Text } = Typography;
 
+type ViewMode = 'bipartite' | 'layered';
+
 export default function TracePage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const { t } = useTranslation();
   const dataId = searchParams.get('data_id') || '';
   const taskId = searchParams.get('task_id') || undefined;
 
@@ -21,6 +26,7 @@ export default function TracePage() {
   const [selectedDataId, setSelectedDataId] = useState<string | null>(null);
   const [runRelations, setRunRelations] = useState<RunRelationsResponse | null>(null);
   const [loadingRunRelations, setLoadingRunRelations] = useState(false);
+  const [viewMode, setViewMode] = useState<ViewMode>('bipartite');
 
   // Load trace data for the center data_id
   useEffect(() => {
@@ -102,7 +108,7 @@ export default function TracePage() {
             {/* Produced data (write/modify) */}
             {runRelations.produced && runRelations.produced.length > 0 && (
               <div style={{ marginBottom: 8 }}>
-                <Text type="secondary" style={{ fontSize: 11 }}>Produced ({runRelations.produced.length}):</Text>
+                <Text type="secondary" style={{ fontSize: 11 }}>{t('trace.produced')} ({runRelations.produced.length}):</Text>
                 <div style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                   {runRelations.produced.map((r, i) => (
                     <Tag
@@ -120,7 +126,7 @@ export default function TracePage() {
             {/* Used data (read) */}
             {runRelations.used && runRelations.used.length > 0 && (
               <div>
-                <Text type="secondary" style={{ fontSize: 11 }}>Used ({runRelations.used.length}):</Text>
+                <Text type="secondary" style={{ fontSize: 11 }}>{t('trace.used')} ({runRelations.used.length}):</Text>
                 <div style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                   {runRelations.used.map((r, i) => (
                     <Tag
@@ -137,6 +143,63 @@ export default function TracePage() {
             )}
           </div>
         ) : null}
+
+        {/* History Context - predecessor and successor runs */}
+        {runRelations?.history_context && (() => {
+          const ctx = runRelations.history_context;
+          return (
+          <div style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0', flexShrink: 0, background: '#fafafa' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginBottom: 8 }}>
+              <ClockCircleOutlined style={{ color: '#999', fontSize: 12 }} />
+              <Text type="secondary" style={{ fontSize: 11 }}>
+                History Context ({ctx.position}/{ctx.total_runs})
+              </Text>
+            </div>
+
+            {/* Predecessor Run */}
+            {ctx.predecessor && (
+              <div style={{ marginBottom: 8 }}>
+                <Text type="secondary" style={{ fontSize: 10 }}>
+                  <LeftOutlined style={{ fontSize: 10 }} /> Predecessor:
+                </Text>
+                <Tag
+                  color="default"
+                  style={{ fontSize: 9, marginLeft: 4, cursor: 'pointer' }}
+                  onClick={() => handleNodeClick('run', ctx.predecessor!)}
+                >
+                  {ctx.predecessor.run_id.slice(0, 15)}...
+                </Tag>
+              </div>
+            )}
+
+            {/* Successor Runs */}
+            {ctx.successors.length > 0 && (
+              <div>
+                <Text type="secondary" style={{ fontSize: 10 }}>
+                  <RightOutlined style={{ fontSize: 10 }} /> Successors ({ctx.successors.length}):
+                </Text>
+                <div style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                  {ctx.successors.slice(0, 5).map((s, i) => (
+                    <Tag
+                      key={i}
+                      color="default"
+                      style={{ fontSize: 9, cursor: 'pointer' }}
+                      onClick={() => handleNodeClick('run', s)}
+                    >
+                      {s.run_id.slice(0, 15)}...
+                    </Tag>
+                  ))}
+                  {ctx.successors.length > 5 && (
+                    <Text type="secondary" style={{ fontSize: 9 }}>
+                      +{ctx.successors.length - 5} more
+                    </Text>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+          );
+        })()}
 
         {/* Run Process Viewer - takes remaining space */}
         <div style={{ flex: 1, minHeight: 0 }}>
@@ -251,21 +314,32 @@ export default function TracePage() {
   // Render empty state for detail panel
   const renderEmptyDetail = () => (
     <div style={{ padding: '16px', textAlign: 'center', color: '#999' }}>
-      <Text type="secondary">Click a Run or Data node to view details</Text>
+      <Text type="secondary">{t('trace.clickNode')}</Text>
     </div>
   );
 
   return (
     <Layout style={{ height: '100%', background: '#f5f5f5' }}>
       {/* Header */}
-      <div style={{ padding: '12px 16px', background: '#fff', borderBottom: '1px solid #f0f0f0', display: 'flex', alignItems: 'center', gap: '16px' }}>
-        <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/artifacts')}>
-          Back to Artifacts
-        </Button>
-        <div style={{ width: 1, height: 24, background: '#f0f0f0', margin: '0 8px' }} />
-        <Text type="secondary">Trace:</Text>
-        <Text strong code>{dataId.length > 40 ? dataId.slice(0, 40) + '...' : dataId}</Text>
-        {taskId && <Tag color="blue">{taskId}</Tag>}
+      <div style={{ padding: '12px 16px', background: '#fff', borderBottom: '1px solid #f0f0f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+          <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/artifacts')}>
+            {t('trace.back')}
+          </Button>
+          <div style={{ width: 1, height: 24, background: '#f0f0f0', margin: '0 8px' }} />
+          <Text type="secondary">{t('trace.title')}:</Text>
+          <Text strong code>{dataId.length > 40 ? dataId.slice(0, 40) + '...' : dataId}</Text>
+          {taskId && <Tag color="blue">{taskId}</Tag>}
+        </div>
+        {/* View mode switcher */}
+        <Segmented
+          value={viewMode}
+          onChange={(value) => setViewMode(value as ViewMode)}
+          options={[
+            { label: t('trace.viewBipartite'), value: 'bipartite', icon: <ApartmentOutlined /> },
+            { label: t('trace.viewLayered'), value: 'layered', icon: <ShareAltOutlined /> },
+          ]}
+        />
       </div>
 
       <Layout>
@@ -276,9 +350,11 @@ export default function TracePage() {
               <Spin size="large" />
             </div>
           ) : !data ? (
-            <Empty description="No trace data found" style={{ marginTop: '100px' }} />
+            <Empty description={t('trace.noData')} style={{ marginTop: '100px' }} />
+          ) : viewMode === 'bipartite' ? (
+            <BipartiteTraceGraph data={data} onNodeClick={handleNodeClick} />
           ) : (
-            <TraceGraph data={data} onNodeClick={handleNodeClick} />
+            <LayeredTraceGraph data={data} onNodeClick={handleNodeClick} />
           )}
         </Content>
 

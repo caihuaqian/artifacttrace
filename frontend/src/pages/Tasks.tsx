@@ -11,6 +11,7 @@
 
 import { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { tasksList, tasksCreate, tasksUpdate, agentsList } from '../services/api';
 import { connectWs } from '../services/ws';
 import type { Task, Agent } from '../services/api';
@@ -20,22 +21,6 @@ import { FolderIcon, Plus, RefreshCw, Loader2, Search, ChevronLeft, ChevronRight
 /// Filter type
 type FilterType = 'all' | 'in_progress' | 'completed';
 
-/// Filter labels
-const FILTER_LABELS: Record<FilterType, string> = {
-  'all': '全部',
-  'in_progress': '进行中',
-  'completed': '已归档',
-};
-
-/// Parse filter from URL hash
-function parseFilterFromHash(): FilterType {
-  const hash = window.location.hash.slice(1); // Remove #
-  if (hash === 'filter=all') return 'all';
-  if (hash === 'filter=completed') return 'completed';
-  // Default to 'in_progress' (no hash or filter=in_progress)
-  return 'in_progress';
-}
-
 /// Status color mapping
 const STATUS_COLORS: Record<string, string> = {
   'idle': 'var(--text-tertiary)',
@@ -43,15 +28,6 @@ const STATUS_COLORS: Record<string, string> = {
   'completed': 'var(--system-green)',
   'pending': 'var(--text-tertiary)',
   'running': 'var(--system-blue)',
-};
-
-/// Status label mapping
-const STATUS_LABELS: Record<string, string> = {
-  'idle': '空闲',
-  'in-progress': '进行中',
-  'completed': '已完成',
-  'pending': '待处理',
-  'running': '运行中',
 };
 
 /// Format token number (e.g., 1200 -> "1.2k")
@@ -69,16 +45,36 @@ function formatTokenUsage(input: number | undefined, output: number | undefined)
   return `↑${inputStr} ↓${outputStr}`;
 }
 
+/// Parse filter from URL hash
+function parseFilterFromHash(): FilterType {
+  const hash = window.location.hash.slice(1); // Remove #
+  if (hash === 'filter=all') return 'all';
+  if (hash === 'filter=completed') return 'completed';
+  // Default to 'in_progress' (no hash or filter=in_progress)
+  return 'in_progress';
+}
+
 /// Task card component
-function TaskCard({ task, runningAgents, onClick, onMarkStatus }: {
+function TaskCard({ task, runningAgents, onClick, onMarkStatus, t }: {
   task: Task;
   runningAgents: number;
   onClick: () => void;
   onMarkStatus: (status: 'completed' | 'in_progress') => void;
+  t: (key: string) => string;
 }) {
   const displayStatus = task.status || 'pending';
   const statusColor = STATUS_COLORS[displayStatus] || 'var(--text-tertiary)';
-  const statusLabel = STATUS_LABELS[displayStatus] || displayStatus;
+
+  // Get status label from translation
+  const statusKeyMap: Record<string, string> = {
+    'idle': 'tasks.statusIdle',
+    'in-progress': 'tasks.statusInProgress',
+    'completed': 'tasks.statusCompleted',
+    'pending': 'tasks.statusPending',
+    'running': 'tasks.statusRunning',
+  };
+  const statusLabel = t(statusKeyMap[displayStatus] || 'tasks.statusPending');
+
   const isMarkedCompleted = task.marked_status === 'completed';
 
   // Handle status button click (stop propagation)
@@ -213,10 +209,10 @@ function TaskCard({ task, runningAgents, onClick, onMarkStatus }: {
             {isMarkedCompleted ? (
               <>
                 <Check size={12} />
-                已归档
+                {t('common.archived')}
               </>
             ) : (
-              '归档'
+              t('common.archive')
             )}
           </button>
         </div>
@@ -288,6 +284,14 @@ function Pagination({ currentPage, totalPages, onPageChange }: {
 
 export default function TasksListPage() {
   const navigate = useNavigate();
+  const { t } = useTranslation();
+
+  // Filter labels (use translation)
+  const FILTER_LABELS: Record<FilterType, string> = {
+    'all': t('tasks.filterAll'),
+    'in_progress': t('tasks.filterInProgress'),
+    'completed': t('tasks.filterCompleted'),
+  };
 
   // Task list state
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -409,7 +413,7 @@ export default function TasksListPage() {
       loadAgents();
     } catch (e) {
       setConnecting(false);
-      setError('连接后端失败，请确保后端服务已启动');
+      setError(t('tasks.connectionFailed'));
       setLoading(false);
     }
   }
@@ -421,7 +425,7 @@ export default function TasksListPage() {
       const list = await tasksList();
       setTasks(list);
     } catch (e) {
-      setError('加载任务列表失败');
+      setError(t('tasks.loadFailed'));
     } finally {
       setLoading(false);
     }
@@ -438,7 +442,7 @@ export default function TasksListPage() {
 
   // Create new task
   async function handleCreateTask() {
-    const title = prompt('请输入任务名称:');
+    const title = prompt(t('tasks.enterTaskName'));
     if (!title?.trim()) return;
 
     try {
@@ -448,7 +452,7 @@ export default function TasksListPage() {
       navigate(`/tasks/${newTask.id}`);
     } catch (e) {
       console.error('Failed to create task:', e);
-      alert('创建任务失败');
+      alert(t('tasks.createFailed'));
     }
   }
 
@@ -528,7 +532,7 @@ export default function TasksListPage() {
           color: 'var(--text-secondary)',
         }}>
           <Loader2 size={24} className="animate-spin" />
-          <span style={{ fontSize: 'var(--text-footnote)' }}>连接后端服务...</span>
+          <span style={{ fontSize: 'var(--text-footnote)' }}>{t('tasks.connectingBackend')}</span>
         </div>
       ) : error && tasks.length === 0 ? (
         /* Error state */
@@ -553,7 +557,7 @@ export default function TasksListPage() {
               fontWeight: 'var(--weight-medium)',
             }}
           >
-            重试
+            {t('common.retry')}
           </button>
         </div>
       ) : (
@@ -582,13 +586,13 @@ export default function TasksListPage() {
             fontWeight: 'var(--weight-semibold)',
             color: 'var(--text-primary)',
           }}>
-            全局任务
+            {t('tasks.title')}
             <span style={{
               fontSize: 'var(--text-caption1)',
               color: 'var(--text-tertiary)',
               marginLeft: 'var(--space-2)',
             }}>
-              (总共 {totalTasks} 项, {runningTasks} 项运行)
+              ({t('tasks.total', { count: totalTasks })}, {t('tasks.running', { count: runningTasks })})
             </span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
@@ -608,7 +612,7 @@ export default function TasksListPage() {
               }}
             >
               <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-              刷新
+              {t('common.refresh')}
             </button>
             {/* Filter dropdown */}
             <div ref={filterDropdownRef} style={{ position: 'relative' }}>
@@ -627,7 +631,7 @@ export default function TasksListPage() {
                   minWidth: 80,
                 }}
               >
-                筛选: {FILTER_LABELS[filter]}
+                {t('tasks.filter')}: {FILTER_LABELS[filter]}
                 <ChevronDown size={14} />
               </button>
               {filterDropdownOpen && (
@@ -681,7 +685,7 @@ export default function TasksListPage() {
               }}
             >
               <Plus size={14} />
-              新建
+              {t('common.create')}
             </button>
           </div>
         </div>
@@ -700,7 +704,7 @@ export default function TasksListPage() {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="搜索任务..."
+            placeholder={t('tasks.searchPlaceholder')}
             className="focus-ring"
             style={{
               flex: 1,
@@ -740,7 +744,7 @@ export default function TasksListPage() {
             gap: 'var(--space-2)',
           }}>
             <Loader2 size={20} className="animate-spin" />
-            加载中...
+            {t('common.loading')}
           </div>
         ) : paginatedTasks.length === 0 ? (
           <div style={{
@@ -753,7 +757,7 @@ export default function TasksListPage() {
             fontSize: 'var(--text-caption1)',
           }}>
             <FolderIcon size={32} style={{ opacity: 0.3, marginBottom: 'var(--space-3)' }} />
-            {searchQuery ? '没有找到匹配的任务' : '暂无任务'}
+            {searchQuery ? t('tasks.noMatchingTasks') : t('tasks.noTasks')}
           </div>
         ) : (
           <div style={{
@@ -768,6 +772,7 @@ export default function TasksListPage() {
                 runningAgents={getActiveAgentCount(task.id)}
                 onClick={() => handleTaskClick(task)}
                 onMarkStatus={(status) => handleMarkStatus(task.id, status)}
+                t={t}
               />
             ))}
           </div>

@@ -3,6 +3,7 @@
 //! Layout: User messages on the left, Agent/System messages on the right
 
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Copy, Check } from './Icons';
 
 export interface ToolCall {
@@ -44,15 +45,15 @@ interface MessageBubbleProps {
 const MAX_PREVIEW_LENGTH = 500;
 
 /// Get display name for message sender
-function getSenderName(message: ChatMessage): string {
+function getSenderName(message: ChatMessage, t: (key: string) => string): string {
   if (message.role === 'user') {
     // If there's a source agent, this message is from another agent
     if (message.sourceAgentName) {
       return message.sourceAgentName;
     }
-    return '用户';
+    return t('message.user');
   }
-  if (message.role === 'system') return '系统';
+  if (message.role === 'system') return t('message.system');
   return message.agentName || message.agentId || 'Agent';
 }
 
@@ -125,6 +126,7 @@ function getAvatarBorderColor(message: ChatMessage): string {
 }
 
 export function MessageBubble({ message, agents }: MessageBubbleProps) {
+  const { t } = useTranslation();
   const isUser = message.role === 'user';
   const isSystem = message.role === 'system';
   const [expanded, setExpanded] = useState(false);
@@ -141,7 +143,7 @@ export function MessageBubble({ message, agents }: MessageBubbleProps) {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const senderName = getSenderName(message);
+  const senderName = getSenderName(message, t);
   const avatarChar = getAvatarChar(message, agents);
   const avatarBorderColor = getAvatarBorderColor(message);
 
@@ -228,12 +230,12 @@ export function MessageBubble({ message, agents }: MessageBubbleProps) {
                 textDecoration: 'underline',
               }}
             >
-              {expanded ? '收起' : `展开全部 (${message.content.length} 字符)`}
+              {expanded ? t('message.collapse') : t('message.expandFull', { count: message.content.length })}
             </button>
           )}
           <button
             onClick={handleCopy}
-            title="复制内容"
+            title={t('message.copyContent')}
             style={{
               padding: '2px 6px',
               fontSize: 'var(--text-caption2)',
@@ -250,7 +252,7 @@ export function MessageBubble({ message, agents }: MessageBubbleProps) {
             {copied ? (
               <>
                 <Check size={12} />
-                已复制
+                {t('message.copied')}
               </>
             ) : (
               <Copy size={12} />

@@ -3,6 +3,7 @@
 //! 展示 RUN 的触发信息、进度、结果等
 
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { App } from 'antd';
 import type { RunFeedCard } from '../types/runFeed';
 import { truncateText } from '../types/runFeed';
@@ -64,13 +65,13 @@ function formatTime(ts: number | undefined): string {
 }
 
 /// 格式化持续时间
-function formatDuration(start?: number, end?: number): string {
+function formatDuration(start?: number, end?: number, t?: (key: string, options?: any) => string): string {
   if (!start) return '';
   const diff = (end || Date.now()) - start;
   const seconds = Math.floor(diff / 1000);
-  if (seconds < 60) return `${seconds}秒`;
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes}分${seconds % 60}秒`;
+  if (!t) return seconds < 60 ? `${seconds}秒` : `${Math.floor(seconds / 60)}分${seconds % 60}秒`;
+  if (seconds < 60) return t('runFeed.seconds', { count: seconds });
+  return t('runFeed.minutesSeconds', { min: Math.floor(seconds / 60), sec: seconds % 60 });
 }
 
 interface RunFeedCardProps {
@@ -81,6 +82,7 @@ interface RunFeedCardProps {
 }
 
 export function RunFeedCardComponent({ card, onClick, onStop, onDelete }: RunFeedCardProps) {
+  const { t } = useTranslation();
   const { modal, message } = App.useApp();
   const [expanded, setExpanded] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
@@ -95,10 +97,10 @@ export function RunFeedCardComponent({ card, onClick, onStop, onDelete }: RunFee
     setIsStopping(true);
     try {
       await runsStop(card.runId);
-      message.success('已停止运行');
+      message.success(t('runFeed.stopped'));
       onStop?.();
     } catch (err) {
-      message.error(`停止失败: ${err}`);
+      message.error(t('runFeed.stopFailed', { error: err }));
     } finally {
       setIsStopping(false);
     }
@@ -110,18 +112,18 @@ export function RunFeedCardComponent({ card, onClick, onStop, onDelete }: RunFee
     if (isDeleting) return;
 
     modal.confirm({
-      title: '确认删除',
-      content: `确定要删除此运行记录吗？此操作不可恢复。`,
-      okText: '删除',
+      title: t('runFeed.deleteConfirmTitle'),
+      content: t('runFeed.deleteConfirmContent'),
+      okText: t('runFeed.deleteOk'),
       okButtonProps: { danger: true },
-      cancelText: '取消',
+      cancelText: t('common.cancel'),
       onOk: async () => {
         setIsDeleting(true);
         console.log('[RunFeedCard] Deleting run:', card.runId);
         try {
           const result = await runsDelete(card.runId);
           console.log('[RunFeedCard] Delete result:', result);
-          message.success('已删除');
+          message.success(t('runFeed.deleted'));
           console.log('[RunFeedCard] Calling onDelete callback');
           onDelete?.();
         } catch (err) {
@@ -129,7 +131,7 @@ export function RunFeedCardComponent({ card, onClick, onStop, onDelete }: RunFee
           // 忽略 "Run not found" 错误（可能是 StrictMode 重复调用）
           const errorMsg = String(err);
           if (!errorMsg.includes('not found')) {
-            message.error(`删除失败: ${err}`);
+            message.error(t('runFeed.deleteFailed', { error: err }));
           }
           // 即使报错也调用 onDelete，因为可能是已经删除过了
           console.log('[RunFeedCard] Calling onDelete callback (after error)');
@@ -190,7 +192,7 @@ export function RunFeedCardComponent({ card, onClick, onStop, onDelete }: RunFee
           fontSize: 'var(--text-caption2)',
           color: card.status === 'failed' ? 'var(--system-red)' : 'var(--text-tertiary)',
         }}>
-          {card.status === 'running' ? '工作中' : card.status === 'completed' ? '已完成' : card.status === 'failed' ? '失败' : '等待'}
+          {card.status === 'running' ? t('runFeed.statusWorking') : card.status === 'completed' ? t('runFeed.statusCompleted') : card.status === 'failed' ? t('runFeed.statusFailed') : t('runFeed.statusWaiting')}
         </span>
         {/* Time */}
         <span style={{
@@ -200,7 +202,7 @@ export function RunFeedCardComponent({ card, onClick, onStop, onDelete }: RunFee
           {formatTime(card.startedAt)}
           {card.status !== 'pending' && (
             <span style={{ marginLeft: 'var(--space-1)' }}>
-              · {formatDuration(card.startedAt, card.completedAt)}
+              · {formatDuration(card.startedAt, card.completedAt, t)}
             </span>
           )}
         </span>
@@ -211,7 +213,7 @@ export function RunFeedCardComponent({ card, onClick, onStop, onDelete }: RunFee
             <button
               onClick={handleStop}
               disabled={isStopping}
-              title="停止运行"
+              title={t('runFeed.stopRun')}
               style={{
                 padding: '2px 6px',
                 fontSize: 'var(--text-caption2)',
@@ -227,7 +229,7 @@ export function RunFeedCardComponent({ card, onClick, onStop, onDelete }: RunFee
               }}
             >
               <Square size={10} />
-              {isStopping ? '停止中...' : '停止'}
+              {isStopping ? t('runFeed.stopping') : t('runFeed.stop')}
             </button>
           )}
           {/* Delete button - only when not running */}
@@ -235,7 +237,7 @@ export function RunFeedCardComponent({ card, onClick, onStop, onDelete }: RunFee
             <button
               onClick={handleDelete}
               disabled={isDeleting}
-              title="删除运行记录"
+              title={t('runFeed.deleteRun')}
               style={{
                 padding: '2px 6px',
                 fontSize: 'var(--text-caption2)',
@@ -271,7 +273,7 @@ export function RunFeedCardComponent({ card, onClick, onStop, onDelete }: RunFee
               color: 'var(--text-tertiary)',
               marginBottom: 'var(--space-1)',
             }}>
-              来自 {card.sourceAgentName}
+              {t('runFeed.fromAgent', { name: card.sourceAgentName })}
             </span>
           )}
           {/* Source agent info (if agent_return) */}
@@ -281,7 +283,7 @@ export function RunFeedCardComponent({ card, onClick, onStop, onDelete }: RunFee
               color: 'var(--text-tertiary)',
               marginBottom: 'var(--space-1)',
             }}>
-              来自 {card.sourceAgentName} 的返回
+              {t('runFeed.returnFrom', { name: card.sourceAgentName })}
             </span>
           )}
           {/* Trigger content */}
@@ -312,7 +314,7 @@ export function RunFeedCardComponent({ card, onClick, onStop, onDelete }: RunFee
               }}
             >
               {expanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-              {expanded ? '收起' : '展开'}
+              {expanded ? t('runFeed.collapse') : t('runFeed.expand')}
             </button>
           )}
         </div>

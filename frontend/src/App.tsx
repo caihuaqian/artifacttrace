@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { ConfigProvider, App as AntdApp, Spin } from 'antd';
+import { useTranslation } from 'react-i18next';
 import MainLayout from './layouts/MainLayout';
 import TasksListPage from './pages/Tasks';
 import TaskDetailPage from './pages/TaskDetail';
@@ -8,30 +9,36 @@ import SettingsPage from './pages/Settings';
 import ArtifactsPage from './pages/Artifacts';
 import ArtifactDetailPage from './pages/ArtifactDetail';
 import TracePage from './pages/Trace';
+import DocsPage from './pages/Docs';
 import SetupWizard, { isSetupComplete } from './components/SetupWizard';
 import { useSettingsStore } from './store/settingsStore';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 
 function AppContent() {
+  const { t } = useTranslation();
   const { settings, isLoading, loadSettings } = useSettingsStore();
   const [showWizard, setShowWizard] = useState(false);
+  const hasLoaded = useRef(false);
 
-  // 加载设置
+  // 加载设置（只加载一次）
   useEffect(() => {
-    loadSettings();
+    if (!hasLoaded.current) {
+      hasLoaded.current = true;
+      loadSettings();
+    }
   }, [loadSettings]);
 
   // 判断是否需要显示配置向导
   useEffect(() => {
-    if (!isLoading && settings) {
+    if (!isLoading && settings && !showWizard) {
       if (!isSetupComplete(settings)) {
         setShowWizard(true);
       }
     }
-  }, [isLoading, settings]);
+  }, [isLoading, settings, showWizard]);
 
   // 加载中
-  if (isLoading) {
+  if (isLoading && !settings) {
     return (
       <div style={{
         height: '100vh',
@@ -39,7 +46,7 @@ function AppContent() {
         alignItems: 'center',
         justifyContent: 'center',
       }}>
-        <Spin size="large" tip="加载中..." />
+        <Spin size="large" description={t('common.loading')} />
       </div>
     );
   }
@@ -61,6 +68,7 @@ function AppContent() {
           <Route path="artifacts/:id" element={<ArtifactDetailPage />} />
           <Route path="trace" element={<TracePage />} />
           <Route path="agents" element={<AgentsPage />} />
+          <Route path="docs" element={<DocsPage />} />
           <Route path="settings" element={<SettingsPage />} />
         </Route>
       </Routes>

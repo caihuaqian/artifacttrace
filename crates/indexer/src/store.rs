@@ -262,6 +262,113 @@ impl ArtifactStore {
         Ok(result)
     }
 
+    /// 获取 Task 下所有 Run（按时间排序）
+    pub fn get_runs_by_task_id(&self, task_id: &str) -> Result<Vec<RunRecord>> {
+        let conn = self.conn.lock().map_err(|_| IndexerError::LockError)?;
+
+        tracing::debug!("get_runs_by_task_id: task_id={}", task_id);
+
+        let mut stmt = conn.prepare(
+            "SELECT run_id, task_id, agent_id, status, started_at, finished_at, input_tokens, output_tokens
+             FROM runs WHERE task_id = ?
+             ORDER BY started_at ASC"
+        )?;
+
+        let runs = stmt
+            .query_map(params![task_id], |row| {
+                Ok(RunRecord {
+                    run_id: row.get(0)?,
+                    task_id: row.get(1)?,
+                    agent_id: row.get(2)?,
+                    status: row.get(3)?,
+                    started_at: row.get(4)?,
+                    finished_at: row.get(5)?,
+                    input_tokens: row.get(6)?,
+                    output_tokens: row.get(7)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
+        tracing::debug!("get_runs_by_task_id: found {} runs", runs.len());
+        Ok(runs)
+    }
+
+    /// 获取 Run 的前驱 Run（同 Task 下时间上紧邻的前一个 Run）
+    /// History 关系：predecessor 是当前 Run 的 History Summary 来源
+    pub fn get_run_predecessor(&self, run_id: &str) -> Result<Option<RunRecord>> {
+        // 先获取当前 Run 信息，如果不存在则返回 None
+        let current_run = match self.get_run_by_id(run_id)? {
+            Some(run) => run,
+            None => return Ok(None),
+        };
+
+        let conn = self.conn.lock().map_err(|_| IndexerError::LockError)?;
+
+        // 查找同 Task 下 started_at 小于当前 Run 的最大值（即紧邻的前一个）
+        let mut stmt = conn.prepare(
+            "SELECT run_id, task_id, agent_id, status, started_at, finished_at, input_tokens, output_tokens
+             FROM runs
+             WHERE task_id = ? AND started_at < ?
+             ORDER BY started_at DESC
+             LIMIT 1"
+        )?;
+
+        let result = stmt
+            .query_row(params![current_run.task_id, current_run.started_at], |row| {
+                Ok(RunRecord {
+                    run_id: row.get(0)?,
+                    task_id: row.get(1)?,
+                    agent_id: row.get(2)?,
+                    status: row.get(3)?,
+                    started_at: row.get(4)?,
+                    finished_at: row.get(5)?,
+                    input_tokens: row.get(6)?,
+                    output_tokens: row.get(7)?,
+                })
+            })
+            .optional()?;
+
+        Ok(result)
+    }
+
+    /// 获取 Run 的后继 Run（同 Task 下时间上紧邻的后一个 Run）
+    /// History 关系：successor 是使用当前 Run 的 History Summary 的下一个 Run
+    pub fn get_run_successor(&self, run_id: &str) -> Result<Option<RunRecord>> {
+        // 先获取当前 Run 信息，如果不存在则返回 None
+        let current_run = match self.get_run_by_id(run_id)? {
+            Some(run) => run,
+            None => return Ok(None),
+        };
+
+        let conn = self.conn.lock().map_err(|_| IndexerError::LockError)?;
+
+        // 查找同 Task 下 started_at 大于当前 Run 的最小值（即紧邻的后一个）
+        let mut stmt = conn.prepare(
+            "SELECT run_id, task_id, agent_id, status, started_at, finished_at, input_tokens, output_tokens
+             FROM runs
+             WHERE task_id = ? AND started_at > ?
+             ORDER BY started_at ASC
+             LIMIT 1"
+        )?;
+
+        let result = stmt
+            .query_row(params![current_run.task_id, current_run.started_at], |row| {
+                Ok(RunRecord {
+                    run_id: row.get(0)?,
+                    task_id: row.get(1)?,
+                    agent_id: row.get(2)?,
+                    status: row.get(3)?,
+                    started_at: row.get(4)?,
+                    finished_at: row.get(5)?,
+                    input_tokens: row.get(6)?,
+                    output_tokens: row.get(7)?,
+                })
+            })
+            .optional()?;
+
+        Ok(result)
+    }
+
     /// 插入关系记录
     pub fn insert_relation(&self, relation: &RunFileRelation) -> Result<()> {
         let conn = self.conn.lock().map_err(|_| IndexerError::LockError)?;

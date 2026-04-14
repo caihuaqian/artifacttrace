@@ -63,7 +63,7 @@ interface ModelInfo {
 }
 
 export default function SetupWizard({ onComplete }: { onComplete: () => void }) {
-  const { settings, loadSettings, updateSettings, isSaving } = useSettingsStore();
+  const { settings, updateSettings, isSaving } = useSettingsStore();
   const [currentStep, setCurrentStep] = useState(0);
   const [form] = Form.useForm();
 
@@ -79,12 +79,7 @@ export default function SetupWizard({ onComplete }: { onComplete: () => void }) 
   const [isLoadingModels, setIsLoadingModels] = useState(false);
   const [modelLoadError, setModelLoadError] = useState<string | null>(null);
 
-  // 加载设置
-  useEffect(() => {
-    loadSettings();
-  }, [loadSettings]);
-
-  // 初始化表单
+  // 初始化表单（从已有的 settings 中读取）
   useEffect(() => {
     if (settings?.modelProviders) {
       const providers = Object.entries(settings.modelProviders);
@@ -102,7 +97,7 @@ export default function SetupWizard({ onComplete }: { onComplete: () => void }) 
     }
   }, [settings, form]);
 
-  // 获取可用模型列表
+  // 获取可用模型列表（通过后端代理，避免跨域问题）
   const fetchModels = async () => {
     if (!baseUrl || !apiKey) {
       setModelLoadError('请先填写 URL 和 API Key');
@@ -113,12 +108,16 @@ export default function SetupWizard({ onComplete }: { onComplete: () => void }) 
     setModelLoadError(null);
 
     try {
-      // 调用 OpenAI 兼容的 models API
-      const url = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
-      const response = await fetch(`${url}models`, {
+      // 通过后端代理请求，避免跨域问题
+      const response = await fetch('/api/models/fetch', {
+        method: 'POST',
         headers: {
-          'Authorization': `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
         },
+        body: JSON.stringify({
+          base_url: baseUrl,
+          api_key: apiKey,
+        }),
       });
 
       if (!response.ok) {
@@ -126,12 +125,15 @@ export default function SetupWizard({ onComplete }: { onComplete: () => void }) 
       }
 
       const data = await response.json();
-      const models: ModelInfo[] = (data.data || []).map((m: any) => ({
+
+      if (!data.success) {
+        throw new Error(data.error || '获取模型列表失败');
+      }
+
+      const models: ModelInfo[] = (data.models || []).map((m: any) => ({
         id: m.id,
-        name: m.id,
-        contextWindow: undefined,
-        maxTokens: undefined,
-        reasoning: false,
+        name: m.name || m.id,
+        reasoning: m.reasoning || false,
       }));
 
       setAvailableModels(models);
@@ -248,7 +250,7 @@ export default function SetupWizard({ onComplete }: { onComplete: () => void }) 
               type="info"
               showIcon
               style={{ marginBottom: 24 }}
-              message="配置 LLM 服务"
+              title="配置 LLM 服务"
               description="请填写您的 OpenAI 兼容 API 地址和密钥。支持 OpenAI、DeepSeek、Kimi、Qwen 等兼容服务。"
             />
 
@@ -317,7 +319,7 @@ export default function SetupWizard({ onComplete }: { onComplete: () => void }) 
               type="info"
               showIcon
               style={{ marginBottom: 24 }}
-              message="选择模型"
+              title="选择模型"
               description='点击"获取模型列表"从您的 LLM 服务获取可用模型，然后选择要使用的模型。'
             />
 
@@ -342,7 +344,7 @@ export default function SetupWizard({ onComplete }: { onComplete: () => void }) 
                 type="error"
                 showIcon
                 style={{ marginBottom: 24 }}
-                message={modelLoadError}
+                title={modelLoadError}
               />
             )}
 

@@ -11,6 +11,7 @@
 //! - Token estimation display
 
 import { useState, useRef, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { ActivityItem } from '../utils/activity';
 import { useTaskChannelStore } from '../store/taskChannelStore';
 import { useDefaultAgentStore } from '../store/defaultAgentStore';
@@ -86,6 +87,7 @@ export function TargetedInputBox({
   currentSelection,
   historyMode = 'workgroup',
 }: TargetedInputBoxProps) {
+  const { t } = useTranslation();
   const [inputText, setInputText] = useState('');
   const [showMentionList, setShowMentionList] = useState(false);
   const [mentionFilter, setMentionFilter] = useState('');
@@ -218,7 +220,7 @@ export function TargetedInputBox({
       id: `user-${Date.now()}`,
       type: 'user_message',
       timestamp: Date.now(),
-      actor: '用户',
+      actor: t('taskDetail.user'),
       text: text,
     };
     addActivity(taskId, userActivity);
@@ -229,10 +231,10 @@ export function TargetedInputBox({
       type: 'system_dispatch',
       subType: 'dispatched',
       timestamp: Date.now(),
-      actor: '系统',
+      actor: t('taskDetail.system'),
       text: targetAgentNames.length > 0
-        ? `已派发给 ${targetAgentNames.length} 个 agent: ${targetAgentNames.join('、')}`
-        : '已派发',
+        ? t('taskDetail.dispatchedTo', { count: targetAgentNames.length, names: targetAgentNames.join(', ') })
+        : t('taskDetail.dispatched'),
     };
     addActivity(taskId, dispatchActivity);
 
@@ -299,7 +301,7 @@ export function TargetedInputBox({
           subType: 'failed',
           timestamp: Date.now(),
           actor: agent?.name || agentId,
-          text: `启动失败: ${e}`,
+          text: t('taskDetail.startFailed', { error: String(e) }),
         };
         addActivity(taskId, failedActivity);
       }
@@ -312,8 +314,8 @@ export function TargetedInputBox({
         type: 'system_dispatch',
         subType: 'queued',
         timestamp: Date.now(),
-        actor: '系统',
-        text: `${queuedAgentNames.join('、')} 正忙，消息已加入队列等待`,
+        actor: t('taskDetail.system'),
+        text: t('taskDetail.agentsBusyQueued', { names: queuedAgentNames.join(', ') }),
       };
       addActivity(taskId, queueActivity);
     }
@@ -393,8 +395,8 @@ export function TargetedInputBox({
 
   // Placeholder text showing default target
   const placeholderText = defaultAgentName
-    ? `输入消息，@agent 提及... (默认: ${defaultAgentName})`
-    : '输入消息，@agent 提及...';
+    ? t('taskDetail.inputPlaceholder', { name: defaultAgentName })
+    : t('taskDetail.inputPlaceholderSimple');
 
   // Real-time parse of @mentions in current input
   const currentMentions = parseAgentMentions(inputText, agents);
@@ -415,7 +417,7 @@ export function TargetedInputBox({
           queueLength: getAgentQueueLength(taskId, id),
         })),
       ];
-      displayHint = '(当前查看 + @)';
+      displayHint = t('taskDetail.currentViewMentionHint');
     } else {
       displayTargets = mentionIds.map(id => ({
         name: agents.find(a => a.id === id)?.name || id,
@@ -432,7 +434,7 @@ export function TargetedInputBox({
         isRunning: isAgentRunning(taskId, targetId),
         queueLength: getAgentQueueLength(taskId, targetId),
       }];
-      displayHint = selectedAgent ? '(当前查看)' : (selectedFilePath ? '(查看文件中)' : '(默认)');
+      displayHint = selectedAgent ? t('taskDetail.currentViewHint') : (selectedFilePath ? t('taskDetail.viewingFileHint') : t('taskDetail.defaultHint'));
     }
   }
 
@@ -457,7 +459,7 @@ export function TargetedInputBox({
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
           {displayTargets.length > 0 ? (
             <span>
-              <span style={{ color: 'var(--text-secondary)' }}>目标: </span>
+              <span style={{ color: 'var(--text-secondary)' }}>{t('taskDetail.targetLabel')}</span>
               {displayTargets.map((target, i) => (
                 <span key={target.name}>
                   <span style={{ color: 'var(--system-blue)' }}>
@@ -465,12 +467,12 @@ export function TargetedInputBox({
                   </span>
                   {target.isRunning && (
                     <span style={{ color: 'var(--system-orange)', fontSize: 'var(--text-caption2)', marginLeft: 2 }}>
-                      ●运行中
+                      {t('taskDetail.runningLabel')}
                     </span>
                   )}
                   {target.queueLength > 0 && (
                     <span style={{ color: 'var(--text-tertiary)', fontSize: 'var(--text-caption2)', marginLeft: 2 }}>
-                      ({target.queueLength}排队)
+                      {t('taskDetail.queueLabel', { count: target.queueLength })}
                     </span>
                   )}
                   {i < displayTargets.length - 1 && ' '}
@@ -480,7 +482,7 @@ export function TargetedInputBox({
             </span>
           ) : (
             <span style={{ color: 'var(--text-tertiary)' }}>
-              无可用 Agent
+              {t('taskDetail.noAgentAvailable')}
             </span>
           )}
         </div>
@@ -511,14 +513,14 @@ export function TargetedInputBox({
               gap: 4,
               opacity: isExporting ? 0.6 : 1,
             }}
-            title="导出提示词到剪贴板"
+            title={t('taskDetail.exportPromptTooltip')}
           >
             {isExporting ? (
               <Loader2 size={12} className="animate-spin" />
             ) : (
               <Copy size={12} />
             )}
-            <span>Export</span>
+            <span>{t('taskDetail.exportButton')}</span>
           </button>
         </div>
       </div>

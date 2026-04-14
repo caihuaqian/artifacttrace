@@ -2,6 +2,7 @@
 //!
 //! Display file info and status at bottom of editor
 
+import { useTranslation } from 'react-i18next';
 import { useEditorStore, FileType } from '../../store/editorStore';
 import './EditorStatusBar.css';
 
@@ -10,6 +11,7 @@ interface Props {
 }
 
 export default function EditorStatusBar({ onSave }: Props) {
+  const { t } = useTranslation();
   const { tabs, activeTabId, contents } = useEditorStore();
   const activeTab = tabs.find(t => t.fileId === activeTabId);
 
@@ -33,12 +35,12 @@ export default function EditorStatusBar({ onSave }: Props) {
   //! Format saved status
   const formatSavedStatus = (): string => {
     if (activeTab.isExternallyModified) {
-      return '外部已修改';
+      return t('editor.externallyModified');
     }
     if (activeTab.isUnsaved) {
-      return '未保存';
+      return t('editor.unsaved');
     }
-    return '已保存';
+    return t('editor.saved');
   };
 
   //! Get content stats
@@ -60,13 +62,13 @@ export default function EditorStatusBar({ onSave }: Props) {
         <span className="status-separator">|</span>
         <span className="status-file-type">{formatFileType(activeTab.fileType)}</span>
         <span className="status-separator">|</span>
-        <span className="status-lines">{lines} 行</span>
+        <span className="status-lines">{t('editor.lines', { count: lines })}</span>
         <span className="status-separator">|</span>
-        <span className="status-chars">{chars} 字符</span>
+        <span className="status-chars">{t('editor.chars', { count: chars })}</span>
       </div>
       <div className="status-right">
         {activeTab.isExternallyModified && (
-          <span className="status-modified">⚠ 外部已修改</span>
+          <span className="status-modified">⚠ {t('editor.externallyModified')}</span>
         )}
         <span
           className={`status-saved ${activeTab.isUnsaved ? 'unsaved' : ''}`}

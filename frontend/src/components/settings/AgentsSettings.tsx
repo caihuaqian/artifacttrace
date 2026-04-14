@@ -4,6 +4,7 @@
 //! Allows setting a default agent for task messaging
 
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Card,
   Button,
@@ -20,6 +21,7 @@ import { useDefaultAgentStore } from '../../store/defaultAgentStore';
 import AgentDetailPanel from './AgentDetailPanel';
 
 export default function AgentsSettings() {
+  const { t } = useTranslation();
   const {
     agents,
     selectedAgentId,
@@ -70,7 +72,7 @@ export default function AgentsSettings() {
     <div style={{ display: 'flex', height: '100%', gap: '16px', padding: '16px' }}>
       {/* Agent List */}
       <Card
-        title="Agents"
+        title={t('settings.agentList')}
         style={{ width: '280px', flexShrink: 0 }}
         extra={
           <Button
@@ -82,7 +84,7 @@ export default function AgentsSettings() {
         }
       >
         {agents.length === 0 ? (
-          <Empty description="No agents" style={{ padding: '24px 0' }} />
+          <Empty description={t('settings.noAgents')} style={{ padding: '24px 0' }} />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             {agents.map((agent) => {
@@ -126,11 +128,11 @@ export default function AgentsSettings() {
                       {agent.name}
                     </div>
                     <div style={{ fontSize: '12px', color: '#999' }}>
-                      {agent.defaultModel || 'No default model'}
+                      {agent.defaultModel || t('settings.noDefaultModel')}
                     </div>
                   </div>
                   {/* Default agent star */}
-                  <Tooltip title={isDefault ? '默认智能体 (点击取消)' : '点击设为默认'}>
+                  <Tooltip title={isDefault ? t('settings.defaultAgentTooltip') : t('settings.setDefaultAgentTooltip')}>
                     <Button
                       type="text"
                       size="small"
@@ -159,7 +161,7 @@ export default function AgentsSettings() {
           <AgentDetailPanel agent={selectedAgent} />
         ) : (
           <Empty
-            description="Select an agent to edit"
+            description={t('settings.selectAgentToEdit')}
             style={{ padding: '48px 0' }}
           />
         )}
@@ -167,7 +169,7 @@ export default function AgentsSettings() {
 
       {/* Create Agent Modal */}
       <Modal
-        title="Create New Agent"
+        title={t('settings.createNewAgent')}
         open={isCreateModalOpen}
         onOk={handleCreateAgent}
         onCancel={() => {
@@ -179,20 +181,20 @@ export default function AgentsSettings() {
         okButtonProps={{ disabled: !newAgentName.trim() }}
       >
         <div style={{ marginBottom: '16px' }}>
-          <label style={{ display: 'block', marginBottom: '8px' }}>Name *</label>
+          <label style={{ display: 'block', marginBottom: '8px' }}>{t('settings.nameRequired')}</label>
           <Input
             value={newAgentName}
             onChange={(e) => setNewAgentName(e.target.value)}
-            placeholder="Agent name"
+            placeholder={t('settings.agentName')}
             autoFocus
           />
         </div>
         <div>
-          <label style={{ display: 'block', marginBottom: '8px' }}>Description</label>
+          <label style={{ display: 'block', marginBottom: '8px' }}>{t('settings.description')}</label>
           <Input.TextArea
             value={newAgentDescription}
             onChange={(e) => setNewAgentDescription(e.target.value)}
-            placeholder="Optional description"
+            placeholder={t('settings.descriptionOptional')}
             rows={3}
           />
         </div>

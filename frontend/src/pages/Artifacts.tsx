@@ -8,6 +8,7 @@
 
 import { useEffect, useState, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import {
   artifactsGlobalList,
   artifactsFilters,
@@ -51,10 +52,11 @@ function formatSize(bytes: number | undefined): string {
 }
 
 /// Artifact card component
-function ArtifactCard({ artifact, onClick, onTrace }: {
+function ArtifactCard({ artifact, onClick, onTrace, viewTraceTitle }: {
   artifact: ArtifactRecord;
   onClick: () => void;
   onTrace: () => void;
+  viewTraceTitle: string;
 }) {
   const ext = artifact.name.split('.').pop() || '';
   const extColor = getExtensionColor(ext);
@@ -149,7 +151,7 @@ function ArtifactCard({ artifact, onClick, onTrace }: {
         <button
           onClick={onTrace}
           className="focus-ring"
-          title="查看追踪"
+          title={viewTraceTitle}
           style={{
             padding: 'var(--space-1)',
             background: 'transparent',
@@ -231,6 +233,7 @@ function Pagination({ currentPage, totalPages, onPageChange }: {
 
 export default function ArtifactsPage() {
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -262,7 +265,7 @@ export default function ArtifactsPage() {
       loadArtifacts();
     } catch (e) {
       setConnecting(false);
-      setError('连接后端失败，请确保后端服务已启动');
+      setError(t('common.connectionFailed'));
       setLoading(false);
     }
   }
@@ -289,11 +292,11 @@ export default function ArtifactsPage() {
       setArtifacts(result.artifacts);
     } catch (err) {
       console.error('Failed to load artifacts:', err);
-      setError('加载产物列表失败');
+      setError(t('artifacts.loadFailed'));
     } finally {
       setLoading(false);
     }
-  }, [selectedTask, search]);
+  }, [selectedTask, search, t]);
 
   useEffect(() => {
     if (!connecting) {
@@ -351,7 +354,7 @@ export default function ArtifactsPage() {
         color: 'var(--text-secondary)',
       }}>
         <Loader2 size={24} className="animate-spin" />
-        <span style={{ fontSize: 'var(--text-footnote)' }}>连接后端服务...</span>
+        <span style={{ fontSize: 'var(--text-footnote)' }}>{t('tasks.connectingBackend')}</span>
       </div>
     );
   }
@@ -380,7 +383,7 @@ export default function ArtifactsPage() {
             fontWeight: 'var(--weight-medium)',
           }}
         >
-          重试
+          {t('common.retry')}
         </button>
       </div>
     );
@@ -411,13 +414,13 @@ export default function ArtifactsPage() {
             fontWeight: 'var(--weight-semibold)',
             color: 'var(--text-primary)',
           }}>
-            全局产物
+            {t('artifacts.title')}
             <span style={{
               fontSize: 'var(--text-caption1)',
               color: 'var(--text-tertiary)',
               marginLeft: 'var(--space-2)',
             }}>
-              (总共 {filteredArtifacts.length} 项)
+              ({t('artifacts.total', { count: filteredArtifacts.length })})
             </span>
           </div>
           <button
@@ -436,7 +439,7 @@ export default function ArtifactsPage() {
             }}
           >
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-            刷新
+            {t('common.refresh')}
           </button>
         </div>
 
@@ -460,7 +463,7 @@ export default function ArtifactsPage() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="搜索产物名称或路径..."
+              placeholder={t('artifacts.searchPlaceholder')}
               className="focus-ring"
               style={{
                 flex: 1,
@@ -500,7 +503,7 @@ export default function ArtifactsPage() {
               minWidth: 150,
             }}
           >
-            <option value="">全部任务</option>
+            <option value="">{t('artifacts.allTasks')}</option>
             {filterOptions.task_ids.map((id) => (
               <option key={id} value={id}>{id}</option>
             ))}
@@ -520,7 +523,7 @@ export default function ArtifactsPage() {
             gap: 'var(--space-2)',
           }}>
             <Loader2 size={20} className="animate-spin" />
-            加载中...
+            {t('common.loading')}
           </div>
         ) : paginatedArtifacts.length === 0 ? (
           <div style={{
@@ -533,7 +536,7 @@ export default function ArtifactsPage() {
             fontSize: 'var(--text-caption1)',
           }}>
             <FileIcon size={32} style={{ opacity: 0.3, marginBottom: 'var(--space-3)' }} />
-            {search || selectedTask ? '没有找到匹配的产物' : '暂无产物'}
+            {search || selectedTask ? t('artifacts.noMatchingArtifacts') : t('artifacts.noArtifacts')}
           </div>
         ) : (
           <div style={{
@@ -547,6 +550,7 @@ export default function ArtifactsPage() {
                 artifact={artifact}
                 onClick={() => handleArtifactClick(artifact)}
                 onTrace={() => handleTraceClick(artifact)}
+                viewTraceTitle={t('artifacts.viewTrace')}
               />
             ))}
           </div>

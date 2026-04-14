@@ -7,6 +7,7 @@
 //! - 使用 FolderStatusStore 管理展开状态，支持 hash 恢复
 
 import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { message } from 'antd';
 import { tasksBrowse, fileDelete, fileWrite, artifactsMark, artifactsUnmark } from '../services/api';
 import { useFolderStatusStore } from '../store/folderStatusStore';
@@ -66,6 +67,7 @@ interface TaskBrowseTreeProps {
 }
 
 export function TaskBrowseTree({ taskId, selectedFilePath, onFileSelect, onArtifactChange, onOpenTrace, refreshKey }: TaskBrowseTreeProps) {
+  const { t } = useTranslation();
   const [rootNode, setRootNode] = useState<TreeNode>({
     name: '',
     path: '',
@@ -130,7 +132,7 @@ export function TaskBrowseTree({ taskId, selectedFilePath, onFileSelect, onArtif
           gap: 'var(--space-2)',
         }}>
           <Loader2 size={16} className="animate-spin" />
-          <span>加载中...</span>
+          <span>{t('common.loading')}</span>
         </div>
       ) : (
         rootNode.children.map((child, index) => (
@@ -145,6 +147,7 @@ export function TaskBrowseTree({ taskId, selectedFilePath, onFileSelect, onArtif
             onOpenTrace={onOpenTrace}
             level={0}
             isLastChild={index === rootNode.children.length - 1}
+            t={t}
           />
         ))
       )}
@@ -241,9 +244,11 @@ interface TreeNodeViewProps {
   level: number;
   /// Is this the last child in its parent's children list? (for indent guide)
   isLastChild?: boolean;
+  /// Translation function
+  t: (key: string, options?: any) => string;
 }
 
-function TreeNodeView({ node, taskId, selectedFilePath, onFileSelect, onUpdateNode, onArtifactChange, onOpenTrace, level, isLastChild }: TreeNodeViewProps) {
+function TreeNodeView({ node, taskId, selectedFilePath, onFileSelect, onUpdateNode, onArtifactChange, onOpenTrace, level, isLastChild, t }: TreeNodeViewProps) {
   const [hovered, setHovered] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
   const [menuPos, setMenuPos] = useState({ x: 0, y: 0 });
@@ -384,7 +389,7 @@ function TreeNodeView({ node, taskId, selectedFilePath, onFileSelect, onUpdateNo
     } else {
       // File click - check if editable first
       if (!isEditableFile(node.ext)) {
-        message.warning(`"${node.name}" 是二进制文件，不支持编辑`);
+        message.warning(t('editor.binaryFileWarning', { name: node.name }));
         return;
       }
       onFileSelect(node.path);
@@ -402,7 +407,7 @@ function TreeNodeView({ node, taskId, selectedFilePath, onFileSelect, onUpdateNo
 
   const handleDelete = async () => {
     if (!taskId) return;
-    const confirmed = window.confirm(`确定要删除 "${node.name}" 吗？此操作不可恢复。`);
+    const confirmed = window.confirm(t('editor.deleteConfirm', { name: node.name }));
     if (!confirmed) {
       setShowMenu(false);
       return;
@@ -413,7 +418,7 @@ function TreeNodeView({ node, taskId, selectedFilePath, onFileSelect, onUpdateNo
       // FileWatcher 会自动通过 file_changed 事件更新文件树，无需手动刷新
     } catch (e) {
       console.error('Failed to delete:', e);
-      alert('删除失败');
+      alert(t('editor.deleteFailed'));
     }
   };
 
@@ -432,7 +437,7 @@ function TreeNodeView({ node, taskId, selectedFilePath, onFileSelect, onUpdateNo
       onArtifactChange?.();
     } catch (e) {
       console.error('Failed to mark/unmark:', e);
-      alert(isArtifact ? '取消标记失败' : '标记失败');
+      alert(isArtifact ? t('editor.unmarkArtifactFailed') : t('editor.markArtifactFailed'));
     }
   };
 
@@ -450,7 +455,7 @@ function TreeNodeView({ node, taskId, selectedFilePath, onFileSelect, onUpdateNo
 
   const handleNewFolder = async () => {
     if (!taskId) return;
-    const folderName = prompt('请输入文件夹名称:');
+    const folderName = prompt(t('editor.folderNamePrompt'));
     if (!folderName?.trim()) {
       setShowMenu(false);
       return;
@@ -461,16 +466,16 @@ function TreeNodeView({ node, taskId, selectedFilePath, onFileSelect, onUpdateNo
       // 通过创建 .gitkeep 文件来创建文件夹
       await fileWrite(taskId, `${newFolderPath}/.gitkeep`, '');
       setShowMenu(false);
-      message.success('文件夹已创建');
+      message.success(t('editor.folderCreated'));
     } catch (e) {
       console.error('Failed to create folder:', e);
-      alert('创建文件夹失败');
+      alert(t('editor.createFolderFailed'));
     }
   };
 
   const handleNewFile = async () => {
     if (!taskId) return;
-    const fileName = prompt('请输入文件名称:');
+    const fileName = prompt(t('editor.fileNamePrompt'));
     if (!fileName?.trim()) {
       setShowMenu(false);
       return;
@@ -480,7 +485,7 @@ function TreeNodeView({ node, taskId, selectedFilePath, onFileSelect, onUpdateNo
     try {
       await fileWrite(taskId, newFilePath, '');
       setShowMenu(false);
-      message.success('文件已创建');
+      message.success(t('editor.fileCreated'));
       // 直接打开文件并设置初始内容为空字符串，避免自动加载
       openFile({
         name: fileName.trim(),
@@ -491,7 +496,7 @@ function TreeNodeView({ node, taskId, selectedFilePath, onFileSelect, onUpdateNo
       onFileSelect(newFilePath);
     } catch (e) {
       console.error('Failed to create file:', e);
-      alert('创建文件失败');
+      alert(t('editor.createFileFailed'));
     }
   };
 
@@ -616,6 +621,7 @@ function TreeNodeView({ node, taskId, selectedFilePath, onFileSelect, onUpdateNo
               onOpenTrace={onOpenTrace}
               level={level + 1}
               isLastChild={index === node.children.length - 1}
+              t={t}
             />
           ))}
         </div>
@@ -656,7 +662,7 @@ function TreeNodeView({ node, taskId, selectedFilePath, onFileSelect, onUpdateNo
               }}
             >
               <Star size={14} filled={isArtifact} style={{ color: 'var(--system-orange)' }} />
-              {isArtifact ? '取消标记' : '标记为 Artifact'}
+              {isArtifact ? t('editor.unmarkArtifact') : t('editor.markAsArtifact')}
             </button>
           )}
           {/* 查看 Trace - 只在是 Artifact 文件时显示 */}
@@ -681,7 +687,7 @@ function TreeNodeView({ node, taskId, selectedFilePath, onFileSelect, onUpdateNo
               }}
             >
               <GitBranch size={14} style={{ color: 'var(--system-purple)' }} />
-              查看 Trace
+              {t('editor.viewTrace')}
             </button>
           )}
           {/* 新建文件夹 */}
@@ -702,7 +708,7 @@ function TreeNodeView({ node, taskId, selectedFilePath, onFileSelect, onUpdateNo
             }}
           >
             <FolderIcon size={14} />
-            新建文件夹
+            {t('editor.newFolder')}
           </button>
           {/* 新建文件 */}
           <button
@@ -722,7 +728,7 @@ function TreeNodeView({ node, taskId, selectedFilePath, onFileSelect, onUpdateNo
             }}
           >
             <FileIcon size={14} />
-            新建文件
+            {t('editor.newFile')}
           </button>
           <button
             onClick={handleDelete}
@@ -741,7 +747,7 @@ function TreeNodeView({ node, taskId, selectedFilePath, onFileSelect, onUpdateNo
             }}
           >
             <Trash2 size={14} />
-            删除
+            {t('editor.delete')}
           </button>
         </div>
       )}

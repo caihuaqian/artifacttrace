@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::sync::RwLock;
 
@@ -133,11 +134,19 @@ impl McpManager {
             }
             McpTransportConfig::Stdio { command, args, env } => {
                 tracing::debug!("[{}] Spawning stdio process: {} {:?}", config.name, command, args);
+                tracing::debug!(
+                    "[{}] Timeout settings: init={}s, regular={}s",
+                    config.name,
+                    config.init_timeout_seconds,
+                    config.timeout_seconds
+                );
                 let transport = super::StdioTransport::spawn(
                     &config.name,
                     command,
                     args.clone(),
                     env.clone(),
+                    Duration::from_secs(config.timeout_seconds),
+                    Duration::from_secs(config.init_timeout_seconds),
                 )
                 .await
                 .map_err(|e| format!("Failed to spawn stdio transport: {}", e))?;

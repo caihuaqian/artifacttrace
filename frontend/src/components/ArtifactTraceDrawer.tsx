@@ -3,6 +3,7 @@
 //! 以侧边抽屉形式展示 Artifact 的形成历程
 
 import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { runsHistory } from '../services/api';
 import {
   filterEventsForArtifact,
@@ -26,6 +27,7 @@ interface ArtifactTraceDrawerProps {
 }
 
 export function ArtifactTraceDrawer({ visible, onClose, taskId, artifactPath }: ArtifactTraceDrawerProps) {
+  const { t } = useTranslation();
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<ArtifactTraceData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -59,12 +61,12 @@ export function ArtifactTraceDrawer({ visible, onClose, taskId, artifactPath }: 
       })
       .catch((e) => {
         console.error('Failed to load trace:', e);
-        setError('加载 Trace 数据失败');
+        setError(t('trace.loadTraceFailed'));
       })
       .finally(() => {
         setLoading(false);
       });
-  }, [visible, taskId, artifactPath]);
+  }, [visible, taskId, artifactPath, t]);
 
   // 重置选中项
   useEffect(() => {
@@ -143,7 +145,7 @@ export function ArtifactTraceDrawer({ visible, onClose, taskId, artifactPath }: 
           {loading ? (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 'var(--space-8)', gap: 'var(--space-2)', color: 'var(--text-tertiary)' }}>
               <Loader2 size={16} className="animate-spin" />
-              <span>加载中...</span>
+              <span>{t('common.loading')}</span>
             </div>
           ) : error ? (
             <div style={{ color: 'var(--system-red)', textAlign: 'center', padding: 'var(--space-8)' }}>
@@ -174,11 +176,11 @@ export function ArtifactTraceDrawer({ visible, onClose, taskId, artifactPath }: 
               {/* 时间线 */}
               <section style={{ marginBottom: 'var(--space-4)' }}>
                 <h3 style={{ fontSize: 'var(--text-footnote)', fontWeight: 'var(--weight-semibold)', marginBottom: 'var(--space-3)', color: 'var(--text-secondary)' }}>
-                  形成步骤 ({data.timeline.length})
+                  {t('trace.formationSteps')} ({data.timeline.length})
                 </h3>
                 {data.timeline.length === 0 ? (
                   <div style={{ color: 'var(--text-tertiary)', fontSize: 'var(--text-caption1)', textAlign: 'center', padding: 'var(--space-4)' }}>
-                    暂无变更记录
+                    {t('trace.noChangeRecords')}
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
@@ -198,7 +200,7 @@ export function ArtifactTraceDrawer({ visible, onClose, taskId, artifactPath }: 
               {data.upstream.length > 0 && (
                 <section style={{ marginBottom: 'var(--space-4)' }}>
                   <h3 style={{ fontSize: 'var(--text-footnote)', fontWeight: 'var(--weight-semibold)', marginBottom: 'var(--space-2)', color: 'var(--text-secondary)' }}>
-                    上游输入 ({data.upstream.length})
+                    {t('trace.upstreamInputs')} ({data.upstream.length})
                   </h3>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
                     {data.upstream.map((item, idx) => (
@@ -223,7 +225,7 @@ export function ArtifactTraceDrawer({ visible, onClose, taskId, artifactPath }: 
               {selectedItem && (
                 <section style={{ marginBottom: 'var(--space-4)', padding: 'var(--space-3)', background: 'var(--fill-tertiary)', borderRadius: 'var(--radius-sm)' }}>
                   <h3 style={{ fontSize: 'var(--text-footnote)', fontWeight: 'var(--weight-semibold)', marginBottom: 'var(--space-2)', color: 'var(--text-secondary)' }}>
-                    证据详情
+                    {t('trace.evidenceDetail')}
                   </h3>
                   <div style={{ fontSize: 'var(--text-caption1)', color: 'var(--text-secondary)' }}>
                     <div style={{ marginBottom: 'var(--space-1)' }}>

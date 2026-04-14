@@ -7,6 +7,7 @@
 //! - Compact 按钮
 
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { compactHistory } from '../services/api';
 import { useTaskChannelStore } from '../store/taskChannelStore';
 import { Loader2, Compress } from './Icons';
@@ -34,6 +35,7 @@ interface HistoryStatusBarProps {
 }
 
 export function HistoryStatusBar({ taskId, defaultAgentId }: HistoryStatusBarProps) {
+  const { t } = useTranslation();
   const [isCompacting, setIsCompacting] = useState(false);
 
   // 从 store 读取 history stats
@@ -53,7 +55,7 @@ export function HistoryStatusBar({ taskId, defaultAgentId }: HistoryStatusBarPro
       // Stats update will come from backend via WebSocket
     } catch (e) {
       console.error('Compact failed:', e);
-      alert('压缩失败: ' + e);
+      alert(t('taskDetail.compactFailed', { error: String(e) }));
     }
     setIsCompacting(false);
   }
@@ -76,20 +78,20 @@ export function HistoryStatusBar({ taskId, defaultAgentId }: HistoryStatusBarPro
       <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-4)' }}>
         {/* History Summary */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1)' }}>
-          <span style={{ color: 'var(--text-tertiary)' }}>摘要:</span>
+          <span style={{ color: 'var(--text-tertiary)' }}>{t('taskDetail.summary')}</span>
           <span style={{ color: historyStats.hasSummary ? getTokenColor(historyStats.historySummaryTokens) : 'var(--text-tertiary)' }}>
-            {historyStats.hasSummary ? `~${formatToken(historyStats.historySummaryTokens)}` : '无'}
+            {historyStats.hasSummary ? `~${formatToken(historyStats.historySummaryTokens)}` : t('taskDetail.summaryNone')}
           </span>
         </div>
 
         {/* Recent History */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1)' }}>
-          <span style={{ color: 'var(--text-tertiary)' }}>未压缩消息:</span>
+          <span style={{ color: 'var(--text-tertiary)' }}>{t('taskDetail.uncompressedMessages')}</span>
           <span style={{ color: getTokenColor(historyStats.historyMessagesTokens) }}>
             ~{formatToken(historyStats.historyMessagesTokens)}
             {historyStats.recentMessagesCount > 0 && (
               <span style={{ color: 'var(--text-tertiary)', marginLeft: 4 }}>
-                ({historyStats.recentMessagesCount}条)
+                {t('taskDetail.messagesCount', { count: historyStats.recentMessagesCount })}
               </span>
             )}
           </span>
@@ -97,7 +99,7 @@ export function HistoryStatusBar({ taskId, defaultAgentId }: HistoryStatusBarPro
 
         {/* Total */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1)' }}>
-          <span style={{ color: 'var(--text-tertiary)' }}>总计:</span>
+          <span style={{ color: 'var(--text-tertiary)' }}>{t('taskDetail.total')}</span>
           <span style={{ color: getTokenColor(historyStats.historySummaryTokens + historyStats.historyMessagesTokens), fontWeight: 'var(--weight-medium)' }}>
             ~{formatToken(historyStats.historySummaryTokens + historyStats.historyMessagesTokens)}
           </span>
@@ -108,7 +110,7 @@ export function HistoryStatusBar({ taskId, defaultAgentId }: HistoryStatusBarPro
       <button
         onClick={handleCompact}
         disabled={isCompacting}
-        title="压缩历史消息"
+        title={t('taskDetail.compactTooltip')}
         className="focus-ring"
         style={{
           padding: 'var(--space-1) var(--space-2)',

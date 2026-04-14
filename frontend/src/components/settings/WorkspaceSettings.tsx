@@ -4,6 +4,7 @@
 //! Includes Chrome/Chromium browser management
 
 import { useEffect, useCallback, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Card,
   Form,
@@ -44,6 +45,7 @@ const { Text } = Typography;
 
 function ChromeManagement() {
   const { message } = App.useApp();
+  const { t } = useTranslation();
   const {
     chromePath,
     alternativePaths,
@@ -84,21 +86,21 @@ function ChromeManagement() {
   const copyMcpCommand = () => {
     const cmd = `npx @playwright/mcp@latest --cdp-endpoint http://127.0.0.1:${port}`;
     navigator.clipboard.writeText(cmd);
-    message.success('已复制到剪贴板');
+    message.success(t('settings.copiedToClipboard'));
   };
 
   // 复制安装命令
   const copyInstallCommand = () => {
     const cmd = 'npx playwright install';
     navigator.clipboard.writeText(cmd);
-    message.success('已复制到剪贴板');
+    message.success(t('settings.copiedToClipboard'));
   };
 
   return (
     <>
       {/* Chrome Browser Management */}
       <Card
-        title="Chrome 浏览器管理"
+        title={t('settings.chromeManagement')}
         style={{ marginBottom: '16px' }}
         extra={
           <Button
@@ -110,7 +112,7 @@ function ChromeManagement() {
             }}
             loading={isLoading}
           >
-            刷新
+            {t('common.refresh')}
           </Button>
         }
       >
@@ -118,7 +120,7 @@ function ChromeManagement() {
           <Alert
             type="error"
             showIcon
-            message={error}
+            title={error}
             closable
             onClose={clearError}
             style={{ marginBottom: '16px' }}
@@ -128,21 +130,21 @@ function ChromeManagement() {
         {/* Chrome Path */}
         <div style={{ marginBottom: '16px' }}>
           <label style={{ display: 'block', marginBottom: '8px', fontWeight: 500 }}>
-            Chrome 可执行路径
+            {t('settings.chromePath')}
           </label>
           <Space.Compact style={{ width: '100%' }}>
             <Input
               value={chromePath || ''}
-              placeholder="自动检测或手动输入路径..."
+              placeholder={t('settings.chromePathPlaceholder')}
               onChange={(e) => setChromePath(e.target.value)}
             />
             <Button onClick={detectChrome} loading={isLoading}>
-              检测
+              {t('settings.detect')}
             </Button>
           </Space.Compact>
           {alternativePaths.length > 0 && !chromePath && (
             <div style={{ marginTop: '8px' }}>
-              <Text type="secondary">可选路径：</Text>
+              <Text type="secondary">{t('settings.optionalPaths')}</Text>
               {alternativePaths.map((path, i) => (
                 <div key={i}>
                   <Button
@@ -161,7 +163,7 @@ function ChromeManagement() {
         {/* Debug Port */}
         <div style={{ marginBottom: '16px' }}>
           <label style={{ display: 'block', marginBottom: '8px', fontWeight: 500 }}>
-            调试端口
+            {t('settings.debugPort')}
           </label>
           <InputNumber
             value={port}
@@ -178,7 +180,7 @@ function ChromeManagement() {
             {isChromeRunning ? (
               <>
                 <Tag color="success" icon={<CheckCircleOutlined />}>
-                  运行中 (PID: {chromePid}, 端口: {chromePort})
+                  {t('settings.running')} (PID: {chromePid}, {t('settings.port')}: {chromePort})
                 </Tag>
                 {chromeVersion && <Text type="secondary">{chromeVersion}</Text>}
                 <Button
@@ -187,15 +189,15 @@ function ChromeManagement() {
                   onClick={() => stopChrome()}
                   loading={isStopping}
                 >
-                  停止
+                  {t('settings.stop')}
                 </Button>
               </>
             ) : (
               <>
                 <Tag color="default" icon={<ExclamationCircleOutlined />}>
-                  未运行
+                  {t('settings.notRunning')}
                 </Tag>
-                <Tooltip title={!chromePath ? '请先设置 Chrome 路径' : ''}>
+                <Tooltip title={!chromePath ? t('settings.pleaseSetChromePath') : ''}>
                   <Button
                     type="primary"
                     icon={<PlayCircleOutlined />}
@@ -203,7 +205,7 @@ function ChromeManagement() {
                     loading={isStarting}
                     disabled={!chromePath}
                   >
-                    启动 Chrome
+                    {t('settings.startChrome')}
                   </Button>
                 </Tooltip>
               </>
@@ -215,21 +217,21 @@ function ChromeManagement() {
         <Alert
           type="info"
           showIcon
-          message={
+          title={
             <span>
-              用户数据目录: <Text code>{'{workspace}/browser/chrome-user-data'}</Text>
+              {t('settings.userDataDir')}: <Text code>{'{workspace}/browser/chrome-user-data'}</Text>
             </span>
           }
         />
       </Card>
 
       {/* Playwright Status */}
-      <Card title="Playwright 依赖" style={{ marginBottom: '16px' }}>
+      <Card title={t('settings.playwrightDeps')} style={{ marginBottom: '16px' }}>
         {playwrightStatus.installed ? (
           <>
             <Space style={{ marginBottom: '12px' }}>
               <Tag color="success" icon={<CheckCircleOutlined />}>
-                已安装
+                {t('settings.installed')}
               </Tag>
               {playwrightStatus.version && (
                 <Text type="secondary">{playwrightStatus.version}</Text>
@@ -239,47 +241,47 @@ function ChromeManagement() {
             {/* MCP Command */}
             <div style={{ marginTop: '12px' }}>
               <label style={{ display: 'block', marginBottom: '8px', fontWeight: 500 }}>
-                MCP 连接命令
+                {t('settings.mcpConnectCommand')}
               </label>
-              <Input.Group compact>
+              <Space.Compact style={{ width: '100%' }}>
                 <Input
-                  style={{ width: 'calc(100% - 60px)' }}
+                  style={{ width: 'calc(100% - 40px)' }}
                   value={`npx @playwright/mcp@latest --cdp-endpoint http://127.0.0.1:${port}`}
                   readOnly
                 />
-                <Tooltip title="复制">
+                <Tooltip title={t('settings.copy')}>
                   <Button icon={<CopyOutlined />} onClick={copyMcpCommand} />
                 </Tooltip>
-              </Input.Group>
+              </Space.Compact>
             </div>
           </>
         ) : (
           <>
             <Space style={{ marginBottom: '12px' }}>
               <Tag color="warning" icon={<ExclamationCircleOutlined />}>
-                未安装
+                {t('settings.notInstalled')}
               </Tag>
               <Text type="secondary">
-                请运行以下命令安装 Playwright：
+                {t('settings.runCommandToInstall')}
               </Text>
             </Space>
 
-            <Input.Group compact>
+            <Space.Compact style={{ width: '100%' }}>
               <Input
-                style={{ width: 'calc(100% - 60px)' }}
+                style={{ width: 'calc(100% - 40px)' }}
                 value="npx playwright install"
                 readOnly
               />
-              <Tooltip title="复制">
+              <Tooltip title={t('settings.copy')}>
                 <Button icon={<CopyOutlined />} onClick={copyInstallCommand} />
               </Tooltip>
-            </Input.Group>
+            </Space.Compact>
 
             <Alert
               type="info"
               showIcon
               style={{ marginTop: '12px' }}
-              message="在终端中运行上述命令以安装 Playwright 及其浏览器。"
+              title={t('settings.runInTerminal')}
             />
           </>
         )}
@@ -290,6 +292,7 @@ function ChromeManagement() {
 
 export default function WorkspaceSettings() {
   const { message } = App.useApp();
+  const { t } = useTranslation();
   const {
     settings,
     isLoading,
@@ -348,9 +351,9 @@ export default function WorkspaceSettings() {
     });
 
     if (success) {
-      message.success('Settings saved');
+      message.success(t('settings.settingsSaved'));
     }
-  }, [updateSettings]);
+  }, [updateSettings, message, t]);
 
   // Load MCP tools
   const handleLoadMcpTools = useCallback(async () => {
@@ -426,14 +429,14 @@ export default function WorkspaceSettings() {
     return (
       <Alert
         type="error"
-        title="Error loading settings"
+        title={t('settings.errorLoadingSettings')}
         description={error}
         showIcon
         closable
         onClose={clearError}
         action={
           <Button size="small" onClick={loadSettings}>
-            Retry
+            {t('settings.retry')}
           </Button>
         }
       />
@@ -444,8 +447,8 @@ export default function WorkspaceSettings() {
     return (
       <Alert
         type="warning"
-        title="Settings not loaded"
-        description="Please check your workspace configuration."
+        title={t('settings.settingsNotLoaded')}
+        description={t('settings.checkWorkspaceConfig')}
         showIcon
       />
     );
@@ -470,24 +473,24 @@ export default function WorkspaceSettings() {
         }}
       >
         {/* API Configuration */}
-        <Card title="API Configuration" style={{ marginBottom: '16px' }}>
-          <Form.Item label="Host" name="host" rules={[{ required: true }]}>
+        <Card title={t('settings.apiConfiguration')} style={{ marginBottom: '16px' }}>
+          <Form.Item label={t('settings.host')} name="host" rules={[{ required: true }]}>
             <Input placeholder="127.0.0.1" />
           </Form.Item>
-          <Form.Item label="Port" name="port" rules={[{ required: true }]}>
+          <Form.Item label={t('settings.port')} name="port" rules={[{ required: true }]}>
             <InputNumber min={1} max={65535} style={{ width: '100%' }} />
           </Form.Item>
         </Card>
 
         {/* Default Model */}
-        <Card title="Default Model" style={{ marginBottom: '16px' }}>
+        <Card title={t('settings.defaultModelSection')} style={{ marginBottom: '16px' }}>
           <Form.Item
-            label="Default Model"
+            label={t('settings.defaultModel')}
             name="defaultModel"
-            extra="Format: provider/modelId"
+            extra={t('settings.defaultModelFormat')}
           >
             <Select
-              placeholder="Select default model"
+              placeholder={t('settings.selectDefaultModel')}
               allowClear
               showSearch
               optionFilterProp="label"
@@ -498,11 +501,11 @@ export default function WorkspaceSettings() {
 
         {/* Model Providers */}
         <Card
-          title="Model Providers"
+          title={t('settings.modelProviders')}
           style={{ marginBottom: '16px' }}
           extra={
             <Button type="primary" icon={<PlusOutlined />} size="small">
-              Add Provider
+              {t('settings.addProvider')}
             </Button>
           }
         >
@@ -521,7 +524,7 @@ export default function WorkspaceSettings() {
         </Card>
 
         {/* MCP Servers */}
-        <Card title="MCP Servers" style={{ marginBottom: '16px' }}>
+        <Card title={t('settings.mcpServers')} style={{ marginBottom: '16px' }}>
           <McpServerForm
             servers={settings.mcpServers || []}
             onSave={async (servers) => {
@@ -532,7 +535,7 @@ export default function WorkspaceSettings() {
 
         {/* MCP Tools Test */}
         <Card
-          title="MCP Tools Test"
+          title={t('settings.mcpToolsTest')}
           style={{ marginBottom: '16px' }}
           extra={
             <Button
@@ -541,7 +544,7 @@ export default function WorkspaceSettings() {
               onClick={handleLoadMcpTools}
               loading={mcpToolsLoading}
             >
-              Load Tools
+              {t('settings.loadTools')}
             </Button>
           }
         >
@@ -549,7 +552,7 @@ export default function WorkspaceSettings() {
             type="info"
             showIcon
             style={{ marginBottom: '16px' }}
-            message="Click 'Load Tools' to fetch all available tools (Built-in + MCP)"
+            title={t('settings.clickLoadTools')}
           />
 
           {mcpToolsError && (
@@ -557,7 +560,7 @@ export default function WorkspaceSettings() {
               type="error"
               showIcon
               style={{ marginBottom: '16px' }}
-              message="Failed to load tools"
+              title={t('settings.failedToLoadTools')}
               description={mcpToolsError}
             />
           )}
@@ -589,7 +592,7 @@ export default function WorkspaceSettings() {
 
           {mcpTools.length === 0 && !mcpToolsLoading && !mcpToolsError && (
             <div style={{ padding: '24px', textAlign: 'center', color: '#999' }}>
-              No tools loaded yet. Click "Load Tools" to test MCP connection.
+              {t('settings.noToolsLoaded')}
             </div>
           )}
         </Card>
@@ -598,54 +601,54 @@ export default function WorkspaceSettings() {
         <ChromeManagement />
 
         {/* Trace Configuration */}
-        <Card title="Trace Configuration" style={{ marginBottom: '16px' }}>
+        <Card title={t('settings.traceConfiguration')} style={{ marginBottom: '16px' }}>
           <Form.Item
-            label="Text Truncation (chars)"
+            label={t('settings.textTruncation')}
             name="textTrunc"
-            extra="Maximum characters for text content in trace (0 = no limit)"
+            extra={t('settings.textTruncationExtra')}
           >
             <InputNumber min={0} style={{ width: '100%' }} />
           </Form.Item>
           <Form.Item
-            label="Tool Truncation (chars)"
+            label={t('settings.toolTruncation')}
             name="toolTrunc"
-            extra="Maximum characters for tool calls in trace (0 = no limit)"
+            extra={t('settings.toolTruncationExtra')}
           >
             <InputNumber min={0} style={{ width: '100%' }} />
           </Form.Item>
         </Card>
 
         {/* History Compact Configuration */}
-        <Card title="History Compact" style={{ marginBottom: '16px' }}>
+        <Card title={t('settings.historyCompact')} style={{ marginBottom: '16px' }}>
           <Form.Item
-            label="Keep Recent Runs"
+            label={t('settings.keepRecentRuns')}
             name="compactKeepRecent"
-            extra="Number of recent runs to keep when compacting history (default: 5)"
+            extra={t('settings.keepRecentRunsExtra')}
           >
             <InputNumber min={1} max={50} style={{ width: '100%' }} />
           </Form.Item>
         </Card>
 
         {/* Multi-Agent Scheduling Configuration */}
-        <Card title="Multi-Agent Scheduling" style={{ marginBottom: '16px' }}>
+        <Card title={t('settings.multiAgentScheduling')} style={{ marginBottom: '16px' }}>
           <Form.Item
-            label="Max Agent Depth"
+            label={t('settings.maxAgentDepth')}
             name="maxAgentDepth"
-            extra="Maximum depth for agent-to-agent delegation calls (default: 4, prevents infinite chains)"
+            extra={t('settings.maxAgentDepthExtra')}
           >
             <InputNumber min={1} max={20} style={{ width: '100%' }} />
           </Form.Item>
           <Form.Item
-            label="Max Callagent Per Run"
+            label={t('settings.maxCallagentPerRun')}
             name="maxCallagentPerRun"
-            extra="Maximum callagent calls allowed per run (default: 4, prevents resource exhaustion)"
+            extra={t('settings.maxCallagentPerRunExtra')}
           >
             <InputNumber min={1} max={20} style={{ width: '100%' }} />
           </Form.Item>
           <Form.Item
-            label="Run Timeout (seconds)"
+            label={t('settings.runTimeoutSeconds')}
             name="runTimeoutSeconds"
-            extra="Maximum execution time for a run (default: 600 = 10 minutes)"
+            extra={t('settings.runTimeoutSecondsExtra')}
           >
             <InputNumber min={60} max={3600} style={{ width: '100%' }} />
           </Form.Item>
@@ -661,7 +664,7 @@ export default function WorkspaceSettings() {
               icon={<SaveOutlined />}
               loading={isSaving}
             >
-              Save Settings
+              {t('settings.saveSettings')}
             </Button>
           </Space>
         </Form.Item>

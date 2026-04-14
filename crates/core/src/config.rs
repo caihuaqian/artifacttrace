@@ -48,11 +48,21 @@ pub struct McpServerConfig {
     /// 是否启用
     #[serde(default = "default_true")]
     pub enabled: bool,
+
+    /// 初始化超时时间（秒）(default: 60)
+    /// 用于 initialize 和首次连接，给浏览器扩展等足够时间初始化
+    #[serde(rename = "initTimeoutSeconds", default = "default_init_timeout")]
+    pub init_timeout_seconds: u64,
+
+    /// 普通请求超时时间（秒）(default: 30)
+    /// 用于常规 tool call 等操作
+    #[serde(rename = "timeoutSeconds", default = "default_mcp_timeout")]
+    pub timeout_seconds: u64,
 }
 
-fn default_true() -> bool {
-    true
-}
+fn default_true() -> bool { true }
+fn default_init_timeout() -> u64 { 60 }
+fn default_mcp_timeout() -> u64 { 30 }
 
 // ============================================================================
 // Settings Configuration
@@ -705,5 +715,59 @@ mod tests {
         assert_eq!(settings.max_agent_depth, 5);
         assert_eq!(settings.max_callagent_per_run, 3);
         assert_eq!(settings.run_timeout_seconds, 300);
+    }
+
+    #[test]
+    fn test_mcp_timeout_defaults() {
+        // Test default timeout values
+        let json = r#"{
+            "token": "test",
+            "workspacePath": ".",
+            "api": { "host": "127.0.0.1", "port": 8080 },
+            "modelProviders": {},
+            "mcpServers": [
+                {
+                    "name": "test",
+                    "transport": { "type": "http", "url": "http://localhost" }
+                }
+            ]
+        }"#;
+
+        let settings = Settings::from_json(json).expect("Failed to parse settings");
+        let server = settings.get_mcp_server("test").expect("Server not found");
+
+        // Default values
+        assert_eq!(server.init_timeout_seconds, 60);
+        assert_eq!(server.timeout_seconds, 30);
+    }
+
+    #[test]
+    fn test_mcp_timeout_custom() {
+        // Test custom timeout values
+        let json = r#"{
+            "token": "test",
+            "workspacePath": ".",
+            "api": { "host": "127.0.0.1", "port": 8080 },
+            "modelProviders": {},
+            "mcpServers": [
+                {
+                    "name": "localweb",
+                    "transport": {
+                        "type": "stdio",
+                        "command": "npx",
+                        "args": ["-y", "localweb-mcp"]
+                    },
+                    "initTimeoutSeconds": 120,
+                    "timeoutSeconds": 45
+                }
+            ]
+        }"#;
+
+        let settings = Settings::from_json(json).expect("Failed to parse settings");
+        let server = settings.get_mcp_server("localweb").expect("Server not found");
+
+        // Custom values
+        assert_eq!(server.init_timeout_seconds, 120);
+        assert_eq!(server.timeout_seconds, 45);
     }
 }

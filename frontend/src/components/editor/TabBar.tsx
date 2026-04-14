@@ -3,6 +3,7 @@
 //! Tab bar for multi-file editing with switch, close, and context menu support
 
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Dropdown, Modal } from 'antd';
 import type { MenuProps } from 'antd';
 import { CloseOutlined, ReloadOutlined, SaveOutlined, FileOutlined } from '@ant-design/icons';
@@ -17,6 +18,7 @@ interface Props {
 }
 
 export default function TabBar({ onReload, onSave, onTabClose }: Props) {
+  const { t } = useTranslation();
   const { tabs, activeTabId, closeTab, closeAllTabs, closeOtherTabs, setActiveTab, clearExternalModification } = useEditorStore();
   const [contextMenuTab, setContextMenuTab] = useState<string | null>(null);
   const [confirmModal, setConfirmModal] = useState<{
@@ -71,7 +73,7 @@ export default function TabBar({ onReload, onSave, onTabClose }: Props) {
   const getContextMenuItems: MenuProps['items'] = [
     {
       key: 'close',
-      label: '关闭',
+      label: t('editor.contextMenuClose'),
       icon: <CloseOutlined />,
       onClick: () => {
         if (contextMenuTab) {
@@ -87,7 +89,7 @@ export default function TabBar({ onReload, onSave, onTabClose }: Props) {
     },
     {
       key: 'close-others',
-      label: '关闭其他',
+      label: t('editor.contextMenuCloseOthers'),
       onClick: () => {
         if (contextMenuTab) {
           const unsavedOthers = tabs.filter(t => t.fileId !== contextMenuTab && t.isUnsaved);
@@ -101,7 +103,7 @@ export default function TabBar({ onReload, onSave, onTabClose }: Props) {
     },
     {
       key: 'close-all',
-      label: '关闭所有',
+      label: t('editor.contextMenuCloseAll'),
       onClick: () => {
         const hasUnsaved = tabs.some(t => t.isUnsaved);
         if (hasUnsaved) {
@@ -114,7 +116,7 @@ export default function TabBar({ onReload, onSave, onTabClose }: Props) {
     { type: 'divider' },
     {
       key: 'save',
-      label: '保存',
+      label: t('editor.contextMenuSave'),
       icon: <SaveOutlined />,
       disabled: !contextMenuTab || !tabs.find(t => t.fileId === contextMenuTab)?.isUnsaved,
       onClick: async () => {
@@ -125,7 +127,7 @@ export default function TabBar({ onReload, onSave, onTabClose }: Props) {
     },
     {
       key: 'reload',
-      label: '重新加载',
+      label: t('editor.contextMenuReload'),
       icon: <ReloadOutlined />,
       disabled: !contextMenuTab,
       onClick: () => {
@@ -208,32 +210,31 @@ export default function TabBar({ onReload, onSave, onTabClose }: Props) {
       <Modal
         title={
           confirmModal?.action === 'reload'
-            ? '文件已被外部修改'
-            : '确认关闭'
+            ? t('editor.confirmReloadTitle')
+            : t('editor.confirmCloseTitle')
         }
         open={confirmModal?.visible}
         onOk={handleConfirmAction}
         onCancel={handleModalCancel}
         okText={
           confirmModal?.action === 'reload'
-            ? '重新加载'
+            ? t('editor.contextMenuReload')
             : confirmModal?.action === 'close-all'
-            ? '关闭所有'
-            : '关闭'
+            ? t('editor.contextMenuCloseAll')
+            : t('editor.contextMenuClose')
         }
-        cancelText="取消"
+        cancelText={t('common.cancel')}
       >
         {confirmModal?.action === 'reload' && (
           <p>
-            文件 <strong>{tabs.find(t => t.fileId === confirmModal?.fileId)?.fileName}</strong> 已被外部修改。
-            是否重新加载并丢弃本地修改？
+            {t('editor.confirmReloadMsg', { name: tabs.find(t => t.fileId === confirmModal?.fileId)?.fileName })}
           </p>
         )}
         {confirmModal?.action !== 'reload' && (
           <p>
             {confirmModal?.action === 'close-all'
-              ? '有未保存的文件，关闭将丢失修改。'
-              : `文件 ${tabs.find(t => t.fileId === confirmModal?.fileId)?.fileName} 有未保存的修改，关闭将丢失修改。`}
+              ? t('editor.confirmCloseAllMsg')
+              : t('editor.confirmCloseOneMsg', { name: tabs.find(t => t.fileId === confirmModal?.fileId)?.fileName })}
           </p>
         )}
       </Modal>

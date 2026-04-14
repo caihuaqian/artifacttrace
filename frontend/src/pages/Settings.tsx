@@ -7,12 +7,14 @@ import { useState, useEffect } from 'react';
 import { Tabs } from 'antd';
 import { SettingOutlined, TeamOutlined } from '@ant-design/icons';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import WorkspaceSettings from '../components/settings/WorkspaceSettings';
 import AgentsSettings from '../components/settings/AgentsSettings';
 
 export default function SettingsPage() {
   const location = useLocation();
   const navigate = useNavigate();
+  const { t } = useTranslation();
 
   // Get initial tab from URL hash, default to 'workspace'
   const getTabFromHash = () => {
@@ -45,7 +47,7 @@ export default function SettingsPage() {
       label: (
         <span>
           <SettingOutlined />
-          Workspace
+          {t('settings.workspace')}
         </span>
       ),
       children: <WorkspaceSettings />,
@@ -55,7 +57,7 @@ export default function SettingsPage() {
       label: (
         <span>
           <TeamOutlined />
-          Agents
+          {t('settings.agents')}
         </span>
       ),
       children: <AgentsSettings />,

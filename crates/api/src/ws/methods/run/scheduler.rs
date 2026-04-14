@@ -310,13 +310,15 @@ async fn execute_run_worker(
         }
     };
 
-    // If the run failed with a context-overflow-like error (400 Bad Request),
+    // If the run failed with a context-overflow-like error,
     // auto-compact history and retry once.
     if status == artifacttrace_core::RunStatus::Failed {
         if let Some(ref err) = error_msg {
-            if err.contains("400") || err.contains("context") || err.contains("too long") || err.contains("token limit") {
+            // More precise detection: only trigger compact for actual context overflow errors
+            // Not for other 400 errors like "tool_call_id not found"
+            if err.contains("context") || err.contains("too long") || err.contains("token limit") || err.contains("maximum context") {
                 tracing::info!(
-                    "Run failed with possible context overflow for task {}. Triggering auto-compact + retry.",
+                    "Run failed with context overflow for task {}. Triggering auto-compact + retry.",
                     task_id
                 );
 
@@ -696,7 +698,14 @@ fn parse_executor_event(
             let model_call_id = json.get("model_call_id").and_then(|v| v.as_str()).unwrap_or_default();
             let model_name = json.get("model_name").and_then(|v| v.as_str()).unwrap_or_default();
             let response_content = json.get("content").and_then(|v| v.as_str()).map(|s| s.to_string());
+            let response_type = json.get("response_type").and_then(|v| v.as_str()).unwrap_or("text");
             let duration_ms = json.get("duration_ms").and_then(|v| v.as_u64()).unwrap_or(0);
+
+            // 解析 tool_calls（如果存在）
+            let tool_calls: Vec<serde_json::Value> = json.get("tool_calls")
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.clone())
+                .unwrap_or_default();
 
             // 解析 token_usage 对象
             let (input_tokens, output_tokens) = json.get("token_usage")
@@ -707,16 +716,35 @@ fn parse_executor_event(
                 })
                 .unwrap_or((0, 0));
 
-            let mut evt = TraceEvent::model_call_completed(
-                run_id, agent_id, model_call_id, model_name,
-                response_content,
-                Some((input_tokens, output_tokens)),
-                duration_ms,
-            );
+            // Build outputs including tool_call_requests
+            let mut head = DpmlHead::success()
+                .with_duration(duration_ms)
+                .with_token_usage(input_tokens, output_tokens);
+
+            // Add text output if present
+            if let Some(ref content) = response_content {
+                if response_type == "text" && !content.is_empty() {
+                    head = head.add_output(DpmlDataRef::text(model_call_id).with_content(content, 0));
+                }
+            }
+
+            // Add tool_call_requests
+            for tc in &tool_calls {
+                let tc_id = tc.get("id").and_then(|v| v.as_str()).unwrap_or_default();
+                let tc_name = tc.get("name").and_then(|v| v.as_str()).unwrap_or_default();
+                let tc_args = tc.get("arguments").cloned().unwrap_or(serde_json::Value::Null);
+                head = head.add_output(DpmlDataRef::tool_call_request(tc_id, tc_name, &tc_args));
+            }
+
+            let mut evt = TraceEvent::new(TraceEventType::ModelCallCompleted, run_id, agent_id)
+                .with_task_id(task_id)
+                .with_tail(DpmlTail::model(model_name))
+                .with_head(head);
             if let Some(id) = step_id {
                 evt = evt.with_step(id);
             }
-            Some(evt.with_task_id(task_id))
+            evt = evt.with_model_call_id(model_call_id);
+            Some(evt)
         }
         "model_call_failed" => {
             let step_id = json.get("step_id").and_then(|v| v.as_str());
@@ -775,6 +803,17 @@ fn parse_executor_event(
             let tool_name = json.get("tool_name").and_then(|v| v.as_str()).unwrap_or_default();
             let duration_ms = json.get("duration_ms").and_then(|v| v.as_u64()).unwrap_or(0);
 
+            // Tool 返回结果 (serde_json::Value，可能是字符串或对象)
+            let result_value = json.get("result");
+            let result_str = result_value.and_then(|v| {
+                // 尝试直接作为字符串
+                v.as_str().map(|s| s.to_string())
+                    .or_else(|| {
+                        // 如果是 JSON 对象，序列化为字符串
+                        serde_json::to_string(v).ok()
+                    })
+            }).unwrap_or_default();
+
             // 读取的文件（input_files）- 作为输出记录
             let input_files: Vec<String> = json.get("input_files")
                 .and_then(|v| v.as_array())
@@ -794,6 +833,11 @@ fn parse_executor_event(
                 .unwrap_or_default();
 
             let mut head = DpmlHead::success().with_duration(duration_ms);
+
+            // Tool output (返回内容)
+            if !result_str.is_empty() {
+                head = head.add_output(DpmlDataRef::tool_output(tool_call_id.unwrap_or_default()).with_content(&result_str, 0));
+            }
 
             // 读取的文件用 Read ref_type
             for f in &input_files {

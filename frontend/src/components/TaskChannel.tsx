@@ -5,6 +5,7 @@
 //! mode: 'overview' 显示 Run Feed, 'workspace' 显示 WorkspaceChatView, 'agent' 显示 AgentChatPanel, 'run_detail' 显示 RunProcessViewer
 
 import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useTaskChannelStore } from '../store/taskChannelStore';
 import type { RunFeedCard } from '../types/runFeed';
 import type { Agent } from '../services/api';
@@ -73,6 +74,70 @@ const DEFAULT_TASK_STATE = {
 };
 
 export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, selectedFilePath, selectedAgent, selectedRunId, showInput = true, mode = 'overview', onCloseAgent, onToggleChannelMode, onCloseRunDetail }: TaskChannelProps) {
+  const { t } = useTranslation();
+
+  // All hooks must be called before any early returns
+  const taskState = useTaskChannelStore((state) => state.taskStates[taskId] || DEFAULT_TASK_STATE);
+  const loadHistoryRuns = useTaskChannelStore((state) => state.loadHistoryRuns);
+  const setHistoryLoaded = useTaskChannelStore((state) => state.setHistoryLoaded);
+  const removeFeedCard = useTaskChannelStore((state) => state.removeFeedCard);
+  const updateFeedCard = useTaskChannelStore((state) => state.updateFeedCard);
+  const setTaskTokens = useTaskChannelStore((state) => state.setTaskTokens);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+
+  // Default agent for context estimation
+  const defaultAgentId = agents[0]?.id;
+
+  // Handle stop run - called after RunFeedCard successfully stopped
+  const handleStopRun = (card: RunFeedCard) => {
+    updateFeedCard(taskId, card.runId, { status: 'failed', error: t('taskDetail.userStopped') });
+  };
+
+  // Handle delete run - called after RunFeedCard successfully deleted
+  const handleDeleteRun = (card: RunFeedCard) => {
+    console.log('[TaskChannel] handleDeleteRun called for:', card.runId);
+    console.log('[TaskChannel] taskId:', taskId);
+    removeFeedCard(taskId, card.runId);
+    console.log('[TaskChannel] removeFeedCard done');
+  };
+
+  // Load history runs on mount
+  useEffect(() => {
+    if (taskId && !taskState.historyLoaded && !loadingHistory) {
+      setLoadingHistory(true);
+      runsHistory({ task_id: taskId, count: 20 })
+        .then((result) => {
+          console.log('[TaskChannel] runsHistory result:', result);
+          loadHistoryRuns(taskId, result.runs, agents);
+        })
+        .catch((e) => {
+          console.error('Failed to load run history:', e);
+          setHistoryLoaded(taskId, true);
+        })
+        .finally(() => {
+          setLoadingHistory(false);
+        });
+    }
+  }, [taskId, taskState.historyLoaded, loadingHistory]);
+
+  // Fetch task-level token stats on mount
+  useEffect(() => {
+    async function fetchTokenStats() {
+      try {
+        const result = await runsTokenStats(taskId);
+        setTaskTokens(taskId, result.input_tokens, result.output_tokens);
+      } catch (e) {
+        console.error('Failed to fetch token stats:', e);
+      }
+    }
+    fetchTokenStats();
+  }, [taskId]);
+
+  // 从 store 获取 token 统计（实时更新）
+  const inputTokens = taskState.totalInputTokens;
+  const outputTokens = taskState.totalOutputTokens;
+
+  // Now we can do conditional rendering
   // If in workspace mode, render WorkspaceChatView instead
   if (mode === 'workspace') {
     return (
@@ -104,7 +169,6 @@ export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, sel
 
   // If in run_detail mode with a selected run, render RunProcessViewer
   if (mode === 'run_detail' && selectedRunId) {
-    const taskState = useTaskChannelStore.getState().taskStates[taskId];
     const run = taskState?.runs[selectedRunId];
 
     return (
@@ -129,13 +193,13 @@ export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, sel
             fontWeight: 'var(--weight-medium)',
             color: 'var(--text-primary)',
           }}>
-            Run 详情
+            {t('taskDetail.runDetail')}
           </div>
           {onCloseRunDetail && (
             <button
               onClick={onCloseRunDetail}
               className="focus-ring"
-              title="关闭"
+              title={t('taskDetail.close')}
               style={{
                 padding: 'var(--space-1)',
                 border: 'none',
@@ -174,71 +238,6 @@ export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, sel
   }
 
   // Below is the Run Feed (overview mode)
-  // Use zustand selector for reactive updates
-  const taskState = useTaskChannelStore((state) => state.taskStates[taskId] || DEFAULT_TASK_STATE);
-
-  const loadHistoryRuns = useTaskChannelStore((state) => state.loadHistoryRuns);
-  const setHistoryLoaded = useTaskChannelStore((state) => state.setHistoryLoaded);
-  const removeFeedCard = useTaskChannelStore((state) => state.removeFeedCard);
-  const updateFeedCard = useTaskChannelStore((state) => state.updateFeedCard);
-  const setTaskTokens = useTaskChannelStore((state) => state.setTaskTokens);
-
-  const [loadingHistory, setLoadingHistory] = useState(false);
-
-  // Default agent for context estimation
-  const defaultAgentId = agents[0]?.id;
-
-  // Handle stop run - called after RunFeedCard successfully stopped
-  const handleStopRun = (card: RunFeedCard) => {
-    // RunFeedCard already stopped the run, just update UI
-    updateFeedCard(taskId, card.runId, { status: 'failed', error: '用户停止' });
-  };
-
-  // Handle delete run - called after RunFeedCard successfully deleted
-  const handleDeleteRun = (card: RunFeedCard) => {
-    console.log('[TaskChannel] handleDeleteRun called for:', card.runId);
-    console.log('[TaskChannel] taskId:', taskId);
-    // RunFeedCard already deleted the run, just update UI
-    console.log('[TaskChannel] Calling removeFeedCard');
-    removeFeedCard(taskId, card.runId);
-    console.log('[TaskChannel] removeFeedCard done');
-  };
-
-  // Load history runs on mount
-  useEffect(() => {
-    if (taskId && !taskState.historyLoaded && !loadingHistory) {
-      setLoadingHistory(true);
-      runsHistory({ task_id: taskId, count: 20 })
-        .then((result) => {
-          console.log('[TaskChannel] runsHistory result:', result);
-          loadHistoryRuns(taskId, result.runs, agents);
-        })
-        .catch((e) => {
-          console.error('Failed to load run history:', e);
-          setHistoryLoaded(taskId, true);
-        })
-        .finally(() => {
-          setLoadingHistory(false);
-        });
-    }
-  }, [taskId, taskState.historyLoaded, loadingHistory]);
-
-  // Fetch task-level token stats on mount (初始化)
-  useEffect(() => {
-    async function fetchTokenStats() {
-      try {
-        const result = await runsTokenStats(taskId);
-        setTaskTokens(taskId, result.input_tokens, result.output_tokens);
-      } catch (e) {
-        console.error('Failed to fetch token stats:', e);
-      }
-    }
-    fetchTokenStats();
-  }, [taskId]);  // 只在 taskId 变化时调用一次
-
-  // 从 store 获取 token 统计（实时更新）
-  const inputTokens = taskState.totalInputTokens;
-  const outputTokens = taskState.totalOutputTokens;
 
   return (
     <div style={{
@@ -267,7 +266,7 @@ export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, sel
             gap: 'var(--space-2)',
           }}>
             <Activity size={14} />
-            工作概览
+            {t('taskDetail.workingOverview')}
             {(inputTokens > 0 || outputTokens > 0) && (
               <span style={{
                 fontSize: 'var(--text-caption2)',
@@ -280,8 +279,8 @@ export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, sel
           </div>
           <div style={{ fontSize: 'var(--text-caption2)', color: 'var(--text-tertiary)' }}>
             {taskState.runningRunIds.length > 0
-              ? `${taskState.runningRunIds.length} 个智能体工作中`
-              : `${taskState.feedCards.length} 条执行记录`
+              ? t('taskDetail.agentsWorking', { count: taskState.runningRunIds.length })
+              : t('taskDetail.executionRecords', { count: taskState.feedCards.length })
             }
           </div>
         </div>
@@ -291,7 +290,7 @@ export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, sel
             <button
               onClick={onToggleChannelMode}
               className="focus-ring"
-              title="切换至工作群"
+              title={t('taskDetail.switchToWorkspace')}
               style={{
                 padding: '4px 8px',
                 border: '1px solid var(--separator)',
@@ -306,7 +305,7 @@ export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, sel
               }}
             >
               <Users size={12} />
-              切换至工作群
+              {t('taskDetail.switchToWorkspace')}
             </button>
           )}
         </div>
@@ -329,9 +328,9 @@ export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, sel
         <RunFeed
           feedCards={taskState.feedCards}
           loading={!taskState.feedCardsLoaded}
-          loadingText="加载历史记录..."
-          emptyText="暂无执行记录"
-          emptySubText="输入消息并 @agent 开始工作"
+          loadingText={t('taskDetail.loadingHistory')}
+          emptyText={t('taskDetail.noExecutionRecords')}
+          emptySubText={t('taskDetail.startWorkHint')}
           onCardClick={(card) => {
             onRunSelect(card.runId);
           }}

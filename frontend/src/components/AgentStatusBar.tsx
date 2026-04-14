@@ -6,6 +6,7 @@
 //! - Shows queued count with expandable queue list and cancel button
 
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { Agent, QueueItem } from '../services/api';
 import { useTaskChannelStore } from '../store/taskChannelStore';
 import { runsStop, runsCancelQueued } from '../services/api';
@@ -41,6 +42,7 @@ const DEFAULT_TASK_STATE = {
 };
 
 export function AgentStatusBar({ taskId, agents, onSelectAgent }: AgentStatusBarProps) {
+  const { t } = useTranslation();
   const taskState = useTaskChannelStore((state) => state.taskStates[taskId] || DEFAULT_TASK_STATE);
   const removeQueueItem = useTaskChannelStore((state) => state.removeQueueItem);
   const [expandedQueue, setExpandedQueue] = useState<string | null>(null);
@@ -52,7 +54,7 @@ export function AgentStatusBar({ taskId, agents, onSelectAgent }: AgentStatusBar
       if (!run) return null;
       const summary = run.userPrompt
         ? run.userPrompt.slice(0, 20) + (run.userPrompt.length > 20 ? '...' : '')
-        : '工作中...';
+        : t('agentStatus.working');
       return {
         agentId: run.agentId,
         agentName: run.agentName,
@@ -78,14 +80,14 @@ export function AgentStatusBar({ taskId, agents, onSelectAgent }: AgentStatusBar
 
   // Handle stop run
   async function handleStop(runId: string) {
-    const confirmed = window.confirm('确定要停止这个 Run 吗？');
+    const confirmed = window.confirm(t('agentStatus.confirmStopRun'));
     if (!confirmed) return;
 
     try {
       await runsStop(runId);
     } catch (e) {
       console.error('Failed to stop run:', e);
-      alert('停止失败');
+      alert(t('agentStatus.stopFailed'));
     }
   }
 
@@ -96,7 +98,7 @@ export function AgentStatusBar({ taskId, agents, onSelectAgent }: AgentStatusBar
       removeQueueItem(taskId, queueId);
     } catch (e) {
       console.error('Failed to cancel queued item:', e);
-      alert('取消失败');
+      alert(t('agentStatus.cancelFailed'));
     }
   }
 
@@ -112,7 +114,7 @@ export function AgentStatusBar({ taskId, agents, onSelectAgent }: AgentStatusBar
       gap: 'var(--space-2)',
       flexWrap: 'wrap',
     }}>
-      <span style={{ fontSize: 'var(--text-caption2)', color: 'var(--text-tertiary)' }}>可用智能体：</span>
+      <span style={{ fontSize: 'var(--text-caption2)', color: 'var(--text-tertiary)' }}>{t('agentStatus.availableAgents')}</span>
       {agents.map((agent) => {
         const isRunning = runningAgentNames.has(agent.name);
         const activeAgent = runningAgentByAgentName.get(agent.name);
@@ -138,14 +140,14 @@ export function AgentStatusBar({ taskId, agents, onSelectAgent }: AgentStatusBar
                 }}
               >
                 @{agent.name}
-                {isRunning && ' (工作中...)'}
+                {isRunning && ` (${t('agentStatus.working')})`}
               </button>
               {/* Queue count badge */}
               {queueCount > 0 && (
                 <button
                   onClick={() => toggleQueueExpand(agent.id)}
                   className="focus-ring"
-                  title="查看队列"
+                  title={t('agentStatus.viewQueue')}
                   style={{
                     padding: '1px 4px',
                     border: '1px solid var(--system-orange)',
@@ -167,7 +169,7 @@ export function AgentStatusBar({ taskId, agents, onSelectAgent }: AgentStatusBar
               {isRunning && activeAgent && (
                 <button
                   onClick={() => handleStop(activeAgent.runId)}
-                  title="停止"
+                  title={t('agentStatus.stop')}
                   className="focus-ring"
                   style={{
                     padding: '1px 4px',
@@ -197,7 +199,7 @@ export function AgentStatusBar({ taskId, agents, onSelectAgent }: AgentStatusBar
                 maxWidth: 300,
               }}>
                 <div style={{ color: 'var(--text-tertiary)', marginBottom: 'var(--space-1)' }}>
-                  队列中 {queueItems.length} 条消息：
+                  {t('agentStatus.queuedMessages', { count: queueItems.length })}
                 </div>
                 {queueItems.map((item, index) => (
                   <div key={item.queue_id} style={{
@@ -214,11 +216,11 @@ export function AgentStatusBar({ taskId, agents, onSelectAgent }: AgentStatusBar
                       textOverflow: 'ellipsis',
                       whiteSpace: 'nowrap',
                     }}>
-                      {index + 1}. {item.prompt_summary || '(无摘要)'}
+                      {index + 1}. {item.prompt_summary || t('agentStatus.noSummary')}
                     </span>
                     <button
                       onClick={() => handleCancelQueued(item.queue_id)}
-                      title="取消"
+                      title={t('agentStatus.cancel')}
                       className="focus-ring"
                       style={{
                         padding: '1px 2px',

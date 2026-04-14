@@ -1,12 +1,12 @@
 //! MCP factory for creating clients from configuration.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use artifacttrace_core::config::{McpServerConfig, McpTransportConfig};
 
 use super::client::McpClient;
 use super::stdio_transport::StdioTransport;
-use super::transport::McpTransport;
 use crate::runner::tool::ToolError;
 
 /// Create an MCP client from server configuration.
@@ -23,11 +23,19 @@ pub async fn create_client_from_config(config: &McpServerConfig) -> Result<McpCl
                 command,
                 args
             );
+            tracing::info!(
+                "[{}] Timeout settings: init={}s, regular={}s",
+                config.name,
+                config.init_timeout_seconds,
+                config.timeout_seconds
+            );
             let transport = StdioTransport::spawn(
                 &config.name,
                 command,
                 args.clone(),
                 env.clone(),
+                Duration::from_secs(config.timeout_seconds),
+                Duration::from_secs(config.init_timeout_seconds),
             )
             .await?;
 
@@ -155,6 +163,8 @@ mod tests {
                     url: "http://localhost:8080".to_string(),
                 },
                 enabled: true,
+                init_timeout_seconds: 60,
+                timeout_seconds: 30,
             },
             McpServerConfig {
                 name: "server2".to_string(),
@@ -162,6 +172,8 @@ mod tests {
                     url: "http://localhost:8081".to_string(),
                 },
                 enabled: false,
+                init_timeout_seconds: 60,
+                timeout_seconds: 30,
             },
         ];
 

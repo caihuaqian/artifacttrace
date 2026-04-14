@@ -3,6 +3,7 @@
 //! Combined multi-tab file editor with TabBar, EditorArea, Preview, StatusBar
 
 import { useState, useCallback, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button, Spin, message } from 'antd';
 import { EditOutlined, EyeOutlined, SaveOutlined } from '@ant-design/icons';
 import { useEditorStore, FileType } from '../../store/editorStore';
@@ -36,6 +37,7 @@ export default function MultiTabEditor({
   onOpenTrace,
   onTabClose,
 }: Props) {
+  const { t } = useTranslation();
   const {
     tabs,
     activeTabId,
@@ -78,9 +80,9 @@ export default function MultiTabEditor({
       loadContent(fileId, content);
     } catch (e) {
       console.error('Failed to load file:', e);
-      message.error('加载文件失败');
+      message.error(t('editor.loadFileFailed'));
     }
-  }, [taskId, tabs, loadContent]);
+  }, [taskId, tabs, loadContent, t]);
 
   //! Handle file save
   const handleSaveFile = useCallback(async (fileId: string) => {
@@ -91,13 +93,13 @@ export default function MultiTabEditor({
     try {
       await fileWrite(taskId, tab.filePath, content);
       markSaved(fileId);
-      message.success('文件已保存');
+      message.success(t('editor.fileSaved'));
       onFileSaved?.();
     } catch (e) {
       console.error('Failed to save file:', e);
-      message.error('保存文件失败');
+      message.error(t('editor.saveFileFailed'));
     }
-  }, [taskId, tabs, contents, markSaved, onFileSaved]);
+  }, [taskId, tabs, contents, markSaved, onFileSaved, t]);
 
   //! Handle reload
   const handleReload = useCallback(async (fileId: string) => {
@@ -107,12 +109,12 @@ export default function MultiTabEditor({
     try {
       const content = await fileRead(taskId, tab.filePath);
       loadContent(fileId, content);
-      message.success('文件已重新加载');
+      message.success(t('editor.fileReloaded'));
     } catch (e) {
       console.error('Failed to reload file:', e);
-      message.error('重新加载失败');
+      message.error(t('editor.reloadFailed'));
     }
-  }, [taskId, tabs, loadContent]);
+  }, [taskId, tabs, loadContent, t]);
 
   //! Keyboard shortcut: Ctrl+S / Cmd+S to save
   useEffect(() => {
@@ -162,7 +164,7 @@ export default function MultiTabEditor({
       <div className="multi-tab-editor">
         <TabBar onReload={handleReload} onSave={handleSaveFile} onTabClose={handleTabClose} />
         <div className="binary-file-placeholder">
-          <p>此文件类型不支持编辑</p>
+          <p>{t('editor.fileTypeNotSupported')}</p>
           <p style={{ fontSize: '12px', color: '#999' }}>{activeTab.fileName}</p>
         </div>
       </div>
@@ -189,7 +191,7 @@ export default function MultiTabEditor({
                 type="link"
                 onClick={() => onOpenTrace(activeTab.filePath)}
               >
-                查看 Trace
+                {t('editor.viewTrace')}
               </Button>
             )}
           </div>
@@ -203,7 +205,7 @@ export default function MultiTabEditor({
                 icon={previewMode === 'preview' ? <EditOutlined /> : <EyeOutlined />}
                 onClick={togglePreviewMode}
               >
-                {previewMode === 'preview' ? '编辑' : '预览'}
+                {previewMode === 'preview' ? t('editor.edit') : t('editor.preview')}
               </Button>
             )}
 
@@ -215,13 +217,13 @@ export default function MultiTabEditor({
               disabled={!activeTab.isUnsaved}
               onClick={() => handleSaveFile(activeTab.fileId)}
             >
-              保存
+              {t('editor.save')}
             </Button>
 
             {/* Expand button */}
             {onExpand && (
               <Button size="small" onClick={onExpand}>
-                放大
+                {t('editor.expand')}
               </Button>
             )}
           </div>

@@ -198,9 +198,12 @@ async fn generate_summary(
     // 3. 构建 LLM 消息
     let llm_messages = build_llm_messages(&messages_text, previous_summary);
 
+    // 3.5. 构建模拟工具定义（匹配消息中的 tool calls）
+    let mock_tools = build_mock_tool_definitions(previous_summary);
+
     // 4. 调用 LLM
     let start_time = std::time::Instant::now();
-    let summary_text = call_llm_for_summary(&history_manager.workspace_root, llm_messages).await?;
+    let summary_text = call_llm_for_summary(&history_manager.workspace_root, llm_messages, mock_tools).await?;
     let duration_ms = start_time.elapsed().as_millis() as u64;
 
     tracing::info!(
@@ -561,6 +564,36 @@ fn build_llm_messages(messages_text: &str, previous_summary: Option<&HistorySumm
     llm_messages
 }
 
+/// 构建模拟工具定义（用于 compact LLM 调用）
+/// 这些工具定义匹配 build_llm_messages 中创建的模拟 tool calls
+fn build_mock_tool_definitions(previous_summary: Option<&HistorySummary>) -> Vec<artifacttrace_llm::ToolDefinition> {
+    let mut tools = Vec::new();
+
+    // 查询历史的工具
+    tools.push(artifacttrace_llm::ToolDefinition {
+        name: "查询历史的工具".to_string(),
+        description: "查询历史消息记录".to_string(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "properties": {}
+        }),
+    });
+
+    // 查询上一次摘要（仅在需要时添加）
+    if previous_summary.is_some() {
+        tools.push(artifacttrace_llm::ToolDefinition {
+            name: "查询上一次摘要".to_string(),
+            description: "查询上一次的压缩摘要".to_string(),
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {}
+            }),
+        });
+    }
+
+    tools
+}
+
 /// 将消息格式化为 prompt 文本
 fn format_messages_for_prompt(messages: &[ChatMessage]) -> String {
     const MAX_CONTENT_LEN: usize = 10000;  // 单条消息最大长度
@@ -660,22 +693,23 @@ note=历史因长度限制被部分截断，以下仅为部分消息，不能据
 async fn call_llm_for_summary(
     workspace_root: &std::path::PathBuf,
     messages: Vec<ChatMessage>,
+    tools: Vec<artifacttrace_llm::ToolDefinition>,
 ) -> Result<String, String> {
     use crate::ws::methods::run::utils::create_llm_provider;
 
     // 创建 LLM provider
     let provider = create_llm_provider(workspace_root)?;
 
-    tracing::info!("Calling LLM for history summary, messages count: {}", messages.len());
+    tracing::info!("Calling LLM for history summary, messages count: {}, tools count: {}", messages.len(), tools.len());
 
     // DEBUG: 输出请求消息 JSON
     let messages_json = serde_json::to_string_pretty(&messages)
         .unwrap_or_else(|e| format!("Failed to serialize messages: {}", e));
     tracing::info!("[Compact] LLM Request Messages:\n{}", messages_json);
 
-    // 调用 LLM (无工具定义)
+    // 调用 LLM (传入模拟工具定义，解决某些 LLM 不接受无定义的 tool call)
     let response = provider
-        .respond(&messages, &[])
+        .respond(&messages, &tools)
         .await
         .map_err(|e| format!("LLM call failed: {}", e))?;
 

@@ -64,11 +64,23 @@ class WebSocketClient {
       };
 
       this.ws.onmessage = (event) => {
+        // First: parse JSON
+        let message: WsMessage;
         try {
-          const message: WsMessage = JSON.parse(event.data);
+          message = JSON.parse(event.data);
+        } catch (e) {
+          console.error('[WS] JSON parse failed:', e);
+          console.error('[WS] Raw message:', event.data);
+          console.error('[WS] Message length:', event.data?.length);
+          return;
+        }
+
+        // Second: handle the parsed message (separate error handling)
+        try {
           this.handleMessage(message);
         } catch (e) {
-          console.error('[WS] Failed to parse message:', event.data);
+          console.error('[WS] Message handler failed:', e);
+          console.error('[WS] Failed message:', message);
         }
       };
     });

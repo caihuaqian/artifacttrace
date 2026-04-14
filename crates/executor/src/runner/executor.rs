@@ -1,7 +1,7 @@
 //! Run Executor - Executes a complete Run.
 
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -199,38 +199,88 @@ impl RunExecutor {
         ).with_config(loop_config)
          .with_cancelled(cancelled);
 
+        // Create activity tracker for activity-based timeout
+        let last_activity = Arc::new(AtomicI64::new(chrono::Utc::now().timestamp_millis()));
+        let timeout = self.config.run_timeout;
+        let run_id_for_timeout = run_id.to_string();
+
         // Set event callback if available - clone the Arc to satisfy 'static
+        // Also update activity tracker on each event (model_call_chunk, tool_call_chunk etc.)
+        let last_activity_for_callback = Arc::clone(&last_activity);
         let agentic_loop = if let Some(callback) = self.event_callback.clone() {
             agentic_loop.with_event_callback(Box::new(move |event_type, data| {
+                // Update last activity time on any event
+                last_activity_for_callback.store(
+                    chrono::Utc::now().timestamp_millis(),
+                    Ordering::Relaxed
+                );
                 callback(event_type, data);
             }))
         } else {
-            agentic_loop
+            // Still update activity tracker even without external callback
+            let last_activity_for_callback = Arc::clone(&last_activity);
+            agentic_loop.with_event_callback(Box::new(move |_event_type, _data| {
+                last_activity_for_callback.store(
+                    chrono::Utc::now().timestamp_millis(),
+                    Ordering::Relaxed
+                );
+            }))
         };
 
-        // Execute the loop with timeout
-        let timeout = self.config.run_timeout;
-        let summary = tokio::time::timeout(
-            timeout,
-            agentic_loop.run_with_history(system_prompt, user_message, history_messages, &ctx)
-        ).await;
+        // Execute the loop with activity-based timeout using a timeout checker task
+        let (timeout_tx, timeout_rx) = tokio::sync::oneshot::channel();
+        let last_activity_for_checker = Arc::clone(&last_activity);
+
+        // Spawn timeout checker that monitors activity
+        let timeout_checker = tokio::spawn(async move {
+            let check_interval = Duration::from_secs(10); // Check every 10 seconds
+            loop {
+                tokio::time::sleep(check_interval).await;
+
+                let now = chrono::Utc::now().timestamp_millis();
+                let last = last_activity_for_checker.load(Ordering::Relaxed);
+                let elapsed = Duration::from_millis((now - last) as u64);
+
+                if elapsed > timeout {
+                    tracing::warn!(
+                        "Run {} timed out: no activity for {:?}",
+                        run_id_for_timeout, elapsed
+                    );
+                    let _ = timeout_tx.send(());
+                    break;
+                }
+            }
+        });
+
+        // Run the agentic loop, timeout_rx will signal if no activity
+        let run_future = agentic_loop.run_with_history(system_prompt, user_message, history_messages, &ctx);
+
+        let summary = tokio::select! {
+            result = run_future => {
+                // Run completed normally, abort timeout checker
+                timeout_checker.abort();
+                result
+            },
+            _ = timeout_rx => {
+                // Activity timeout exceeded
+                Err(ExecutorError::Timeout(timeout))
+            }
+        };
 
         // Process result
         let result = match summary {
-            Ok(Ok(exec_summary)) => self.process_execution_result(Ok(exec_summary)),
-            Ok(Err(e)) => self.process_execution_result(Err(e)),
-            Err(_) => {
-                // Timeout exceeded
-                tracing::warn!("Run {} exceeded timeout of {:?}", run_id, timeout);
+            Ok(exec_summary) => self.process_execution_result(Ok(exec_summary)),
+            Err(ExecutorError::Timeout(d)) => {
                 RunResult {
                     output: String::new(),
                     status: RunStatus::Failed,
-                    error: Some(format!("Run exceeded timeout of {:?}", timeout)),
+                    error: Some(format!("Run timed out: no activity for {:?}", d)),
                     tool_steps: vec![],
                     total_input_tokens: 0,
                     total_output_tokens: 0,
                 }
             }
+            Err(e) => self.process_execution_result(Err(e)),
         };
 
         // Note: run_completed/run_failed events are emitted by the API layer (run.rs)
@@ -333,38 +383,81 @@ impl RunExecutor {
         ).with_config(loop_config)
          .with_cancelled(cancelled);
 
-        // Set event callback if available - clone the Arc to satisfy 'static
+        // Create activity tracker for activity-based timeout
+        let last_activity = Arc::new(AtomicI64::new(chrono::Utc::now().timestamp_millis()));
+        let timeout = self.config.run_timeout;
+        let run_id_for_timeout = run_id.to_string();
+
+        // Set event callback if available - also update activity tracker
+        let last_activity_for_callback = Arc::clone(&last_activity);
         let agentic_loop = if let Some(callback) = self.event_callback.clone() {
             agentic_loop.with_event_callback(Box::new(move |event_type, data| {
+                last_activity_for_callback.store(
+                    chrono::Utc::now().timestamp_millis(),
+                    Ordering::Relaxed
+                );
                 callback(event_type, data);
             }))
         } else {
-            agentic_loop
+            let last_activity_for_callback = Arc::clone(&last_activity);
+            agentic_loop.with_event_callback(Box::new(move |_event_type, _data| {
+                last_activity_for_callback.store(
+                    chrono::Utc::now().timestamp_millis(),
+                    Ordering::Relaxed
+                );
+            }))
         };
 
-        // Execute the loop with timeout - using pre-built messages
-        let timeout = self.config.run_timeout;
-        let summary = tokio::time::timeout(
-            timeout,
-            agentic_loop.run_with_messages(messages, &ctx)
-        ).await;
+        // Execute with activity-based timeout
+        let (timeout_tx, timeout_rx) = tokio::sync::oneshot::channel();
+        let last_activity_for_checker = Arc::clone(&last_activity);
+
+        let timeout_checker = tokio::spawn(async move {
+            let check_interval = Duration::from_secs(10);
+            loop {
+                tokio::time::sleep(check_interval).await;
+
+                let now = chrono::Utc::now().timestamp_millis();
+                let last = last_activity_for_checker.load(Ordering::Relaxed);
+                let elapsed = Duration::from_millis((now - last) as u64);
+
+                if elapsed > timeout {
+                    tracing::warn!(
+                        "Run {} timed out: no activity for {:?}",
+                        run_id_for_timeout, elapsed
+                    );
+                    let _ = timeout_tx.send(());
+                    break;
+                }
+            }
+        });
+
+        let run_future = agentic_loop.run_with_messages(messages, &ctx);
+
+        let summary = tokio::select! {
+            result = run_future => {
+                timeout_checker.abort();
+                result
+            },
+            _ = timeout_rx => {
+                Err(ExecutorError::Timeout(timeout))
+            }
+        };
 
         // Process result
         let result = match summary {
-            Ok(Ok(exec_summary)) => self.process_execution_result(Ok(exec_summary)),
-            Ok(Err(e)) => self.process_execution_result(Err(e)),
-            Err(_) => {
-                // Timeout exceeded
-                tracing::warn!("Run {} exceeded timeout of {:?}", run_id, timeout);
+            Ok(exec_summary) => self.process_execution_result(Ok(exec_summary)),
+            Err(ExecutorError::Timeout(d)) => {
                 RunResult {
                     output: String::new(),
                     status: RunStatus::Failed,
-                    error: Some(format!("Run exceeded timeout of {:?}", timeout)),
+                    error: Some(format!("Run timed out: no activity for {:?}", d)),
                     tool_steps: vec![],
                     total_input_tokens: 0,
                     total_output_tokens: 0,
                 }
             }
+            Err(e) => self.process_execution_result(Err(e)),
         };
 
         Ok(result)

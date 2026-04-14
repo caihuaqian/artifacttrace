@@ -855,6 +855,19 @@ export interface TraceRelationsResponse {
     relation_type: string;
   }>;
   runs: RunRecord[];
+  /// 间接相关的 Run（只通过 History 关系关联，不读写该 data）
+  indirect_runs?: RunRecord[];
+  /// History 关系：前驱和后继两组
+  history_relations?: {
+    predecessors: Array<{
+      from_run: string;
+      to_run: string;
+    }>;
+    successors: Array<{
+      from_run: string;
+      to_run: string;
+    }>;
+  };
 }
 
 /// Run relations response (query by run_id)
@@ -877,6 +890,17 @@ export interface RunRelationsResponse {
     relation_type: string;
   }>;
   run?: RunRecord;
+  /// History 上下文：同 Task 下的前驱/后继 Run
+  history_context?: {
+    /// 前驱 Run（History Summary 来源）
+    predecessor?: RunRecord;
+    /// 后继 Run 列表（使用了该 Run 的 History）
+    successors: RunRecord[];
+    /// 在 Task 中的位置（第几个 Run）
+    position: number;
+    /// Task 下总 Run 数
+    total_runs: number;
+  };
 }
 
 /// Get relations for a data_id (file, user_input, etc.)
@@ -1044,4 +1068,22 @@ export async function compactHistory(
     return response.payload as CompactResultResponse;
   }
   throw new Error('Invalid response');
+}
+
+// ============================================================================
+// Docs API (User Guide)
+// ============================================================================
+
+/// Get user guide document content
+export async function docsUserGuideGet(name: string, lang: string): Promise<string> {
+  const response = await fetch(`/api/docs/user-guide?name=${encodeURIComponent(name)}&lang=${encodeURIComponent(lang)}`);
+  if (!response.ok) {
+    throw new Error(`Failed to load document: ${response.status}`);
+  }
+  return response.text();
+}
+
+/// Get user guide image
+export function docsUserGuideImageUrl(filename: string): string {
+  return `/api/docs/user-guide/images/${encodeURIComponent(filename)}`;
 }

@@ -2,6 +2,7 @@
 //!
 //! Display when no files are open in editor
 
+import { useTranslation } from 'react-i18next';
 import { FileOutlined } from '@ant-design/icons';
 import './EmptyState.css';
 
@@ -10,12 +11,14 @@ interface Props {
 }
 
 export default function EmptyState({ onFileSelectHint }: Props) {
+  const { t } = useTranslation();
+
   return (
     <div className="editor-empty-state" onClick={onFileSelectHint}>
       <div className="empty-state-box">
         <FileOutlined className="empty-icon" />
-        <p className="empty-title">双击左侧文件树中的文件开始编辑</p>
-        <p className="empty-subtitle">或从左侧文件树选择文件</p>
+        <p className="empty-title">{t('editor.emptyTitle')}</p>
+        <p className="empty-subtitle">{t('editor.emptySubtitle')}</p>
       </div>
     </div>
   );
