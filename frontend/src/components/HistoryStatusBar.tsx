@@ -6,7 +6,6 @@
 //! - 总计 token 数
 //! - Compact 按钮
 
-import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { compactHistory } from '../services/api';
 import { useTaskChannelStore } from '../store/taskChannelStore';
@@ -36,28 +35,23 @@ interface HistoryStatusBarProps {
 
 export function HistoryStatusBar({ taskId, defaultAgentId }: HistoryStatusBarProps) {
   const { t } = useTranslation();
-  const [isCompacting, setIsCompacting] = useState(false);
 
-  // 从 store 读取 history stats
+  // 从 store 读取 history stats（包含 isCompacting 状态）
   const taskState = useTaskChannelStore((state) => state.taskStates[taskId]);
   const historyStats = taskState?.historyStats;
+  const isCompacting = historyStats?.isCompacting ?? false;
 
   // Handle compact
   async function handleCompact() {
-    if (!defaultAgentId) return;
+    if (!defaultAgentId || isCompacting) return;
 
-    setIsCompacting(true);
     try {
-      const result = await compactHistory(taskId, defaultAgentId, 5);
-      if (result.message) {
-        alert(result.message);
-      }
-      // Stats update will come from backend via WebSocket
+      await compactHistory(taskId, defaultAgentId, 5);
+      // isCompacting 状态由 WebSocket 事件控制（compact_started/compact_completed）
     } catch (e) {
       console.error('Compact failed:', e);
       alert(t('taskDetail.compactFailed', { error: String(e) }));
     }
-    setIsCompacting(false);
   }
 
   if (!historyStats) {

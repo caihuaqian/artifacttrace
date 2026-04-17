@@ -11,6 +11,7 @@
 import { useEffect, useState, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { message } from 'antd';
 import { Panel, Group, Separator } from 'react-resizable-panels';
 import { tasksList, agentsList, subscribeRunEvents, tasksSubscribe, artifactsList, fileRead } from '../services/api';
 import { connectWs } from '../services/ws';
@@ -27,6 +28,7 @@ import { TaskDetailView } from '../components/TaskDetailView';
 import { ArtifactTraceDrawer } from '../components/ArtifactTraceDrawer';
 import { AgentStatusBar } from '../components/AgentStatusBar';
 import { FolderIcon, ArrowLeft, Loader2 } from '../components/Icons';
+import { saveEditorScrollPosition } from '../components/editor/EditorArea';
 
 /// Status color mapping
 const STATUS_COLORS: Record<string, string> = {
@@ -142,7 +144,7 @@ export default function TaskDetailPage() {
   const [traceDrawerPath, setTraceDrawerPath] = useState<string | null>(null);
 
   // Task channel store
-  const { handleTraceEvent, isRunning, getActiveAgentCount, updateAgentQueue, updateHistoryStats } = useTaskChannelStore();
+  const { handleTraceEvent, isRunning, getActiveAgentCount, updateAgentQueue, updateHistoryStats, setCompacting } = useTaskChannelStore();
 
   // Folder status store (for tree highlighting and artifact status)
   const {
@@ -304,6 +306,7 @@ export default function TaskDetailPage() {
         has_summary: boolean;
         recent_messages_count: number;
       };
+      console.log('[TaskDetail] task.history_stats_updated:', stats?.task_id, 'vs task:', task?.id);
       if (stats && task && stats.task_id === task.id) {
         updateHistoryStats(task.id, {
           historySummaryTokens: stats.history_summary_tokens,
@@ -315,18 +318,11 @@ export default function TaskDetailPage() {
       return;
     }
 
-    // Handle history.compacted event (just log, stats already updated via task.history_stats_updated)
-    if (msg.type === 'history.compacted') {
-      const result = msg.payload as {
-        task_id: string;
-        summary_id: string;
-        compacted_runs: number;
-        saved_tokens: number;
-      };
-      if (result && task && result.task_id === task.id) {
-        console.log('[TaskDetail] History compacted:', result);
-        // Stats will be updated by the task.history_stats_updated event
-      }
+    // Handle run.deleted event
+    if (msg.type === 'run.deleted') {
+      const payload = msg.payload as { task_id: string; run_id: string };
+      console.log('[TaskDetail] run.deleted:', payload?.task_id, payload?.run_id);
+      // Refresh run list if needed
       return;
     }
 
@@ -335,13 +331,63 @@ export default function TaskDetailPage() {
     const event = msg.payload as TraceEvent;
     if (!event) return;
 
+    // Handle compact_started TraceEvent
+    if (event.event_type === 'compact_started') {
+      const taskId = event.task_id;
+      console.log('[TaskDetail] compact_started TraceEvent:', taskId, 'vs task:', task?.id);
+      if (taskId && task && taskId === task.id) {
+        setCompacting(task.id, true);
+      }
+      return;
+    }
+
+    // Handle compact_completed TraceEvent
+    if (event.event_type === 'compact_completed') {
+      const taskId = event.task_id;
+      console.log('[TaskDetail] compact_completed TraceEvent:', taskId, 'vs task:', task?.id);
+      if (taskId && task && taskId === task.id) {
+        setCompacting(task.id, false);
+        // Parse content for stats if available
+        if (event.content) {
+          try {
+            const contentObj = typeof event.content === 'string' ? JSON.parse(event.content) : event.content;
+            console.log('[TaskDetail] compact completed:', contentObj.compacted_runs, 'runs, saved:', contentObj.saved_tokens, 'tokens');
+          } catch (e) {
+            console.error('[TaskDetail] Failed to parse compact_completed content:', e);
+          }
+        }
+      }
+      return;
+    }
+
+    // Handle compact_failed TraceEvent
+    if (event.event_type === 'compact_failed') {
+      const taskId = event.task_id;
+      console.log('[TaskDetail] compact_failed TraceEvent:', taskId, 'vs task:', task?.id);
+      if (taskId && task && taskId === task.id) {
+        setCompacting(task.id, false);
+        // Show message for compact result
+        if (event.head?.error) {
+          if (event.head.error === 'No new runs to compact') {
+            message.info(t('taskDetail.noRunsToCompact'));
+          } else {
+            message.warning(t('taskDetail.compactFailed', { error: event.head.error }));
+          }
+        }
+      }
+      return;
+    }
+
     // Handle file_changed event
     if (event.event_type === 'file_changed') {
       const currentTask = taskRef.current;
+      console.log('[TaskDetail] File changed event:', event);
+      console.log('[TaskDetail] currentTask:', currentTask?.id, 'event.task_id:', event.task_id);
+
       if (currentTask && event.task_id && event.task_id !== currentTask.id) {
+        console.log('[TaskDetail] Skipping: different task');
         return;
       }
-      console.log('[TaskDetail] File changed event:', event);
 
       // Refresh file tree
       setFileTreeKey(k => k + 1);
@@ -349,11 +395,22 @@ export default function TaskDetailPage() {
       // Check if the changed file is open in editor
       // content is a JSON string with path info
       const content = (event as any).content;
+      console.log('[TaskDetail] Raw content:', content, 'type:', typeof content);
+
       let changedPath: string | null = null;
 
       if (content) {
         try {
-          const contentObj = typeof content === 'string' ? JSON.parse(content) : content;
+          // Handle double-encoded JSON (content is a JSON string containing another JSON string)
+          let contentObj = typeof content === 'string' ? JSON.parse(content) : content;
+          console.log('[TaskDetail] Parsed contentObj:', contentObj);
+
+          // If path is still a string inside, try parsing again
+          if (typeof contentObj === 'string') {
+            contentObj = JSON.parse(contentObj);
+            console.log('[TaskDetail] Double-parsed contentObj:', contentObj);
+          }
+
           changedPath = contentObj.path;
         } catch (e) {
           console.error('[TaskDetail] Failed to parse file_changed content:', e);
@@ -364,6 +421,8 @@ export default function TaskDetailPage() {
 
       const currentTabs = tabsRef.current;
       const currentReloadTab = reloadTabRef.current;
+
+      console.log('[TaskDetail] currentTabs count:', currentTabs.length, 'currentTask:', currentTask?.id);
 
       if (changedPath && currentTabs.length > 0 && currentTask) {
         // Extract relative path from "tasks/{taskId}/{relativePath}"
@@ -387,6 +446,10 @@ export default function TaskDetailPage() {
 
         if (matchingTab) {
           console.log('[TaskDetail] Reloading open file:', matchingTab.filePath);
+          //! Save scroll position before reloading
+          if (currentTask) {
+            saveEditorScrollPosition(currentTask.id, matchingTab.fileId, matchingTab.filePath);
+          }
           // Reload the file content using fileRead
           fileRead(currentTask.id, matchingTab.filePath)
             .then((content) => {
@@ -652,7 +715,6 @@ export default function TaskDetailPage() {
                   .then((paths) => setArtifactPaths(paths))
                   .catch((e) => console.error('Failed to reload artifacts:', e));
               }}
-              onOpenTrace={setTraceDrawerPath}
               refreshKey={fileTreeKey}
             />
           </div>

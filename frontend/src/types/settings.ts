@@ -16,10 +16,18 @@ export interface Settings {
   trace?: TraceConfig;
   // History Compact 配置
   compactKeepRecent?: number;
+  autoCompact?: AutoCompactConfig;
   // 多智能体调度配置
   maxAgentDepth?: number;
   maxCallagentPerRun?: number;
   runTimeoutSeconds?: number;
+}
+
+export interface AutoCompactConfig {
+  enabled: boolean;
+  thresholdTokens: number;
+  minRunsToCompact: number;
+  maxRetries: number;
 }
 
 export interface ApiConfig {
@@ -109,6 +117,7 @@ export interface SettingsUpdateParams {
   mcpServers?: McpServerConfig[];
   trace?: Partial<TraceConfig>;
   compactKeepRecent?: number;
+  autoCompact?: Partial<AutoCompactConfig>;
   // 多智能体调度配置
   maxAgentDepth?: number;
   maxCallagentPerRun?: number;

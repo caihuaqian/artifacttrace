@@ -8,6 +8,7 @@ import {
   MenuUnfoldOutlined,
   MenuFoldOutlined,
   BookOutlined,
+  CopyOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useLayoutStore } from '../store/layoutStore';
@@ -42,6 +43,11 @@ export default function MainLayout() {
       key: '/docs',
       icon: <BookOutlined />,
       label: t('nav.docs'),
+    },
+    {
+      key: '/templates',
+      icon: <CopyOutlined />,
+      label: t('nav.templates'),
     },
     {
       key: '/settings',

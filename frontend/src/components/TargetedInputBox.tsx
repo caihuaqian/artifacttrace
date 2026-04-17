@@ -15,6 +15,8 @@ import { useTranslation } from 'react-i18next';
 import type { ActivityItem } from '../utils/activity';
 import { useTaskChannelStore } from '../store/taskChannelStore';
 import { useDefaultAgentStore } from '../store/defaultAgentStore';
+import { useFolderStatusStore } from '../store/folderStatusStore';
+import { useTabAttentionStore } from '../store/tabAttentionStore';
 import type { Agent } from '../services/api';
 import { runsStart, estimateTokens, tasksExportPrompt } from '../services/api';
 import { Send, User, Loader2, Copy } from './Icons';
@@ -106,6 +108,12 @@ export function TargetedInputBox({
   const isAgentRunning = useTaskChannelStore((state) => state.isAgentRunning);
   const getAgentQueueLength = useTaskChannelStore((state) => state.getAgentQueueLength);
 
+  // Get expanded folders from store for TASK.md prioritization
+  const expandedFolders = useFolderStatusStore((state) => state.expandedFolders);
+
+  // Get tab attention context for Layer 5/6
+  const getTabAttentionContext = useTabAttentionStore((state) => state.getTabAttentionContext);
+
   // Auto-scroll highlighted item into view
   useEffect(() => {
     if (highlightItemRef.current) {
@@ -158,8 +166,8 @@ export function TargetedInputBox({
     const timer = setTimeout(async () => {
       setIsEstimating(true);
       try {
+        // Build unified RunStartContext
         const context = {
-          focused_file: selectedFilePath || undefined,
           selection: currentSelection ? {
             text: currentSelection.text,
             start_line: currentSelection.startLine,
@@ -167,6 +175,8 @@ export function TargetedInputBox({
             byte_offset: currentSelection.byteOffset,
             byte_count: currentSelection.byteCount,
           } : undefined,
+          expanded_dirs: [],
+          tab_attention: getTabAttentionContext(),
         };
 
         // 对每个 agent 分别预估并累加
@@ -242,11 +252,28 @@ export function TargetedInputBox({
     const startedRunIds: string[] = [];
     const queuedAgentNames: string[] = [];
 
+    // Convert expanded folders to relative paths (remove taskId prefix if present)
+    const expandedDirs = Array.from(expandedFolders)
+      .map(path => {
+        // If path starts with taskId/, remove it
+        if (path.startsWith(taskId + '/')) {
+          return path.slice(taskId.length + 1);
+        }
+        // If path equals taskId, it's the root, skip
+        if (path === taskId) {
+          return '';
+        }
+        return path;
+      })
+      .filter(path => path !== '');  // Remove empty paths (root)
+
+    console.log('[TargetedInputBox] Expanded dirs for context:', expandedDirs);
+
     for (const agentId of targetAgents) {
       const agent = agents.find((a) => a.id === agentId);
       try {
+        // Build unified RunStartContext (same structure as estimate/export)
         const context = {
-          focused_file: selectedFilePath || undefined,
           selection: currentSelection ? {
             text: currentSelection.text,
             start_line: currentSelection.startLine,
@@ -254,6 +281,8 @@ export function TargetedInputBox({
             byte_offset: currentSelection.byteOffset,
             byte_count: currentSelection.byteCount,
           } : undefined,
+          expanded_dirs: expandedDirs,
+          tab_attention: getTabAttentionContext(),
         };
 
         const result = await runsStart({
@@ -331,10 +360,8 @@ export function TargetedInputBox({
 
     setIsExporting(true);
     try {
-      const result = await tasksExportPrompt({
-        task_id: taskId,
-        agent_id: selectedAgent?.id,
-        focused_file: selectedFilePath || undefined,
+      // Build unified RunStartContext (same structure as estimate/start)
+      const context = {
         selection: currentSelection ? {
           text: currentSelection.text,
           start_line: currentSelection.startLine,
@@ -342,6 +369,14 @@ export function TargetedInputBox({
           byte_offset: currentSelection.byteOffset,
           byte_count: currentSelection.byteCount,
         } : undefined,
+        expanded_dirs: [],
+        tab_attention: getTabAttentionContext(),
+      };
+
+      const result = await tasksExportPrompt({
+        task_id: taskId,
+        agent_id: selectedAgent?.id,
+        context,
         history_limit: 20,
       });
 

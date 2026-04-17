@@ -28,22 +28,28 @@ function extractTriggerType(event: TraceEvent): TriggerType {
   return 'user_input';
 }
 
-/// 从 inputs 提取触发内容
-function extractTriggerContent(event: TraceEvent): string {
+/// 从 inputs 提取完整触发内容（用于复制）
+function extractOriginalPrompt(event: TraceEvent): string {
   const inputs = event.tail?.inputs;
   if (!inputs || !Array.isArray(inputs)) return '';
 
-  // 按优先级提取
+  // 按优先级提取完整内容
   const userInput = inputs.find((inp: any) => inp.data_type === 'user_input');
-  if (userInput?.content) return truncateText(userInput.content, 100);
+  if (userInput?.content) return userInput.content;
 
   const agentRequest = inputs.find((inp: any) => inp.data_type === 'agent_request');
-  if (agentRequest?.content) return truncateText(agentRequest.content, 100);
+  if (agentRequest?.content) return agentRequest.content;
 
   const agentResult = inputs.find((inp: any) => inp.data_type === 'agent_result');
-  if (agentResult?.content) return truncateText(agentResult.content, 100);
+  if (agentResult?.content) return agentResult.content;
 
   return '';
+}
+
+/// 从 inputs 提取触发内容（truncate 用于显示）
+function extractTriggerContent(event: TraceEvent): string {
+  const original = extractOriginalPrompt(event);
+  return truncateText(original, 100);
 }
 
 /// 从 inputs 提取 source agent 信息（agent_request 类型）
@@ -141,6 +147,7 @@ export function buildFeedCardFromEvents(
       case 'model_call_started':
         card.triggerType = extractTriggerType(event);
         card.triggerContent = extractTriggerContent(event);
+        card.originalPrompt = extractOriginalPrompt(event);
         const sourceInfo = extractSourceAgent(event, agentMap);
         card.sourceAgentId = sourceInfo.sourceAgentId;
         card.sourceAgentName = sourceInfo.sourceAgentName;
@@ -211,6 +218,7 @@ export function updateFeedCardFromEvent(
     case 'model_call_started':
       updated.triggerType = extractTriggerType(event);
       updated.triggerContent = extractTriggerContent(event);
+      updated.originalPrompt = extractOriginalPrompt(event);
       updated.currentStep = (updated.currentStep || 0) + 1;  // model_call is a step
       const sourceInfo = extractSourceAgent(event, agentMap);
       updated.sourceAgentId = sourceInfo.sourceAgentId;

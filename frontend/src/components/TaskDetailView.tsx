@@ -23,7 +23,7 @@ interface TaskDetailViewProps {
   onSelectionChange?: (selection: { text: string; startLine: number; endLine: number; byteOffset: number; byteCount: number } | null) => void;
   /// 是否是 Artifact 文件
   isArtifact?: boolean;
-  /// 打开 Artifact Trace 抽屉
+  /// 打开 Artifact Trace 抽屉（仅用于工具栏按钮）
   onOpenTrace?: (path: string) => void;
   /// Callback when tab is closed (sync selectedFilePath)
   onTabClose?: (closedFilePath: string, newActiveFilePath: string | null) => void;

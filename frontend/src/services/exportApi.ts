@@ -1,0 +1,25 @@
+//! Export Prompt API endpoint
+
+import { getWsClient } from './ws';
+import type { WsMessage } from './ws';
+import type { RunStartContext } from './runApi';
+
+export interface ExportPromptParams {
+  task_id: string;
+  agent_id?: string;
+  context?: RunStartContext;
+  history_limit?: number;
+}
+
+export interface ExportPromptResult {
+  markdown: string;
+  bytes: number;
+}
+
+export async function tasksExportPrompt(params: ExportPromptParams): Promise<ExportPromptResult> {
+  const response: WsMessage = await getWsClient().send('tasks.export_prompt', params);
+  if (response.payload && typeof response.payload === 'object') {
+    return response.payload as ExportPromptResult;
+  }
+  throw new Error('Invalid response');
+}

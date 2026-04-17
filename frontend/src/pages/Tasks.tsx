@@ -17,6 +17,7 @@ import { connectWs } from '../services/ws';
 import type { Task, Agent } from '../services/api';
 import { useTaskChannelStore } from '../store/taskChannelStore';
 import { FolderIcon, Plus, RefreshCw, Loader2, Search, ChevronLeft, ChevronRight, Check, ChevronDown } from '../components/Icons';
+import NewTaskModal from '../components/NewTaskModal';
 
 /// Filter type
 type FilterType = 'all' | 'in_progress' | 'completed';
@@ -311,6 +312,9 @@ export default function TasksListPage() {
   const [filterDropdownOpen, setFilterDropdownOpen] = useState(false);
   const filterDropdownRef = useRef<HTMLDivElement>(null);
 
+  // Modal state
+  const [newTaskModalVisible, setNewTaskModalVisible] = useState(false);
+
   // Dynamic pageSize based on container height
   const containerRef = useRef<HTMLDivElement>(null);
   const [pageSize, setPageSize] = useState(8); // Default fallback
@@ -440,20 +444,17 @@ export default function TasksListPage() {
     }
   }
 
-  // Create new task
-  async function handleCreateTask() {
-    const title = prompt(t('tasks.enterTaskName'));
-    if (!title?.trim()) return;
+  // Create new task - open modal
+  function handleCreateTask() {
+    setNewTaskModalVisible(true);
+  }
 
-    try {
-      const newTask = await tasksCreate(title.trim());
-      setTasks(prev => [newTask, ...prev]);
-      // Navigate to the new task detail page
-      navigate(`/tasks/${newTask.id}`);
-    } catch (e) {
-      console.error('Failed to create task:', e);
-      alert(t('tasks.createFailed'));
-    }
+  // Handle task creation from modal
+  async function handleCreateTaskSubmit(title: string, templateId?: string, description?: string) {
+    const newTask = await tasksCreate(title, templateId, description);
+    setTasks(prev => [newTask, ...prev]);
+    // Navigate to the new task detail page
+    navigate(`/tasks/${newTask.id}`);
   }
 
   // Handle mark status
@@ -787,6 +788,13 @@ export default function TasksListPage() {
       />
         </div>
       )}
+
+      {/* New Task Modal */}
+      <NewTaskModal
+        visible={newTaskModalVisible}
+        onClose={() => setNewTaskModalVisible(false)}
+        onSubmit={handleCreateTaskSubmit}
+      />
     </div>
   );
 }

@@ -1,11 +1,12 @@
 //! Multi-Tab Editor Component
 //!
 //! Combined multi-tab file editor with TabBar, EditorArea, Preview, StatusBar
+//! Version history: unified panel for viewing and comparing versions
 
 import { useState, useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Spin, message } from 'antd';
-import { EditOutlined, EyeOutlined, SaveOutlined } from '@ant-design/icons';
+import { Button, Spin, message, Modal } from 'antd';
+import { EditOutlined, EyeOutlined, SaveOutlined, ExclamationCircleOutlined, HistoryOutlined, BranchesOutlined } from '@ant-design/icons';
 import { useEditorStore, FileType } from '../../store/editorStore';
 import { TabBar, EditorArea, MarkdownPreview, EditorStatusBar, EmptyState } from './index';
 import { fileRead, fileWrite } from '../../services/api';
@@ -46,6 +47,8 @@ export default function MultiTabEditor({
     loadContent,
     markSaved,
     getActiveTab,
+    convertVersionTabToNormal,
+    openVersionHistoryTab,
   } = useEditorStore();
 
   //! Preview mode for markdown files
@@ -90,16 +93,40 @@ export default function MultiTabEditor({
     const content = contents[fileId];
     if (!tab || !content) return;
 
-    try {
-      await fileWrite(taskId, tab.filePath, content);
-      markSaved(fileId);
-      message.success(t('editor.fileSaved'));
-      onFileSaved?.();
-    } catch (e) {
-      console.error('Failed to save file:', e);
-      message.error(t('editor.saveFileFailed'));
+    // If it's a version view, show confirmation
+    if (tab.isVersionView) {
+      Modal.confirm({
+        title: '保存历史版本',
+        icon: <ExclamationCircleOutlined />,
+        content: `保存将覆盖当前磁盘版本 "${tab.filePath}"，确定继续？`,
+        okText: '确定保存',
+        cancelText: '取消',
+        onOk: async () => {
+          try {
+            await fileWrite(taskId, tab.filePath, content);
+            // Convert version tab to normal file tab
+            convertVersionTabToNormal(fileId);
+            message.success(t('editor.fileSaved'));
+            onFileSaved?.();
+          } catch (e) {
+            console.error('Failed to save file:', e);
+            message.error(t('editor.saveFileFailed'));
+          }
+        },
+      });
+    } else {
+      // Normal save
+      try {
+        await fileWrite(taskId, tab.filePath, content);
+        markSaved(fileId);
+        message.success(t('editor.fileSaved'));
+        onFileSaved?.();
+      } catch (e) {
+        console.error('Failed to save file:', e);
+        message.error(t('editor.saveFileFailed'));
+      }
     }
-  }, [taskId, tabs, contents, markSaved, onFileSaved, t]);
+  }, [taskId, tabs, contents, markSaved, onFileSaved, t, convertVersionTabToNormal]);
 
   //! Handle reload
   const handleReload = useCallback(async (fileId: string) => {
@@ -172,7 +199,7 @@ export default function MultiTabEditor({
   }
 
   //! Content for display
-  const content = activeTabId ? contents[activeTabId] || '' : '';
+  const displayContent = activeTabId ? contents[activeTabId] || '' : '';
 
   return (
     <div className="multi-tab-editor">
@@ -184,22 +211,26 @@ export default function MultiTabEditor({
         <div className="editor-toolbar">
           {/* Left: File info */}
           <div className="toolbar-left">
-            <span className="toolbar-file-name">{activeTab.fileName}</span>
-            {isArtifact && activeTabId === activeTab.fileId && onOpenTrace && (
+            <span className="toolbar-file-name">
+              {activeTab.fileName}
+            </span>
+          </div>
+
+          {/* Right: Actions */}
+          <div className="toolbar-right">
+            {/* View Trace button */}
+            {isArtifact && !activeTab.isVersionView && onOpenTrace && (
               <Button
                 size="small"
-                type="link"
+                icon={<BranchesOutlined />}
                 onClick={() => onOpenTrace(activeTab.filePath)}
               >
                 {t('editor.viewTrace')}
               </Button>
             )}
-          </div>
 
-          {/* Right: Actions */}
-          <div className="toolbar-right">
-            {/* Markdown preview toggle */}
-            {activeTab.fileType === FileType.Markdown && (
+            {/* Markdown preview toggle - hidden for version history tab */}
+            {activeTab.fileType === FileType.Markdown && !activeTab.isVersionHistoryTab && (
               <Button
                 size="small"
                 icon={previewMode === 'preview' ? <EditOutlined /> : <EyeOutlined />}
@@ -209,16 +240,29 @@ export default function MultiTabEditor({
               </Button>
             )}
 
-            {/* Save button */}
-            <Button
-              size="small"
-              type="primary"
-              icon={<SaveOutlined />}
-              disabled={!activeTab.isUnsaved}
-              onClick={() => handleSaveFile(activeTab.fileId)}
-            >
-              {t('editor.save')}
-            </Button>
+            {/* Version history button - opens version history tab */}
+            {!activeTab.isVersionView && !activeTab.isDiffTab && !activeTab.isVersionHistoryTab && (
+              <Button
+                size="small"
+                icon={<HistoryOutlined />}
+                onClick={() => openVersionHistoryTab(activeTab.filePath, activeTab.fileName, activeTab.fileType)}
+              >
+                版本历史
+              </Button>
+            )}
+
+            {/* Save button - hidden for version history tab (has its own save button) */}
+            {!activeTab.isVersionHistoryTab && (
+              <Button
+                size="small"
+                type="primary"
+                icon={<SaveOutlined />}
+                disabled={!activeTab.isUnsaved}
+                onClick={() => handleSaveFile(activeTab.fileId)}
+              >
+                {t('editor.save')}
+              </Button>
+            )}
 
             {/* Expand button */}
             {onExpand && (
@@ -233,14 +277,14 @@ export default function MultiTabEditor({
       {/* Editor Area */}
       <div className="editor-content">
         {previewMode === 'preview' && activeTab?.fileType === FileType.Markdown ? (
-          <MarkdownPreview content={content} />
+          <MarkdownPreview content={displayContent} />
         ) : previewMode === 'split' && activeTab?.fileType === FileType.Markdown ? (
           <div className="split-view">
             <div className="split-editor">
               <EditorArea onSave={handleSaveFile} onLoad={handleLoadContent} onSelectionChange={onSelectionChange} />
             </div>
             <div className="split-preview">
-              <MarkdownPreview content={content} />
+              <MarkdownPreview content={displayContent} />
             </div>
           </div>
         ) : (

@@ -16,7 +16,8 @@ export interface RunFeedCard {
 
   // 触发信息
   triggerType: TriggerType;
-  triggerContent: string;  // 请求内容（truncate 到 ~100 字符）
+  triggerContent: string;  // 请求内容（truncate 到 ~100 字符用于显示）
+  originalPrompt?: string; // 原始完整 user message（用于复制）
   sourceAgentId?: string;  // agent_request 来源智能体
   sourceAgentName?: string;
   sourceAgentAvatar?: string;

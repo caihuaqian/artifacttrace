@@ -1,0 +1,277 @@
+//! Run API endpoints
+
+import { getWsClient } from './ws';
+import type { WsMessage, MessageHandler } from './ws';
+import type { QueueItem } from './taskApi';
+
+export interface Run {
+  id: string;
+  task_id: string;
+  agent_id: string;
+  status: string;
+  started_at?: string;
+  completed_at?: string;
+}
+
+//! RunStartContext - unified context for runs.start, runs.estimate, tasks.export_prompt
+export interface RunStartContext {
+  selection?: {
+    text: string;
+    start_line: number;
+    end_line: number;
+    byte_offset: number;
+    byte_count: number;
+  };
+  expanded_dirs?: string[];
+  tab_attention?: {
+    tabs: Array<{
+      path: string;
+      focus_time_ms: number;
+      last_activated_at: number; //! Active tab = 0
+      was_edited: boolean;
+    }>;
+    recent_closed?: Array<{
+      path: string;
+      closed_at: number;
+      was_edited: boolean;
+    }>;
+  };
+}
+
+export async function runsList(taskId?: string): Promise<Run[]> {
+  const payload = taskId ? { task_id: taskId } : {};
+  const response: WsMessage = await getWsClient().send('runs.list', payload);
+  if (response.payload && typeof response.payload === 'object') {
+    const p = response.payload as { runs: Run[] };
+    return p.runs || [];
+  }
+  return [];
+}
+
+export async function runsStart(params: {
+  run_id?: string;
+  task_id?: string;
+  agent_id?: string;
+  mode?: 'task' | 'agent';
+  history_mode?: 'one_on_one' | 'workgroup';
+  inputs?: unknown;
+  context?: RunStartContext;
+}): Promise<{ run_id: string; status: string; output?: string; error?: string; message?: string }> {
+  const response: WsMessage = await getWsClient().send('runs.start', params);
+  if (response.payload && typeof response.payload === 'object') {
+    return response.payload as { run_id: string; status: string; output?: string; error?: string; message?: string };
+  }
+  throw new Error('Invalid response');
+}
+
+//! Run Detail
+export interface RunDetail {
+  id: string;
+  status: string;
+  created_at?: string;
+  completed_at?: string;
+  events?: TraceEvent[];
+}
+
+export interface RunsHistoryParams {
+  task_id?: string;
+  agent_id?: string;
+  offset?: number;
+  count?: number;
+}
+
+export interface RunsHistoryResponse {
+  runs: RunDetail[];
+  total: number;
+  offset: number;
+  count: number;
+}
+
+export async function runsHistory(params: RunsHistoryParams): Promise<RunsHistoryResponse> {
+  const response: WsMessage = await getWsClient().send('runs.history', params);
+  if (response.payload && typeof response.payload === 'object') {
+    return response.payload as RunsHistoryResponse;
+  }
+  return { runs: [], total: 0, offset: 0, count: 20 };
+}
+
+//! TraceEvent types
+export interface TraceEvent {
+  event_id: string;
+  event_type: TraceEventType;
+  timestamp: number;
+  run_id: string;
+  step_id?: string;
+  agent_id?: string;
+  task_id?: string;
+  content?: string;
+  tool_calls?: ToolCallInfo[];
+  tail?: DpmlTail;
+  head?: DpmlHead;
+  tool_call_id?: string;
+  model_call_id?: string;
+}
+
+export type TraceEventType =
+  | 'run_started'
+  | 'run_completed'
+  | 'run_failed'
+  | 'run_cancelled'
+  | 'run_queued'
+  | 'run_dequeued'
+  | 'compact_started'
+  | 'compact_completed'
+  | 'compact_failed'
+  | 'model_call_started'
+  | 'model_call_completed'
+  | 'model_call_failed'
+  | 'tool_call_started'
+  | 'tool_call_completed'
+  | 'tool_call_failed'
+  | 'model_call_chunk'
+  | 'tool_call_chunk'
+  | 'file_changed';
+
+export interface ToolCallInfo {
+  id: string;
+  name: string;
+  arguments: unknown;
+}
+
+export interface DpmlTail {
+  inputs?: DpmlDataRef[];
+  algorithm: AlgorithmRef;
+  configuration?: Record<string, unknown>;
+}
+
+export interface DpmlHead {
+  outputs?: DpmlDataRef[];
+  side_effects?: SideEffect[];
+  status: ExecutionStatus;
+  error?: string;
+  duration_ms?: number;
+  token_usage?: { input: number; output: number };
+}
+
+export interface DpmlDataRef {
+  data_type: string;
+  data_id: string;
+  ref_type: string;
+  content?: string;
+}
+
+export interface AlgorithmRef {
+  algo_type: string;
+  algo_id: string;
+}
+
+export interface SideEffect {
+  effect_type: string;
+  affected_data: DpmlDataRef;
+}
+
+export type ExecutionStatus = 'success' | 'failed' | 'partial_success' | 'awaiting_confirmation' | 'cancelled';
+
+//! Subscribe to run events
+export interface TraceSubscribeResult {
+  subscribed: boolean;
+  run_id?: string;
+  history_count?: number;
+  message?: string;
+}
+
+export async function runsSubscribe(taskId: string, agentId: string): Promise<TraceSubscribeResult> {
+  const response: WsMessage = await getWsClient().send('runs.subscribe', {
+    task_id: taskId,
+    agent_id: agentId,
+  });
+  if (response.payload && typeof response.payload === 'object') {
+    return response.payload as TraceSubscribeResult;
+  }
+  throw new Error('Invalid response');
+}
+
+export async function runsUnsubscribe(taskId: string, agentId: string): Promise<void> {
+  await getWsClient().send('runs.unsubscribe', {
+    task_id: taskId,
+    agent_id: agentId,
+  });
+}
+
+export function subscribeRunEvents(handler: MessageHandler): () => void {
+  // Compact 事件现在作为 TraceEvent (compact_started, compact_completed, compact_failed)
+  // 通过 'run.event' 通道发送
+  const unsub1 = getWsClient().subscribe('run.event', handler);
+  const unsub2 = getWsClient().subscribe('task.history_stats_updated', handler);
+  const unsub3 = getWsClient().subscribe('run.deleted', handler);
+  return () => {
+    unsub1();
+    unsub2();
+    unsub3();
+  };
+}
+
+export async function runsStop(runId: string): Promise<{ run_id: string; status: string; message?: string }> {
+  const response: WsMessage = await getWsClient().send('runs.stop', { run_id: runId });
+  if (response.payload && typeof response.payload === 'object') {
+    return response.payload as { run_id: string; status: string; message?: string };
+  }
+  throw new Error('Invalid response');
+}
+
+export async function runsDelete(runId: string): Promise<{ deleted: boolean; run_id: string }> {
+  const response: WsMessage = await getWsClient().send('runs.delete', { run_id: runId });
+  if (response.payload && typeof response.payload === 'object') {
+    return response.payload as { deleted: boolean; run_id: string };
+  }
+  throw new Error('Invalid response');
+}
+
+//! Queue operations
+export async function runsGetQueue(taskId: string, agentId?: string): Promise<QueueItem[]> {
+  const response: WsMessage = await getWsClient().send('runs.get_queue', {
+    task_id: taskId,
+    agent_id: agentId,
+  });
+  if (response.payload && typeof response.payload === 'object') {
+    const payload = response.payload as { queue: QueueItem[] };
+    return payload.queue || [];
+  }
+  throw new Error('Invalid response');
+}
+
+export async function runsCancelQueued(queueId: string): Promise<{ queue_id: string; cancelled: boolean }> {
+  const response: WsMessage = await getWsClient().send('runs.cancel_queued', { queue_id: queueId });
+  if (response.payload && typeof response.payload === 'object') {
+    return response.payload as { queue_id: string; cancelled: boolean };
+  }
+  throw new Error('Invalid response');
+}
+
+export async function runsClearQueue(taskId: string, agentId?: string): Promise<{ cleared_count: number }> {
+  const response: WsMessage = await getWsClient().send('runs.clear_queue', {
+    task_id: taskId,
+    agent_id: agentId,
+  });
+  if (response.payload && typeof response.payload === 'object') {
+    return response.payload as { cleared_count: number };
+  }
+  throw new Error('Invalid response');
+}
+
+//! Token stats
+export interface RunsTokenStatsResult {
+  task_id: string;
+  agent_id?: string;
+  input_tokens: number;
+  output_tokens: number;
+}
+
+export async function runsTokenStats(taskId: string, agentId?: string): Promise<RunsTokenStatsResult> {
+  const payload = agentId ? { task_id: taskId, agent_id: agentId } : { task_id: taskId };
+  const response: WsMessage = await getWsClient().send('runs.token_stats', payload);
+  if (response.payload && typeof response.payload === 'object') {
+    return response.payload as RunsTokenStatsResult;
+  }
+  throw new Error('Invalid response');
+}

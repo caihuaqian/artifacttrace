@@ -2,117 +2,49 @@
 //!
 //! Zustand store for multi-tab file editor state management
 //! Each task has its own isolated state stored in localStorage
+//! Integrates with TabAttentionStore for Layer 6 file selection
 
 import { create } from 'zustand';
 import { message } from 'antd';
+import { useTabAttentionStore } from './tabAttentionStore';
 
-//! File type classification
-export const FileType = {
-  Markdown: 'markdown',
-  Yaml: 'yaml',
-  Json: 'json',
-  Code: 'code',
-  Text: 'text',
-  Binary: 'binary',
-} as const;
+//! Re-export types from editor module
+export {
+  FileType,
+  type Tab,
+  type DiffInfo,
+  type VersionInfo,
+  type VersionHistoryInfo,
+  type SavedTab,
+  type FileInfo,
+} from './editor/types';
 
-export type FileType = typeof FileType[keyof typeof FileType];
+//! Re-export localStorage helpers
+export {
+  loadTabsFromStorage,
+  saveTabsToStorage,
+  updateScrollCacheEntry,
+  getScrollCacheEntry,
+  detectFileType,
+} from './editor/localStorage';
 
-//! LocalStorage key prefix for task-specific editor state
-const STORAGE_KEY_PREFIX = 'artifacttrace_editor_tabs_';
-
-//! Get localStorage key for a task
-function getStorageKey(taskId: string): string {
-  return STORAGE_KEY_PREFIX + taskId;
-}
-
-//! Saved tab data for localStorage
-interface SavedTab {
-  fileId: string;
-  fileName: string;
-  filePath: string;
-  fileType: FileType;
-}
-
-//! Load tabs from localStorage for a specific task
-function loadTabsFromStorage(taskId: string): SavedTab[] {
-  try {
-    const key = getStorageKey(taskId);
-    const data = localStorage.getItem(key);
-    if (data) {
-      return JSON.parse(data);
-    }
-  } catch (e) {
-    console.error('Failed to load tabs from localStorage:', e);
-  }
-  return [];
-}
-
-//! Save tabs to localStorage for a specific task
-function saveTabsToStorage(taskId: string, tabs: SavedTab[]): void {
-  try {
-    const key = getStorageKey(taskId);
-    localStorage.setItem(key, JSON.stringify(tabs));
-  } catch (e) {
-    console.error('Failed to save tabs to localStorage:', e);
-  }
-}
+//! Import for internal use
+import { FileType } from './editor/types';
+import type { Tab, SavedTab, FileInfo, FileType as FileTypeType } from './editor/types';
+import { loadTabsFromStorage, saveTabsToStorage, detectFileType } from './editor/localStorage';
 
 //! Clear tabs from localStorage for a specific task
 function clearTabsFromStorage(taskId: string): void {
   try {
-    const key = getStorageKey(taskId);
+    const key = 'artifacttrace_editor_tabs_' + taskId;
     localStorage.removeItem(key);
   } catch (e) {
     console.error('Failed to clear tabs from localStorage:', e);
   }
 }
 
-//! File type detection from extension
-export function detectFileType(fileName: string): FileType {
-  const ext = fileName.split('.').pop()?.toLowerCase() || '';
-
-  switch (ext) {
-    case 'md':
-      return FileType.Markdown;
-    case 'yaml':
-    case 'yml':
-      return FileType.Yaml;
-    case 'json':
-      return FileType.Json;
-    case 'rs':
-    case 'ts':
-    case 'tsx':
-    case 'js':
-    case 'jsx':
-    case 'py':
-    case 'go':
-    case 'java':
-    case 'c':
-    case 'cpp':
-    case 'h':
-    case 'hpp':
-      return FileType.Code;
-    case 'txt':
-    case '':
-      return FileType.Text;
-    case 'png':
-    case 'jpg':
-    case 'jpeg':
-    case 'gif':
-    case 'svg':
-    case 'pdf':
-    case 'zip':
-    case 'tar':
-    case 'gz':
-      return FileType.Binary;
-    default:
-      return FileType.Text;
-  }
-}
-
 //! Monaco language mapping
-export function getMonacoLanguage(fileType: FileType, fileName: string): string {
+export function getMonacoLanguage(fileType: FileTypeType, fileName: string): string {
   const ext = fileName.split('.').pop()?.toLowerCase() || '';
 
   switch (fileType) {
@@ -123,7 +55,6 @@ export function getMonacoLanguage(fileType: FileType, fileName: string): string 
     case FileType.Json:
       return 'json';
     case FileType.Code:
-      // Specific language mapping
       const langMap: Record<string, string> = {
         'rs': 'rust',
         'ts': 'typescript',
@@ -144,99 +75,76 @@ export function getMonacoLanguage(fileType: FileType, fileName: string): string 
   }
 }
 
-//! Tab interface
-export interface Tab {
-  //! File unique identifier (relative path)
-  fileId: string;
-  //! Display name (e.g., "TODO.md")
-  fileName: string;
-  //! Full path relative to task directory
-  filePath: string;
-  //! File type classification
-  fileType: FileType;
-  //! Unsaved changes indicator
-  isUnsaved: boolean;
-  //! Active tab indicator
-  isActive: boolean;
-  //! Externally modified indicator
-  isExternallyModified: boolean;
-  //! Last loaded content timestamp
-  loadedAt: number;
-}
-
-//! File info from file tree
-export interface FileInfo {
-  name: string;
-  path: string;
-  isDirectory: boolean;
-}
-
-//! Editor store state
-interface EditorState {
-  //! Current task ID (for isolation)
+//! Editor store state interface (combined state + actions)
+interface EditorStoreState {
   currentTaskId: string | null;
-  //! All opened tabs
   tabs: Tab[];
-  //! Currently active tab ID
   activeTabId: string | null;
-  //! File contents cache (fileId -> content)
   contents: Record<string, string>;
-  //! Original contents for comparison (fileId -> original)
   originals: Record<string, string>;
-  //! Loading state
   isLoading: boolean;
+}
 
-  //! Initialize/switch to a task (load tabs from localStorage)
+//! Editor store actions interface
+interface EditorStoreActions {
+  //! Initialize/switch to a task
   initTask: (taskId: string) => void;
-
   //! Clear current task state
   clearTask: () => void;
-
   //! Open a file as new tab
   openFile: (file: FileInfo, initialContent?: string) => void;
-
+  //! Open a historical version as new tab
+  openVersion: (filePath: string, runId: string, versionMessage: string, timestampStr: string, content: string) => void;
+  //! Open a diff comparison tab
+  openDiffTab: (filePath: string, fileName: string, fileType: FileType, originalRunId: string, modifiedRunId: string, originalLabel: string, modifiedLabel: string, originalContent: string, modifiedContent: string) => void;
+  //! Open a version history tab
+  openVersionHistoryTab: (filePath: string, fileName: string, fileType: FileType) => void;
   //! Close a tab
   closeTab: (fileId: string) => void;
-
+  //! Close all tabs for a file path except the specified one
+  closeTabsByFilePath: (filePath: string, exceptFileId: string) => void;
+  //! Convert a version tab to normal file tab
+  convertVersionTabToNormal: (versionFileId: string) => void;
+  //! Convert version history tab to normal file tab
+  convertVersionHistoryTabToNormal: (fileId: string) => void;
+  //! Swap diff tab
+  swapDiffTab: (diffFileId: string) => void;
+  //! Update version history tab content
+  updateVersionHistoryTab: (fileId: string, originalRunId: string, modifiedRunId: string | null, originalContent: string, modifiedContent?: string) => void;
   //! Set active tab
   setActiveTab: (fileId: string) => void;
-
   //! Update content for a tab
   updateContent: (fileId: string, content: string) => void;
-
+  //! Update scroll position for a tab
+  updateScrollPosition: (fileId: string, firstVisibleLine: number) => void;
+  //! Get scroll position for a tab
+  getScrollPosition: (fileId: string) => number | undefined;
   //! Set loading state
   setLoading: (loading: boolean) => void;
-
   //! Load content from external source
   loadContent: (fileId: string, content: string) => void;
-
   //! Mark tab as saved
   markSaved: (fileId: string) => void;
-
   //! Mark tab as externally modified
   markExternallyModified: (fileId: string) => void;
-
   //! Clear external modification flag
   clearExternalModification: (fileId: string) => void;
-
   //! Reload tab content
   reloadTab: (fileId: string, content: string) => void;
-
   //! Close all tabs
   closeAllTabs: () => void;
-
   //! Close other tabs
   closeOtherTabs: (fileId: string) => void;
-
   //! Get active tab
   getActiveTab: () => Tab | null;
-
   //! Check if has unsaved tabs
   hasUnsavedTabs: () => boolean;
-
   //! Get unsaved tabs
   getUnsavedTabs: () => Tab[];
 }
+
+//! Editor store full interface
+type EditorState = EditorStoreState & EditorStoreActions;
 
 //! Create editor store
 export const useEditorStore = create<EditorState>((set, get) => ({
@@ -264,6 +172,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         fileName: t.fileName,
         filePath: t.filePath,
         fileType: t.fileType,
+        scrollPosition: t.scrollPosition,
       }));
       saveTabsToStorage(currentTaskId, savedTabs);
     }
@@ -285,6 +194,19 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       contents: {},
       originals: {},
     });
+
+    // Clear tab attention when switching tasks
+    useTabAttentionStore.getState().clearAll();
+
+    // Re-add saved tabs to tab attention (restore from localStorage)
+    // Open tabs in reverse order so the last one (active) is added last
+    for (let i = newTabs.length - 1; i >= 0; i--) {
+      useTabAttentionStore.getState().openTab(newTabs[i].filePath);
+    }
+    // Activate the last tab (which should be the active one)
+    if (newTabs.length > 0) {
+      useTabAttentionStore.getState().activateTab(newTabs[newTabs.length - 1].filePath);
+    }
   },
 
   //! Clear current task state
@@ -298,6 +220,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         fileName: t.fileName,
         filePath: t.filePath,
         fileType: t.fileType,
+        scrollPosition: t.scrollPosition,
       }));
       saveTabsToStorage(currentTaskId, savedTabs);
     }
@@ -356,6 +279,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           isActive: t.fileId === fileId,
         })),
       });
+      // Update tab attention (activate existing tab)
+      useTabAttentionStore.getState().activateTab(file.path);
       // Save to localStorage
       if (currentTaskId) {
         const savedTabs: SavedTab[] = tabs.map(t => ({
@@ -391,6 +316,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     };
 
     const newTabs = [...tabs.map(t => ({ ...t, isActive: false })), newTab];
+    // Update tab attention (open new tab)
+    useTabAttentionStore.getState().openTab(file.path);
 
     // Set content if initialContent provided
     if (hasInitialContent) {
@@ -414,9 +341,207 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         fileName: t.fileName,
         filePath: t.filePath,
         fileType: t.fileType,
+        scrollPosition: t.scrollPosition,
       }));
       saveTabsToStorage(currentTaskId, savedTabs);
     }
+  },
+
+  //! Open a historical version as new tab
+  openVersion: (filePath: string, runId: string, versionMessage: string, timestampStr: string, content: string) => {
+    const { tabs, contents, originals } = get();
+
+    // Create unique fileId for version tab (different from regular file)
+    const versionFileId = `${filePath}@${runId}`;
+    const fileName = filePath.split('/').pop() || filePath;
+
+    // Build display name: "filename (手动保存 2026-04-16 00:26:43)"
+    const displayName = `${fileName} (${versionMessage} ${timestampStr})`;
+
+    // Detect file type
+    const fileType = detectFileType(fileName);
+
+    // Check if version tab already exists
+    const existingTab = tabs.find(t => t.fileId === versionFileId);
+    if (existingTab) {
+      // Just activate existing tab
+      set({
+        activeTabId: versionFileId,
+        tabs: tabs.map(t => ({
+          ...t,
+          isActive: t.fileId === versionFileId,
+        })),
+        contents: { ...contents, [versionFileId]: content },
+      });
+      return;
+    }
+
+    // Create new version tab
+    const newTab: Tab = {
+      fileId: versionFileId,
+      fileName: displayName,
+      filePath: filePath,  // Keep original path for saving
+      fileType,
+      isUnsaved: false,
+      isActive: true,
+      isExternallyModified: false,
+      loadedAt: Date.now(),
+      versionRunId: runId,
+      versionMessage,
+      isVersionView: true,
+    };
+
+    const newTabs = [...tabs.map(t => ({ ...t, isActive: false })), newTab];
+
+    set({
+      tabs: newTabs,
+      activeTabId: versionFileId,
+      contents: { ...contents, [versionFileId]: content },
+      originals: { ...originals, [versionFileId]: content },
+    });
+  },
+
+  //! Open a diff comparison tab
+  openDiffTab: (filePath: string, fileName: string, fileType: FileType, originalRunId: string, modifiedRunId: string, originalLabel: string, modifiedLabel: string, originalContent: string, modifiedContent: string) => {
+    const { tabs, contents, originals } = get();
+
+    // Create unique fileId for diff tab
+    const diffFileId = `diff:${filePath}:${originalRunId}:${modifiedRunId}`;
+
+    // Build display name: "filename (对比)"
+    const displayName = `${fileName} (对比)`;
+
+    // Check if diff tab already exists (same comparison)
+    const existingTab = tabs.find(t => t.fileId === diffFileId);
+    if (existingTab) {
+      // Just activate existing tab
+      set({
+        activeTabId: diffFileId,
+        tabs: tabs.map(t => ({
+          ...t,
+          isActive: t.fileId === diffFileId,
+        })),
+      });
+      return;
+    }
+
+    // Create new diff tab
+    const newTab: Tab = {
+      fileId: diffFileId,
+      fileName: displayName,
+      filePath: filePath,
+      fileType,
+      isUnsaved: false,
+      isActive: true,
+      isExternallyModified: false,
+      loadedAt: Date.now(),
+      isDiffTab: true,
+      diffInfo: {
+        originalRunId,
+        modifiedRunId,
+        originalLabel,
+        modifiedLabel,
+      },
+    };
+
+    const newTabs = [...tabs.map(t => ({ ...t, isActive: false })), newTab];
+
+    // Store both contents with special keys
+    const newContents = {
+      ...contents,
+      [diffFileId + ':original']: originalContent,
+      [diffFileId + ':modified']: modifiedContent,
+    };
+
+    set({
+      tabs: newTabs,
+      activeTabId: diffFileId,
+      contents: newContents,
+      originals: { ...originals, [diffFileId]: '' }, // Diff tabs don't need originals
+    });
+  },
+
+  //! Open a version history tab (with version/diff select)
+  openVersionHistoryTab: (filePath: string, fileName: string, fileType: FileType) => {
+    const { tabs, contents, originals } = get();
+
+    // Create unique fileId for version history tab
+    const versionHistoryFileId = `version-history:${filePath}`;
+
+    // Build display name: "filename (版本历史)"
+    const displayName = `${fileName} (版本历史)`;
+
+    // Check if version history tab already exists
+    const existingTab = tabs.find(t => t.fileId === versionHistoryFileId);
+    if (existingTab) {
+      // Just activate existing tab
+      set({
+        activeTabId: versionHistoryFileId,
+        tabs: tabs.map(t => ({
+          ...t,
+          isActive: t.fileId === versionHistoryFileId,
+        })),
+      });
+      return;
+    }
+
+    // Create new version history tab (will load content later)
+    const newTab: Tab = {
+      fileId: versionHistoryFileId,
+      fileName: displayName,
+      filePath: filePath,
+      fileType,
+      isUnsaved: false,
+      isActive: true,
+      isExternallyModified: false,
+      loadedAt: Date.now(),
+      isVersionHistoryTab: true,
+    };
+
+    const newTabs = [...tabs.map(t => ({ ...t, isActive: false })), newTab];
+
+    set({
+      tabs: newTabs,
+      activeTabId: versionHistoryFileId,
+      contents: { ...contents },
+      originals: { ...originals },
+    });
+  },
+
+  //! Update version history tab content
+  updateVersionHistoryTab: (fileId: string, originalRunId: string, modifiedRunId: string | null, originalContent: string, modifiedContent?: string) => {
+    const { tabs, contents } = get();
+
+    const newContents = { ...contents };
+    newContents[fileId + ':original'] = originalContent;
+
+    if (modifiedRunId && modifiedContent) {
+      newContents[fileId + ':modified'] = modifiedContent;
+    } else {
+      // If no modified, clear modified content
+      delete newContents[fileId + ':modified'];
+    }
+
+    // Update tab with version info
+    const newTabs = tabs.map(t => {
+      if (t.fileId === fileId && t.isVersionHistoryTab) {
+        return {
+          ...t,
+          diffInfo: modifiedRunId ? {
+            originalRunId,
+            modifiedRunId,
+            originalLabel: '',
+            modifiedLabel: '',
+          } : undefined,
+        };
+      }
+      return t;
+    });
+
+    set({
+      tabs: newTabs,
+      contents: newContents,
+    });
   },
 
   //! Close a tab
@@ -474,6 +599,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         fileName: t.fileName,
         filePath: t.filePath,
         fileType: t.fileType,
+        scrollPosition: t.scrollPosition,
       }));
       // Move active tab to end
       if (newActiveTabId) {
@@ -485,6 +611,219 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       }
       saveTabsToStorage(currentTaskId, savedTabs);
     }
+
+    // Update tab attention (close tab)
+    useTabAttentionStore.getState().closeTab(tabToClose.filePath);
+  },
+
+  //! Close all tabs for a file path except the specified one
+  closeTabsByFilePath: (filePath: string, exceptFileId: string) => {
+    const { tabs, contents, originals, currentTaskId } = get();
+
+    // Find all tabs with the same filePath except the specified one
+    const tabsToClose = tabs.filter(t => t.filePath === filePath && t.fileId !== exceptFileId);
+
+    if (tabsToClose.length === 0) return;
+
+    // Remove those tabs
+    const newTabs = tabs.filter(t => t.filePath !== filePath || t.fileId === exceptFileId);
+
+    // Clean up contents
+    const newContents = { ...contents };
+    const newOriginals = { ...originals };
+    tabsToClose.forEach(t => {
+      delete newContents[t.fileId];
+      delete newOriginals[t.fileId];
+    });
+
+    // Active tab should stay the same (the exceptFileId)
+    set({
+      tabs: newTabs.map(t => ({
+        ...t,
+        isActive: t.fileId === exceptFileId,
+      })),
+      activeTabId: exceptFileId,
+      contents: newContents,
+      originals: newOriginals,
+    });
+
+    // Save to localStorage
+    if (currentTaskId) {
+      const savedTabs: SavedTab[] = newTabs.map(t => ({
+        fileId: t.fileId,
+        fileName: t.fileName,
+        filePath: t.filePath,
+        fileType: t.fileType,
+        scrollPosition: t.scrollPosition,
+      }));
+      saveTabsToStorage(currentTaskId, savedTabs);
+    }
+  },
+
+  //! Convert a version tab to normal file tab (after saving)
+  convertVersionTabToNormal: (versionFileId: string) => {
+    const { tabs, contents, originals, currentTaskId } = get();
+
+    const versionTab = tabs.find(t => t.fileId === versionFileId);
+    if (!versionTab || !versionTab.isVersionView) return;
+
+    const filePath = versionTab.filePath;
+    const content = contents[versionFileId] || '';
+
+    // Get normal file name (without version suffix)
+    const fileName = filePath.split('/').pop() || filePath;
+    const fileType = versionTab.fileType;
+
+    // Create new normal tab
+    const newTab: Tab = {
+      fileId: filePath,  // Use normal fileId (filePath)
+      fileName,
+      filePath,
+      fileType,
+      isUnsaved: false,
+      isActive: true,
+      isExternallyModified: false,
+      loadedAt: Date.now(),
+      isVersionView: false,
+    };
+
+    // Remove version tab and add normal tab
+    const newTabs = tabs
+      .filter(t => t.fileId !== versionFileId && t.filePath !== filePath)  // Remove version tab and other tabs for same file
+      .map(t => ({ ...t, isActive: false }));
+    newTabs.push(newTab);
+
+    // Clean up old contents and add new
+    const newContents = { ...contents };
+    delete newContents[versionFileId];
+    newContents[filePath] = content;
+
+    const newOriginals = { ...originals };
+    delete newOriginals[versionFileId];
+    newOriginals[filePath] = content;
+
+    set({
+      tabs: newTabs,
+      activeTabId: filePath,
+      contents: newContents,
+      originals: newOriginals,
+    });
+
+    // Save to localStorage
+    if (currentTaskId) {
+      const savedTabs: SavedTab[] = newTabs.map(t => ({
+        fileId: t.fileId,
+        fileName: t.fileName,
+        filePath: t.filePath,
+        fileType: t.fileType,
+        scrollPosition: t.scrollPosition,
+      }));
+      saveTabsToStorage(currentTaskId, savedTabs);
+    }
+  },
+
+  //! Convert version history tab to normal file tab (after saving)
+  convertVersionHistoryTabToNormal: (fileId: string) => {
+    const { tabs, contents, originals, currentTaskId } = get();
+
+    const versionHistoryTab = tabs.find(t => t.fileId === fileId);
+    if (!versionHistoryTab || !versionHistoryTab.isVersionHistoryTab) return;
+
+    const filePath = versionHistoryTab.filePath;
+    // Get content from ':original' key (left select content)
+    const content = contents[fileId + ':original'] || '';
+
+    // Get normal file name
+    const fileName = filePath.split('/').pop() || filePath;
+    const fileType = versionHistoryTab.fileType;
+
+    // Create new normal tab
+    const newTab: Tab = {
+      fileId: filePath,
+      fileName,
+      filePath,
+      fileType,
+      isUnsaved: false,
+      isActive: true,
+      isExternallyModified: false,
+      loadedAt: Date.now(),
+    };
+
+    // Remove version history tab and other tabs for same file
+    const newTabs = tabs
+      .filter(t => t.fileId !== fileId && t.filePath !== filePath)
+      .map(t => ({ ...t, isActive: false }));
+    newTabs.push(newTab);
+
+    // Clean up old contents and add new
+    const newContents = { ...contents };
+    delete newContents[fileId];
+    delete newContents[fileId + ':original'];
+    delete newContents[fileId + ':modified'];
+    newContents[filePath] = content;
+
+    const newOriginals = { ...originals };
+    delete newOriginals[fileId];
+    newOriginals[filePath] = content;
+
+    set({
+      tabs: newTabs,
+      activeTabId: filePath,
+      contents: newContents,
+      originals: newOriginals,
+    });
+
+    // Save to localStorage
+    if (currentTaskId) {
+      const savedTabs: SavedTab[] = newTabs.map(t => ({
+        fileId: t.fileId,
+        fileName: t.fileName,
+        filePath: t.filePath,
+        fileType: t.fileType,
+        scrollPosition: t.scrollPosition,
+      }));
+      saveTabsToStorage(currentTaskId, savedTabs);
+    }
+  },
+
+  //! Swap diff tab (swap original and modified)
+  swapDiffTab: (diffFileId: string) => {
+    const { tabs, contents } = get();
+
+    const diffTab = tabs.find(t => t.fileId === diffFileId);
+    if (!diffTab || !diffTab.isDiffTab || !diffTab.diffInfo) return;
+
+    // Swap diffInfo
+    const newDiffInfo = {
+      originalRunId: diffTab.diffInfo.modifiedRunId,
+      modifiedRunId: diffTab.diffInfo.originalRunId,
+      originalLabel: diffTab.diffInfo.modifiedLabel,
+      modifiedLabel: diffTab.diffInfo.originalLabel,
+    };
+
+    // Update tab
+    const newTabs = tabs.map(t =>
+      t.fileId === diffFileId
+        ? { ...t, diffInfo: newDiffInfo }
+        : t
+    );
+
+    // Swap contents
+    const originalKey = diffFileId + ':original';
+    const modifiedKey = diffFileId + ':modified';
+    const originalContent = contents[originalKey] || '';
+    const modifiedContent = contents[modifiedKey] || '';
+
+    const newContents = {
+      ...contents,
+      [originalKey]: modifiedContent,
+      [modifiedKey]: originalContent,
+    };
+
+    set({
+      tabs: newTabs,
+      contents: newContents,
+    });
   },
 
   //! Set active tab
@@ -495,6 +834,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       return;
     }
 
+    // Find the tab to get its filePath for tab attention
+    const activeTab = tabs.find(t => t.fileId === fileId);
+
     set({
       activeTabId: fileId,
       tabs: tabs.map(t => ({
@@ -503,6 +845,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       })),
     });
 
+    // Update tab attention (activate tab)
+    if (activeTab) {
+      useTabAttentionStore.getState().activateTab(activeTab.filePath);
+    }
+
     // Save to localStorage (move active tab to end)
     if (currentTaskId) {
       const savedTabs: SavedTab[] = tabs.map(t => ({
@@ -510,6 +857,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         fileName: t.fileName,
         filePath: t.filePath,
         fileType: t.fileType,
+        scrollPosition: t.scrollPosition,
       }));
       const activeIdx = savedTabs.findIndex(t => t.fileId === fileId);
       if (activeIdx >= 0) {
@@ -526,12 +874,37 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const original = originals[fileId] || '';
     const isUnsaved = content !== original;
 
+    // Find the tab to get its filePath for tab attention
+    const tab = tabs.find(t => t.fileId === fileId);
+
     set({
       contents: { ...contents, [fileId]: content },
       tabs: tabs.map(t =>
         t.fileId === fileId ? { ...t, isUnsaved } : t
       ),
     });
+
+    // Mark as edited in tab attention (if content changed)
+    if (tab && isUnsaved) {
+      useTabAttentionStore.getState().markEdited(tab.filePath);
+    }
+  },
+
+  //! Update scroll position for a tab
+  updateScrollPosition: (fileId: string, firstVisibleLine: number) => {
+    const { tabs } = get();
+    set({
+      tabs: tabs.map(t =>
+        t.fileId === fileId ? { ...t, scrollPosition: firstVisibleLine } : t
+      ),
+    });
+  },
+
+  //! Get scroll position for a tab
+  getScrollPosition: (fileId: string) => {
+    const { tabs } = get();
+    const tab = tabs.find(t => t.fileId === fileId);
+    return tab?.scrollPosition;
   },
 
   //! Set loading state

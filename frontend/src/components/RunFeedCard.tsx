@@ -8,7 +8,7 @@ import { App } from 'antd';
 import type { RunFeedCard } from '../types/runFeed';
 import { truncateText } from '../types/runFeed';
 import { runsStop, runsDelete } from '../services/api';
-import { Loader2, Check, XCircle, User, ArrowRightLeft, CornerDownLeft, ChevronDown, ChevronUp, Square, Trash2 } from './Icons';
+import { Loader2, Check, XCircle, User, ArrowRightLeft, CornerDownLeft, ChevronDown, ChevronUp, Square, Trash2, Copy } from './Icons';
 
 /// 状态图标组件
 function StatusIcon({ status }: { status: string }) {
@@ -143,6 +143,15 @@ export function RunFeedCardComponent({ card, onClick, onStop, onDelete }: RunFee
     });
   };
 
+  // Handle copy trigger content (copy original full prompt)
+  const handleCopy = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    // Copy original prompt if available, otherwise copy displayed content
+    const textToCopy = card.originalPrompt || card.triggerContent;
+    navigator.clipboard.writeText(textToCopy);
+    message.success(t('editor.copied'));
+  };
+
   return (
     <div
       onClick={onClick}
@@ -208,6 +217,25 @@ export function RunFeedCardComponent({ card, onClick, onStop, onDelete }: RunFee
         </span>
         {/* Action buttons */}
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 'var(--space-1)' }}>
+          {/* Copy button */}
+          <button
+            onClick={handleCopy}
+            title={t('editor.copyFileName')}
+            style={{
+              padding: '2px 6px',
+              fontSize: 'var(--text-caption2)',
+              color: 'var(--text-tertiary)',
+              background: 'transparent',
+              border: '1px solid var(--separator)',
+              borderRadius: 'var(--radius-sm)',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '2px',
+            }}
+          >
+            <Copy size={10} />
+          </button>
           {/* Stop button - only when running */}
           {card.status === 'running' && (
             <button

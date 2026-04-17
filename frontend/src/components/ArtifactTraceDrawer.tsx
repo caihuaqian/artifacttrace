@@ -1,19 +1,22 @@
 //! Artifact Trace 抽屉组件
 //!
 //! 以侧边抽屉形式展示 Artifact 的形成历程
+//! 复用 /trace 页面的 LayeredTraceGraph
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { runsHistory } from '../services/api';
-import {
-  filterEventsForArtifact,
-  formatTimelineTime,
-  getStepTypeText,
-  getStepTypeColor,
-  type ArtifactTraceData,
-  type TimelineItem,
-} from '../utils/artifactTrace';
-import { X, GitBranch, FileIcon, User, Loader2 } from './Icons';
+import { Layout, Typography, Tag, Empty, Spin, Divider, Segmented } from 'antd';
+import { ArrowLeftOutlined, FileOutlined, UserOutlined, RobotOutlined, ToolOutlined, ClockCircleOutlined, LeftOutlined, RightOutlined, ApartmentOutlined, ShareAltOutlined } from '@ant-design/icons';
+import { traceGetRelations, traceGetRunRelations, type TraceRelationsResponse, type RunRelationsResponse, type RunRecord } from '../services/api';
+import LayeredTraceGraph from '../components/LayeredTraceGraph';
+import BipartiteTraceGraph from '../components/BipartiteTraceGraph';
+import { RunProcessViewer } from '../components/RunProcessViewer';
+import { X, GitBranch, Loader2 } from './Icons';
+
+const { Sider, Content } = Layout;
+const { Title, Text } = Typography;
+
+type ViewMode = 'bipartite' | 'layered';
 
 interface ArtifactTraceDrawerProps {
   /// 是否显示
@@ -29,36 +32,27 @@ interface ArtifactTraceDrawerProps {
 export function ArtifactTraceDrawer({ visible, onClose, taskId, artifactPath }: ArtifactTraceDrawerProps) {
   const { t } = useTranslation();
   const [loading, setLoading] = useState(false);
-  const [data, setData] = useState<ArtifactTraceData | null>(null);
+  const [data, setData] = useState<TraceRelationsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selectedItem, setSelectedItem] = useState<TimelineItem | null>(null);
+  const [selectedRun, setSelectedRun] = useState<RunRecord | null>(null);
+  const [selectedDataId, setSelectedDataId] = useState<string | null>(null);
+  const [runRelations, setRunRelations] = useState<RunRelationsResponse | null>(null);
+  const [loadingRunRelations, setLoadingRunRelations] = useState(false);
+  const [viewMode, setViewMode] = useState<ViewMode>('layered');
 
-  // 加载 trace 数据
+  // Load trace data
   useEffect(() => {
-    if (!visible || !taskId || !artifactPath) return;
+    if (!visible || !artifactPath) return;
 
     setLoading(true);
     setError(null);
+    setData(null);
+    setSelectedRun(null);
+    setSelectedDataId(null);
 
-    runsHistory({ task_id: taskId, count: 50 })
-      .then((result) => {
-        // 将 runs.history 返回的数据转换为 TraceEventLike 数组
-        const allEvents: any[] = [];
-        for (const run of result.runs) {
-          if (run.events && Array.isArray(run.events)) {
-            for (const event of run.events) {
-              // 注入 run_id 和 agent_name
-              allEvents.push({
-                ...event,
-                run_id: run.id,
-              });
-            }
-          }
-        }
-
-        const traceData = filterEventsForArtifact(allEvents, artifactPath);
-        setData(traceData);
-      })
+    // Use file path as data_id
+    traceGetRelations(artifactPath, taskId)
+      .then(setData)
       .catch((e) => {
         console.error('Failed to load trace:', e);
         setError(t('trace.loadTraceFailed'));
@@ -66,19 +60,273 @@ export function ArtifactTraceDrawer({ visible, onClose, taskId, artifactPath }: 
       .finally(() => {
         setLoading(false);
       });
-  }, [visible, taskId, artifactPath, t]);
+  }, [visible, artifactPath, taskId, t]);
 
-  // 重置选中项
+  // Load run relations when a run is selected
   useEffect(() => {
-    if (!visible) {
-      setSelectedItem(null);
+    if (!selectedRun) {
+      setRunRelations(null);
+      return;
     }
-  }, [visible]);
+
+    setLoadingRunRelations(true);
+    traceGetRunRelations(selectedRun.run_id)
+      .then(setRunRelations)
+      .catch((err) => console.error('Failed to load run relations:', err))
+      .finally(() => setLoadingRunRelations(false));
+  }, [selectedRun]);
+
+  // Handle node click in graph
+  const handleNodeClick = useCallback((type: 'run' | 'data', record: RunRecord | null, clickedDataId?: string) => {
+    if (type === 'run' && record) {
+      setSelectedRun(record);
+      setSelectedDataId(null);
+    } else if (type === 'data' && clickedDataId) {
+      setSelectedDataId(clickedDataId);
+      setSelectedRun(null);
+    }
+  }, []);
+
+  // Get data type icon
+  const getDataTypeIcon = (dataType: string) => {
+    switch (dataType) {
+      case 'user_input': return <UserOutlined style={{ color: '#faad14' }} />;
+      case 'model_output': return <RobotOutlined style={{ color: '#722ed1' }} />;
+      case 'tool_output': return <ToolOutlined style={{ color: '#13c2c2' }} />;
+      default: return <FileOutlined style={{ color: '#52c41a' }} />;
+    }
+  };
+
+  // Render Run detail panel
+  const renderRunDetail = () => {
+    if (!selectedRun) return null;
+
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+        {/* Run basic info */}
+        <div style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0', flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+            <Tag color={selectedRun.status === 'completed' ? 'green' : selectedRun.status === 'failed' ? 'red' : 'orange'}>
+              {selectedRun.status}
+            </Tag>
+            <Text type="secondary" style={{ fontSize: 11 }}>
+              {selectedRun.agent_id || 'Unknown Agent'}
+            </Text>
+          </div>
+          <Text code style={{ fontSize: 10 }}>{selectedRun.run_id}</Text>
+          <div style={{ marginTop: 4 }}>
+            <Text type="secondary" style={{ fontSize: 11 }}>
+              {selectedRun.started_at ? new Date(selectedRun.started_at).toLocaleString() : '-'}
+            </Text>
+          </div>
+        </div>
+
+        {/* Run Relations */}
+        {loadingRunRelations ? (
+          <div style={{ padding: '12px 16px', textAlign: 'center' }}>
+            <Spin size="small" />
+          </div>
+        ) : runRelations ? (
+          <div style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0', flexShrink: 0 }}>
+            {/* Produced data */}
+            {runRelations.produced && runRelations.produced.length > 0 && (
+              <div style={{ marginBottom: 8 }}>
+                <Text type="secondary" style={{ fontSize: 11 }}>{t('trace.produced')} ({runRelations.produced.length}):</Text>
+                <div style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                  {runRelations.produced.map((r, i) => (
+                    <Tag
+                      key={i}
+                      color="green"
+                      style={{ fontSize: 9, marginBottom: 2, cursor: 'pointer' }}
+                      onClick={() => handleNodeClick('data', null, r.data_id)}
+                    >
+                      {getDataTypeIcon(r.data_type)} {r.data_id?.slice(0, 20)}...
+                    </Tag>
+                  ))}
+                </div>
+              </div>
+            )}
+            {/* Used data */}
+            {runRelations.used && runRelations.used.length > 0 && (
+              <div>
+                <Text type="secondary" style={{ fontSize: 11 }}>{t('trace.used')} ({runRelations.used.length}):</Text>
+                <div style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                  {runRelations.used.map((r, i) => (
+                    <Tag
+                      key={i}
+                      color="blue"
+                      style={{ fontSize: 9, marginBottom: 2, cursor: 'pointer' }}
+                      onClick={() => handleNodeClick('data', null, r.data_id)}
+                    >
+                      {getDataTypeIcon(r.data_type)} {r.data_id?.slice(0, 20)}...
+                    </Tag>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        {/* History Context */}
+        {runRelations?.history_context && (() => {
+          const ctx = runRelations.history_context;
+          return (
+          <div style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0', flexShrink: 0, background: '#fafafa' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginBottom: 8 }}>
+              <ClockCircleOutlined style={{ color: '#999', fontSize: 12 }} />
+              <Text type="secondary" style={{ fontSize: 11 }}>
+                History Context ({ctx.position}/{ctx.total_runs})
+              </Text>
+            </div>
+
+            {/* Predecessor Run */}
+            {ctx.predecessor && (
+              <div style={{ marginBottom: 8 }}>
+                <Text type="secondary" style={{ fontSize: 10 }}>
+                  <LeftOutlined style={{ fontSize: 10 }} /> Predecessor:
+                </Text>
+                <Tag
+                  color="default"
+                  style={{ fontSize: 9, marginLeft: 4, cursor: 'pointer' }}
+                  onClick={() => handleNodeClick('run', ctx.predecessor!)}
+                >
+                  {ctx.predecessor.run_id.slice(0, 15)}...
+                </Tag>
+              </div>
+            )}
+
+            {/* Successor Runs */}
+            {ctx.successors.length > 0 && (
+              <div>
+                <Text type="secondary" style={{ fontSize: 10 }}>
+                  <RightOutlined style={{ fontSize: 10 }} /> Successors ({ctx.successors.length}):
+                </Text>
+                <div style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                  {ctx.successors.slice(0, 5).map((s, i) => (
+                    <Tag
+                      key={i}
+                      color="default"
+                      style={{ fontSize: 9, cursor: 'pointer' }}
+                      onClick={() => handleNodeClick('run', s)}
+                    >
+                      {s.run_id.slice(0, 15)}...
+                    </Tag>
+                  ))}
+                  {ctx.successors.length > 5 && (
+                    <Text type="secondary" style={{ fontSize: 9 }}>
+                      +{ctx.successors.length - 5} more
+                    </Text>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+          );
+        })()}
+
+        {/* Run Process Viewer */}
+        <div style={{ flex: 1, minHeight: 0 }}>
+          <RunProcessViewer
+            run={{
+              runId: selectedRun.run_id,
+              agentId: selectedRun.agent_id,
+              agentName: selectedRun.agent_id,
+              status: selectedRun.status as 'running' | 'completed' | 'failed',
+              startedAt: selectedRun.started_at,
+              completedAt: selectedRun.finished_at,
+              messages: [],
+            }}
+            taskId={selectedRun.task_id}
+          />
+        </div>
+      </div>
+    );
+  };
+
+  // Render Data detail panel
+  const renderDataDetail = () => {
+    if (!selectedDataId || !data) return null;
+
+    const producedRelations = data.produced_by.filter(r => r.data_id === selectedDataId);
+    const usedRelations = data.used_by.filter(r => r.data_id === selectedDataId);
+    const firstRelation = producedRelations[0] || usedRelations[0];
+    const dataType = firstRelation?.data_type || 'file';
+    const isCenterData = selectedDataId === artifactPath;
+
+    return (
+      <div style={{ padding: '16px' }}>
+        <Title level={5}>
+          {getDataTypeIcon(dataType)}
+          <span style={{ marginLeft: 8 }}>Data Details</span>
+        </Title>
+
+        <div style={{ marginBottom: 8 }}>
+          <Text type="secondary">Data ID:</Text>
+          <br />
+          <Text code style={{ wordBreak: 'break-all', fontSize: 10 }}>{selectedDataId}</Text>
+        </div>
+        <div style={{ marginBottom: 8 }}>
+          <Text type="secondary">Type:</Text>
+          <br />
+          <Tag>{dataType}</Tag>
+        </div>
+        {isCenterData && (
+          <Tag color="blue">Center (Traced Data)</Tag>
+        )}
+
+        <Divider />
+
+        <Title level={5}>Produced By</Title>
+        {producedRelations.length > 0 ? (
+          producedRelations.map((r, i) => {
+            const run = data.runs.find(run => run.run_id === r.run_id);
+            return (
+              <Tag
+                key={i}
+                color="orange"
+                style={{ fontSize: 10, marginBottom: 4, cursor: 'pointer' }}
+                onClick={() => run && handleNodeClick('run', run)}
+              >
+                {run?.run_id?.slice(0, 15) || r.run_id.slice(0, 15)}...
+              </Tag>
+            );
+          })
+        ) : (
+          <Text type="secondary">-</Text>
+        )}
+
+        <Title level={5} style={{ marginTop: 12 }}>Used By</Title>
+        {usedRelations.length > 0 ? (
+          usedRelations.map((r, i) => {
+            const run = data.runs.find(run => run.run_id === r.run_id);
+            return (
+              <Tag
+                key={i}
+                color="blue"
+                style={{ fontSize: 10, marginBottom: 4, cursor: 'pointer' }}
+                onClick={() => run && handleNodeClick('run', run)}
+              >
+                {run?.run_id?.slice(0, 15) || r.run_id.slice(0, 15)}...
+              </Tag>
+            );
+          })
+        ) : (
+          <Text type="secondary">-</Text>
+        )}
+      </div>
+    );
+  };
+
+  // Render empty state
+  const renderEmptyDetail = () => (
+    <div style={{ padding: '16px', textAlign: 'center', color: '#999' }}>
+      <Text type="secondary">{t('trace.clickNode')}</Text>
+    </div>
+  );
 
   if (!visible) return null;
 
   const fileName = artifactPath.split('/').pop() || artifactPath;
-  const ext = artifactPath.split('.').pop() || '';
 
   return (
     <>
@@ -96,14 +344,15 @@ export function ArtifactTraceDrawer({ visible, onClose, taskId, artifactPath }: 
         }}
       />
 
-      {/* Drawer */}
+      {/* Drawer - full screen overlay with trace content */}
       <div
         style={{
           position: 'fixed',
           top: 0,
           right: 0,
           bottom: 0,
-          width: 480,
+          width: '100%',
+          maxWidth: '100vw',
           background: 'var(--bg)',
           boxShadow: '-2px 0 8px rgba(0, 0, 0, 0.15)',
           zIndex: 1001,
@@ -115,17 +364,51 @@ export function ArtifactTraceDrawer({ visible, onClose, taskId, artifactPath }: 
         {/* Header */}
         <div
           style={{
-            padding: 'var(--space-3) var(--space-4)',
+            padding: '12px 16px',
             borderBottom: '1px solid var(--separator)',
             display: 'flex',
             alignItems: 'center',
-            gap: 'var(--space-3)',
+            justifyContent: 'space-between',
+            flexShrink: 0,
           }}
         >
-          <GitBranch size={18} style={{ color: 'var(--system-purple)' }} />
-          <span style={{ fontSize: 'var(--text-body)', fontWeight: 'var(--weight-semibold)', flex: 1 }}>
-            Artifact Trace
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            <button
+              onClick={onClose}
+              style={{
+                padding: 'var(--space-1)',
+                border: 'none',
+                background: 'transparent',
+                cursor: 'pointer',
+                color: 'var(--text-secondary)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 'var(--space-2)',
+              }}
+            >
+              <ArrowLeftOutlined />
+              <span>{t('trace.back')}</span>
+            </button>
+            <div style={{ width: 1, height: 24, background: '#f0f0f0' }} />
+            <GitBranch size={18} style={{ color: 'var(--system-purple)' }} />
+            <Text type="secondary">{t('trace.title')}:</Text>
+            <Text strong style={{ fontSize: 12 }}>
+              {fileName.length > 30 ? fileName.slice(0, 30) + '...' : fileName}
+            </Text>
+            {taskId && <Tag color="blue" style={{ fontSize: 10 }}>{taskId}</Tag>}
+          </div>
+
+          {/* View mode switcher */}
+          <Segmented
+            value={viewMode}
+            onChange={(value) => setViewMode(value as ViewMode)}
+            size="small"
+            options={[
+              { label: t('trace.viewBipartite'), value: 'bipartite', icon: <ApartmentOutlined /> },
+              { label: t('trace.viewLayered'), value: 'layered', icon: <ShareAltOutlined /> },
+            ]}
+          />
+
           <button
             onClick={onClose}
             style={{
@@ -141,164 +424,45 @@ export function ArtifactTraceDrawer({ visible, onClose, taskId, artifactPath }: 
         </div>
 
         {/* Content */}
-        <div style={{ flex: 1, overflow: 'auto', padding: 'var(--space-4)' }}>
-          {loading ? (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 'var(--space-8)', gap: 'var(--space-2)', color: 'var(--text-tertiary)' }}>
-              <Loader2 size={16} className="animate-spin" />
-              <span>{t('common.loading')}</span>
-            </div>
-          ) : error ? (
-            <div style={{ color: 'var(--system-red)', textAlign: 'center', padding: 'var(--space-8)' }}>
-              {error}
-            </div>
-          ) : data ? (
-            <>
-              {/* 基本信息 */}
-              <section style={{ marginBottom: 'var(--space-4)' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', marginBottom: 'var(--space-2)' }}>
-                  <FileIcon size={16} ext={ext} />
-                  <span style={{ fontSize: 'var(--text-body)', fontWeight: 'var(--weight-medium)' }}>
-                    {fileName}
-                  </span>
-                </div>
-                <div style={{ fontSize: 'var(--text-caption1)', color: 'var(--text-tertiary)' }}>
-                  {artifactPath}
-                </div>
-              </section>
+        <Layout style={{ height: 'calc(100% - 48px)', background: '#f5f5f5' }}>
+          {/* Left: Trace Graph */}
+          <Content style={{ overflow: 'hidden' }}>
+            {loading ? (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', gap: 'var(--space-2)', color: 'var(--text-tertiary)' }}>
+                <Loader2 size={16} className="animate-spin" />
+                <span>{t('common.loading')}</span>
+              </div>
+            ) : error ? (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--system-red)' }}>
+                {error}
+              </div>
+            ) : data ? (
+              viewMode === 'bipartite' ? (
+                <BipartiteTraceGraph data={data} onNodeClick={handleNodeClick} />
+              ) : (
+                <LayeredTraceGraph data={data} onNodeClick={handleNodeClick} />
+              )
+            ) : (
+              <Empty description={t('trace.noData')} style={{ marginTop: '100px' }} />
+            )}
+          </Content>
 
-              {/* 摘要 */}
-              <section style={{ marginBottom: 'var(--space-4)', padding: 'var(--space-3)', background: 'var(--fill-tertiary)', borderRadius: 'var(--radius-sm)' }}>
-                <div style={{ fontSize: 'var(--text-footnote)', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                  {data.summary}
-                </div>
-              </section>
-
-              {/* 时间线 */}
-              <section style={{ marginBottom: 'var(--space-4)' }}>
-                <h3 style={{ fontSize: 'var(--text-footnote)', fontWeight: 'var(--weight-semibold)', marginBottom: 'var(--space-3)', color: 'var(--text-secondary)' }}>
-                  {t('trace.formationSteps')} ({data.timeline.length})
-                </h3>
-                {data.timeline.length === 0 ? (
-                  <div style={{ color: 'var(--text-tertiary)', fontSize: 'var(--text-caption1)', textAlign: 'center', padding: 'var(--space-4)' }}>
-                    {t('trace.noChangeRecords')}
-                  </div>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
-                    {data.timeline.map((item, idx) => (
-                      <TimelineItemView
-                        key={idx}
-                        item={item}
-                        selected={selectedItem === item}
-                        onClick={() => setSelectedItem(selectedItem === item ? null : item)}
-                      />
-                    ))}
-                  </div>
-                )}
-              </section>
-
-              {/* 上游输入 */}
-              {data.upstream.length > 0 && (
-                <section style={{ marginBottom: 'var(--space-4)' }}>
-                  <h3 style={{ fontSize: 'var(--text-footnote)', fontWeight: 'var(--weight-semibold)', marginBottom: 'var(--space-2)', color: 'var(--text-secondary)' }}>
-                    {t('trace.upstreamInputs')} ({data.upstream.length})
-                  </h3>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
-                    {data.upstream.map((item, idx) => (
-                      <span
-                        key={idx}
-                        style={{
-                          padding: 'var(--space-1) var(--space-2)',
-                          background: 'var(--fill-secondary)',
-                          borderRadius: 'var(--radius-sm)',
-                          fontSize: 'var(--text-caption2)',
-                          color: 'var(--text-secondary)',
-                        }}
-                      >
-                        {item.name}
-                      </span>
-                    ))}
-                  </div>
-                </section>
-              )}
-
-              {/* 证据详情 */}
-              {selectedItem && (
-                <section style={{ marginBottom: 'var(--space-4)', padding: 'var(--space-3)', background: 'var(--fill-tertiary)', borderRadius: 'var(--radius-sm)' }}>
-                  <h3 style={{ fontSize: 'var(--text-footnote)', fontWeight: 'var(--weight-semibold)', marginBottom: 'var(--space-2)', color: 'var(--text-secondary)' }}>
-                    {t('trace.evidenceDetail')}
-                  </h3>
-                  <div style={{ fontSize: 'var(--text-caption1)', color: 'var(--text-secondary)' }}>
-                    <div style={{ marginBottom: 'var(--space-1)' }}>
-                      <strong>Run ID:</strong> {selectedItem.runId}
-                    </div>
-                    <div style={{ marginBottom: 'var(--space-1)' }}>
-                      <strong>执行者:</strong> {selectedItem.executor}
-                    </div>
-                    <div style={{ marginBottom: 'var(--space-1)' }}>
-                      <strong>时间:</strong> {formatTimelineTime(selectedItem.time)}
-                    </div>
-                    <div style={{ marginBottom: 'var(--space-1)' }}>
-                      <strong>操作:</strong> {selectedItem.summary}
-                    </div>
-                    {selectedItem.inputs && selectedItem.inputs.length > 0 && (
-                      <div style={{ marginBottom: 'var(--space-1)' }}>
-                        <strong>输入:</strong> {selectedItem.inputs.join(', ')}
-                      </div>
-                    )}
-                  </div>
-                </section>
-              )}
-            </>
-          ) : null}
-        </div>
+          {/* Right: Detail Panel */}
+          <Sider width={400} theme="light" style={{ borderLeft: '1px solid #f0f0f0', overflow: 'auto' }}>
+            {loading ? (
+              <div style={{ padding: '24px', textAlign: 'center' }}>
+                <Spin />
+              </div>
+            ) : selectedRun ? (
+              renderRunDetail()
+            ) : selectedDataId ? (
+              renderDataDetail()
+            ) : (
+              renderEmptyDetail()
+            )}
+          </Sider>
+        </Layout>
       </div>
     </>
-  );
-}
-
-/// 时间线项视图
-function TimelineItemView({ item, selected, onClick }: { item: TimelineItem; selected: boolean; onClick: () => void }) {
-  return (
-    <div
-      onClick={onClick}
-      style={{
-        display: 'flex',
-        alignItems: 'flex-start',
-        gap: 'var(--space-3)',
-        padding: 'var(--space-2) var(--space-3)',
-        borderRadius: 'var(--radius-sm)',
-        cursor: 'pointer',
-        background: selected ? 'var(--system-blue-muted)' : 'transparent',
-        transition: 'background 0.1s',
-      }}
-    >
-      {/* 步骤类型标签 */}
-      <span
-        style={{
-          padding: '2px 6px',
-          borderRadius: 'var(--radius-sm)',
-          fontSize: 'var(--text-caption2)',
-          fontWeight: 'var(--weight-medium)',
-          background: getStepTypeColor(item.stepType) + '20',
-          color: getStepTypeColor(item.stepType),
-          whiteSpace: 'nowrap',
-        }}
-      >
-        {getStepTypeText(item.stepType)}
-      </span>
-
-      {/* 内容 */}
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', marginBottom: 'var(--space-1)' }}>
-          <User size={12} style={{ color: 'var(--text-tertiary)' }} />
-          <span style={{ fontSize: 'var(--text-footnote)', color: 'var(--text-primary)' }}>
-            {item.executor}
-          </span>
-        </div>
-        <div style={{ fontSize: 'var(--text-caption1)', color: 'var(--text-tertiary)' }}>
-          {item.summary} · {formatTimelineTime(item.time)}
-        </div>
-      </div>
-    </div>
   );
 }

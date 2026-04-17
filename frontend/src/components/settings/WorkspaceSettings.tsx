@@ -21,6 +21,7 @@ import {
   Tag,
   Typography,
   Tooltip,
+  Switch,
 } from 'antd';
 import {
   SaveOutlined,
@@ -325,6 +326,10 @@ export default function WorkspaceSettings() {
         textTrunc: settings.trace?.textTrunc || 200000,
         toolTrunc: settings.trace?.toolTrunc || 100000,
         compactKeepRecent: settings.compactKeepRecent || 5,
+        autoCompactEnabled: settings.autoCompact?.enabled ?? true,
+        autoCompactThresholdTokens: settings.autoCompact?.thresholdTokens || 30000,
+        autoCompactMinRunsToCompact: settings.autoCompact?.minRunsToCompact || 2,
+        autoCompactMaxRetries: settings.autoCompact?.maxRetries || 2,
         maxAgentDepth: settings.maxAgentDepth || 4,
         maxCallagentPerRun: settings.maxCallagentPerRun || 4,
         runTimeoutSeconds: settings.runTimeoutSeconds || 600,
@@ -345,6 +350,12 @@ export default function WorkspaceSettings() {
         toolTrunc: values.toolTrunc,
       },
       compactKeepRecent: values.compactKeepRecent,
+      autoCompact: {
+        enabled: values.autoCompactEnabled,
+        thresholdTokens: values.autoCompactThresholdTokens,
+        minRunsToCompact: values.autoCompactMinRunsToCompact,
+        maxRetries: values.autoCompactMaxRetries,
+      },
       maxAgentDepth: values.maxAgentDepth,
       maxCallagentPerRun: values.maxCallagentPerRun,
       runTimeoutSeconds: values.runTimeoutSeconds,
@@ -467,6 +478,10 @@ export default function WorkspaceSettings() {
           textTrunc: settings.trace?.textTrunc || 200000,
           toolTrunc: settings.trace?.toolTrunc || 100000,
           compactKeepRecent: settings.compactKeepRecent || 5,
+          autoCompactEnabled: settings.autoCompact?.enabled ?? true,
+          autoCompactThresholdTokens: settings.autoCompact?.thresholdTokens || 30000,
+          autoCompactMinRunsToCompact: settings.autoCompact?.minRunsToCompact || 2,
+          autoCompactMaxRetries: settings.autoCompact?.maxRetries || 2,
           maxAgentDepth: settings.maxAgentDepth || 4,
           maxCallagentPerRun: settings.maxCallagentPerRun || 4,
           runTimeoutSeconds: settings.runTimeoutSeconds || 600,
@@ -626,6 +641,40 @@ export default function WorkspaceSettings() {
             extra={t('settings.keepRecentRunsExtra')}
           >
             <InputNumber min={1} max={50} style={{ width: '100%' }} />
+          </Form.Item>
+
+          <Divider plain>{t('settings.autoCompact')}</Divider>
+
+          <Form.Item
+            label={t('settings.autoCompactEnabled')}
+            name="autoCompactEnabled"
+            valuePropName="checked"
+          >
+            <Switch />
+          </Form.Item>
+
+          <Form.Item
+            label={t('settings.autoCompactThresholdTokens')}
+            name="autoCompactThresholdTokens"
+            extra={t('settings.autoCompactThresholdTokensExtra')}
+          >
+            <InputNumber min={5000} max={200000} step={1000} style={{ width: '100%' }} />
+          </Form.Item>
+
+          <Form.Item
+            label={t('settings.autoCompactMinRuns')}
+            name="autoCompactMinRunsToCompact"
+            extra={t('settings.autoCompactMinRunsExtra')}
+          >
+            <InputNumber min={1} max={20} style={{ width: '100%' }} />
+          </Form.Item>
+
+          <Form.Item
+            label={t('settings.autoCompactMaxRetries')}
+            name="autoCompactMaxRetries"
+            extra={t('settings.autoCompactMaxRetriesExtra')}
+          >
+            <InputNumber min={0} max={5} style={{ width: '100%' }} />
           </Form.Item>
         </Card>
 
