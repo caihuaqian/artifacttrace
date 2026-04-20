@@ -75,6 +75,7 @@ pub mod tools;
 pub mod executor;
 pub mod prompt;
 pub mod mcp;
+pub mod blob_store;
 
 pub use tool::{Tool, ToolError, ToolOutput};
 pub use registry::ToolRegistry;
@@ -97,7 +98,10 @@ pub use tools::{ReadFileTool, WriteFileTool, ApplyPatchTool};
 pub use executor::{RunExecutor, RunResult, RunExecutorConfig, register_builtin_tools};
 
 // Re-export prompt builder
-pub use prompt::{PromptBuilder, UiContext, TextSelection};
+pub use prompt::{PromptBuilder, UiContext, TextSelection, RelatedFile, TabAttentionSummary, LastFocusedFile, extract_related_files_with_attention, infer_file_type};
+
+// Re-export blob_store
+pub use blob_store::{BlobStore, BlobInfo, CommitType, IndexRecord, BlobStoreError};
 
 // Re-export callagent handler
 pub use tools::{CallAgentHandler, set_call_agent_handler, get_call_agent_handler, register_callagent_tool};

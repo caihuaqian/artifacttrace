@@ -135,7 +135,6 @@ export default function TaskDetailPage() {
   const [selectedRunId, setSelectedRunId] = useState<string | undefined>(undefined);
   const [selectedAgent, setSelectedAgent] = useState<Agent | null>(null);
   const [expandedFile, setExpandedFile] = useState<string | null>(null);
-  const [fileRefreshKey, setFileRefreshKey] = useState(0);
   const [fileTreeKey, setFileTreeKey] = useState(0);
   const [channelMode, setChannelMode] = useState<TaskChannelMode>('overview');  // 'overview' | 'workspace' | 'agent' | 'run_detail'
   const [previousChannelMode, setPreviousChannelMode] = useState<TaskChannelMode>('overview');  // Save mode before entering agent chat
@@ -144,7 +143,7 @@ export default function TaskDetailPage() {
   const [traceDrawerPath, setTraceDrawerPath] = useState<string | null>(null);
 
   // Task channel store
-  const { handleTraceEvent, isRunning, getActiveAgentCount, updateAgentQueue, updateHistoryStats, setCompacting } = useTaskChannelStore();
+  const { handleTraceEvent, isRunning, getActiveAgentCount, updateAgentQueue, updateHistoryStats, setCompactProgress } = useTaskChannelStore();
 
   // Folder status store (for tree highlighting and artifact status)
   const {
@@ -334,9 +333,41 @@ export default function TaskDetailPage() {
     // Handle compact_started TraceEvent
     if (event.event_type === 'compact_started') {
       const taskId = event.task_id;
-      console.log('[TaskDetail] compact_started TraceEvent:', taskId, 'vs task:', task?.id);
+      console.log('[TaskDetail] compact_started TraceEvent:', taskId, 'vs task:', task?.id, 'run_id:', event.run_id);
       if (taskId && task && taskId === task.id) {
-        setCompacting(task.id, true);
+        setCompactProgress(task.id, {
+          compactId: event.run_id,
+          progress: 0,
+          status: 'pending',
+          message: '准备压缩...',
+        });
+      }
+      return;
+    }
+
+    // Handle compact_progress TraceEvent
+    if (event.event_type === 'compact_progress') {
+      const taskId = event.task_id;
+      console.log('[TaskDetail] compact_progress TraceEvent:', taskId);
+      if (taskId && task && taskId === task.id) {
+        // Parse content for progress info
+        let progress = 0;
+        let progressMessage: string | undefined;
+        if (event.content) {
+          try {
+            const contentObj = typeof event.content === 'string' ? JSON.parse(event.content) : event.content;
+            progress = contentObj.progress || 0;
+            progressMessage = contentObj.message;
+          } catch (e) {
+            console.error('[TaskDetail] Failed to parse compact_progress content:', e);
+          }
+        }
+        setCompactProgress(task.id, {
+          compactId: event.run_id,
+          progress,
+          status: 'running',
+          message: progressMessage,
+        });
       }
       return;
     }
@@ -346,7 +377,7 @@ export default function TaskDetailPage() {
       const taskId = event.task_id;
       console.log('[TaskDetail] compact_completed TraceEvent:', taskId, 'vs task:', task?.id);
       if (taskId && task && taskId === task.id) {
-        setCompacting(task.id, false);
+        setCompactProgress(task.id, undefined); // Clear progress
         // Parse content for stats if available
         if (event.content) {
           try {
@@ -365,10 +396,11 @@ export default function TaskDetailPage() {
       const taskId = event.task_id;
       console.log('[TaskDetail] compact_failed TraceEvent:', taskId, 'vs task:', task?.id);
       if (taskId && task && taskId === task.id) {
-        setCompacting(task.id, false);
+        setCompactProgress(task.id, undefined); // Clear progress
         // Show message for compact result
         if (event.head?.error) {
-          if (event.head.error === 'No new runs to compact') {
+          // Backend sends localized message "历史消息太少，无需压缩"
+          if (event.head.error.includes('太少') || event.head.error === 'No new runs to compact') {
             message.info(t('taskDetail.noRunsToCompact'));
           } else {
             message.warning(t('taskDetail.compactFailed', { error: event.head.error }));
@@ -566,10 +598,6 @@ export default function TaskDetailPage() {
     setExpandedFile(null);
   }
 
-  function handleFileSaved() {
-    setFileRefreshKey(k => k + 1);
-  }
-
   //! Handle tab close - sync selectedFilePath with editor state
   function handleTabClose(_closedFilePath: string, newActiveFilePath: string | null) {
     // Update selectedFilePath to match new active tab (or null if all tabs closed)
@@ -735,8 +763,6 @@ export default function TaskDetailPage() {
                 taskId={task.id}
                 selectedFilePath={selectedFilePath}
                 onExpand={selectedFilePath ? handleExpandFile : undefined}
-                fileRefreshKey={fileRefreshKey}
-                onFileSaved={handleFileSaved}
                 onSelectionChange={handleSelectionChange}
                 isArtifact={selectedFilePath ? isArtifact(selectedFilePath) : false}
                 onOpenTrace={setTraceDrawerPath}
@@ -816,8 +842,6 @@ export default function TaskDetailPage() {
             <TaskDetailView
               taskId={task.id}
               selectedFilePath={expandedFile}
-              fileRefreshKey={fileRefreshKey}
-              onFileSaved={handleFileSaved}
               onSelectionChange={handleSelectionChange}
               isArtifact={expandedFile ? isArtifact(expandedFile) : false}
               onOpenTrace={setTraceDrawerPath}

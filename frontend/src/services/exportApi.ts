@@ -7,6 +7,7 @@ import type { RunStartContext } from './runApi';
 export interface ExportPromptParams {
   task_id: string;
   agent_id?: string;
+  user_input?: string;  // 用户当前输入（Layer 7）
   context?: RunStartContext;
   history_limit?: number;
 }

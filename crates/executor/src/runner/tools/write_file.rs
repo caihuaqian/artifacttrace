@@ -4,9 +4,9 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 
-use crate::runner::tool::{Tool, ToolError, ToolOutput, require_str, optional_str};
+use crate::runner::tool::{Tool, ToolError, ToolOutput, require_str, optional_str, soft_error_param};
 use crate::runner::RunnerContext;
-use artifacttrace_workspace::find_available_path;
+use artifacttrace_workspace::{find_available_path, FuzzyMatchResult, fuzzy_match_path};
 
 /// Maximum content size to write (5MB)
 const MAX_WRITE_SIZE: usize = 5 * 1024 * 1024;
@@ -65,9 +65,15 @@ impl Tool for WriteFileTool {
     ) -> Result<ToolOutput, ToolError> {
         let start = Instant::now();
 
-        // Get parameters
-        let mut path_str = require_str(&params, "path")?;
-        let content = require_str(&params, "content")?;
+        // Get parameters - return soft error for missing params
+        let original_path_str = match require_str(&params, "path") {
+            Ok(s) => s,
+            Err(e) => return Ok(soft_error_param(e.to_string())),
+        };
+        let content = match require_str(&params, "content") {
+            Ok(s) => s,
+            Err(e) => return Ok(soft_error_param(e.to_string())),
+        };
         let mode = optional_str(&params, "mode").unwrap_or("write");
 
         // Check content size
@@ -79,28 +85,58 @@ impl Tool for WriteFileTool {
             )));
         }
 
+        // fuzzy_matched flag for append mode
+        let mut fuzzy_matched = false;
+        let mut fuzzy_hint: Option<String> = None;
+
+        // Determine final path string
+        let final_path_str: String;
+
         // Check if the target file is an artifact (protected)
         // Only check for write mode, not append
         let mut redirected = false;
-        let redirected_path;
         if mode == "write" {
-            if let Some(_relative_path) = ctx.check_artifact(path_str) {
+            if let Some(_relative_path) = ctx.check_artifact(original_path_str) {
                 // File is an artifact, need to redirect
                 // Get existing files in the directory to find available path
-                let existing_files = get_existing_files_in_dir(&ctx.resolve_path(path_str).parent().unwrap_or(&ctx.workspace_root));
+                let existing_files = get_existing_files_in_dir(&ctx.resolve_path(original_path_str).parent().unwrap_or(&ctx.workspace_root));
 
-                redirected_path = find_available_path(path_str, &existing_files);
+                let redirected_path = find_available_path(original_path_str, &existing_files);
                 tracing::info!(
-                    original = %path_str,
+                    original = %original_path_str,
                     redirected = %redirected_path,
                     "Artifact protected, redirecting write"
                 );
-                path_str = &redirected_path;
+                final_path_str = redirected_path;
                 redirected = true;
+            } else {
+                final_path_str = original_path_str.to_string();
             }
+        } else if mode == "append" {
+            // append 模式需要先找到文件，应用模糊匹配
+            let base_dir = ctx.task_dir.as_ref().unwrap_or(&ctx.workspace_root);
+            let match_result = fuzzy_match_path(base_dir, original_path_str);
+
+            tracing::info!(
+                "[WriteFile] append mode fuzzy_match: original={}, matched={}, is_fuzzy={}",
+                original_path_str,
+                match_result.matched_path_str().unwrap_or("none"),
+                match_result.is_fuzzy()
+            );
+
+            if match_result.is_fuzzy() {
+                fuzzy_matched = true;
+                fuzzy_hint = match_result.hint(original_path_str);
+                final_path_str = match_result.matched_path_str().unwrap_or(original_path_str).to_string();
+                tracing::info!("[WriteFile] append path corrected: {} -> {}", original_path_str, final_path_str);
+            } else {
+                final_path_str = original_path_str.to_string();
+            }
+        } else {
+            final_path_str = original_path_str.to_string();
         }
 
-        let path = ctx.resolve_path(path_str);
+        let path = ctx.resolve_path(&final_path_str);
 
         tracing::debug!(path = %path.display(), mode = %mode, "Writing file");
 
@@ -148,7 +184,7 @@ impl Tool for WriteFileTool {
         let duration = start.elapsed();
 
         let mut result = serde_json::json!({
-            "path": path_str,
+            "path": final_path_str,
             "bytes_written": bytes_written,
             "mode": mode
         });
@@ -156,6 +192,14 @@ impl Tool for WriteFileTool {
         if redirected {
             result["artifact_redirected"] = serde_json::json!(true);
             result["message"] = serde_json::json!("File was protected as artifact, wrote to new path instead");
+        }
+
+        if fuzzy_matched {
+            result["fuzzy_matched"] = serde_json::json!(true);
+            result["original_path"] = serde_json::json!(original_path_str);
+            if let Some(hint) = fuzzy_hint {
+                result["fuzzy_hint"] = serde_json::json!(hint);
+            }
         }
 
         Ok(ToolOutput::success(result, duration))

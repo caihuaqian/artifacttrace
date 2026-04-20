@@ -3,9 +3,9 @@
 //! 提供 REST API 用于文件读写，支持大文件传输
 
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
-use actix_files::NamedFile;
 use std::path::PathBuf;
 use crate::config::get_workspace_root;
+use artifacttrace_executor::runner::blob_store::{BlobStore, CommitType};
 
 /// 文件大小限制 (100MB)
 const MAX_FILE_SIZE: usize = 100 * 1024 * 1024;
@@ -60,31 +60,47 @@ pub async fn read_file(
     }
 
     // 普通请求：返回整个文件
-    // 注意：禁止浏览器缓存，确保总是获取最新内容
-    match NamedFile::open(&full_path) {
-        Ok(file) => {
-            // 设置 Cache-Control 头禁止缓存
-            let response = file.into_response(&req);
-            let mut builder = HttpResponse::build(response.status());
+    // 直接读取文件内容返回，确保 Content-Type 带 charset
+    match std::fs::read(&full_path) {
+        Ok(content) => {
+            let content_type = get_content_type_with_charset(&full_path);
 
-            // 复制原有头部
-            for (name, value) in response.headers() {
-                builder.insert_header((name.clone(), value.clone()));
-            }
-
-            // 添加禁止缓存的头部
-            builder
+            HttpResponse::Ok()
+                .insert_header(("Content-Type", content_type))
+                .insert_header(("Content-Length", content.len()))
                 .insert_header(("Cache-Control", "no-cache, no-store, must-revalidate"))
                 .insert_header(("Pragma", "no-cache"))
-                .insert_header(("Expires", "0"));
-
-            builder.body(response.into_body())
+                .insert_header(("Expires", "0"))
+                .body(content)
         }
         Err(e) => HttpResponse::InternalServerError().json(serde_json::json!({
             "error": "INTERNAL_ERROR",
             "message": format!("Failed to read file: {}", e)
         })),
     }
+}
+
+/// 获取带 charset 的 Content-Type
+fn get_content_type_with_charset(path: &PathBuf) -> String {
+    match path.extension().and_then(|e| e.to_str()) {
+        Some("json") => "application/json; charset=utf-8",
+        Some("yaml") | Some("yml") => "text/yaml; charset=utf-8",
+        Some("md") => "text/markdown; charset=utf-8",
+        Some("txt") => "text/plain; charset=utf-8",
+        Some("html") => "text/html; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("js") => "application/javascript; charset=utf-8",
+        Some("ts") => "application/typescript; charset=utf-8",
+        Some("svg") => "image/svg+xml; charset=utf-8",
+        Some("xml") => "application/xml; charset=utf-8",
+        // 二进制文件不需要 charset
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("pdf") => "application/pdf",
+        Some("zip") => "application/zip",
+        _ => "application/octet-stream",
+    }.to_string()
 }
 
 /// 处理 Range 请求
@@ -200,17 +216,51 @@ pub async fn write_file(
 
     // 写入文件
     match std::fs::write(&full_path, &body) {
-        Ok(_) => HttpResponse::Ok().json(serde_json::json!({
-            "success": true,
-            "task_id": task_id,
-            "path": file_path,
-            "size": body.len()
-        })),
+        Ok(_) => {
+            // Commit 版本到 BlobStore
+            let blob_info = commit_manual_version(&task_dir, &file_path, &body);
+
+            HttpResponse::Ok().json(serde_json::json!({
+                "success": true,
+                "task_id": task_id,
+                "path": file_path,
+                "size": body.len(),
+                "blob_id": blob_info.map(|b| b.blob_id)
+            }))
+        }
         Err(e) => HttpResponse::InternalServerError().json(serde_json::json!({
             "error": "WRITE_ERROR",
             "message": format!("Failed to write file: {}", e)
         })),
     }
+}
+
+/// 手动保存时 commit 版本到 BlobStore
+fn commit_manual_version(
+    task_dir: &PathBuf,
+    relative_path: &str,
+    content: &[u8],
+) -> Option<artifacttrace_executor::runner::blob_store::BlobInfo> {
+    // 初始化 BlobStore
+    let store = BlobStore::new(task_dir).ok()?;
+
+    // Commit 版本（手动保存）
+    let info = store.commit(
+        relative_path,
+        content,
+        &format!("manual_{}", chrono::Local::now().format("%Y%m%d_%H%M%S")),
+        CommitType::User,
+        Some("手动保存"),
+    ).ok();
+
+    if let Some(ref blob) = info {
+        tracing::info!(
+            "Manual save committed: {} -> blob_id={}, size={}",
+            relative_path, blob.blob_id, blob.size
+        );
+    }
+
+    info
 }
 
 /// 删除文件 DELETE /api/files/{task_id}/{path:.*}

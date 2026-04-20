@@ -4,8 +4,9 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 
-use crate::runner::tool::{Tool, ToolError, ToolOutput, require_str};
+use crate::runner::tool::{Tool, ToolError, ToolOutput, require_str, soft_error_param};
 use crate::runner::RunnerContext;
+use artifacttrace_workspace::{FuzzyMatchResult, fuzzy_match_path};
 
 /// Tool for deleting files or directories.
 pub struct DeleteFileTool;
@@ -56,12 +57,32 @@ impl Tool for DeleteFileTool {
     ) -> Result<ToolOutput, ToolError> {
         let start = Instant::now();
 
-        let path_str = require_str(&params, "path")?;
+        // Get path parameter - return soft error for missing params
+        let path_str = match require_str(&params, "path") {
+            Ok(s) => s,
+            Err(e) => return Ok(soft_error_param(e.to_string())),
+        };
         let recursive = params.get("recursive")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
 
-        let path = ctx.resolve_path(path_str);
+        // 三阶段模糊匹配
+        let base_dir = ctx.task_dir.as_ref().unwrap_or(&ctx.workspace_root);
+        let match_result = fuzzy_match_path(base_dir, path_str);
+
+        tracing::info!(
+            "[DeleteFile] fuzzy_match result: original={}, matched={}, is_fuzzy={}",
+            path_str,
+            match_result.matched_path_str().unwrap_or("none"),
+            match_result.is_fuzzy()
+        );
+
+        let path = match match_result.matched_path() {
+            Some(p) => p.clone(),
+            None => return Err(ToolError::FileNotFound(path_str.to_string())),
+        };
+
+        let matched_path_str = match_result.matched_path_str().unwrap_or(path_str).to_string();
 
         tracing::info!(path = %path.display(), recursive, "Deleting file/directory");
 
@@ -89,13 +110,20 @@ impl Tool for DeleteFileTool {
 
         let duration = start.elapsed();
 
-        Ok(ToolOutput::success(
-            serde_json::json!({
-                "path": path_str,
-                "type": if is_dir { "directory" } else { "file" },
-                "deleted": true
-            }),
-            duration,
-        ))
+        let mut result = serde_json::json!({
+            "path": matched_path_str,
+            "type": if is_dir { "directory" } else { "file" },
+            "deleted": true
+        });
+
+        if match_result.is_fuzzy() {
+            result["fuzzy_matched"] = serde_json::json!(true);
+            result["original_path"] = serde_json::json!(path_str);
+            if let Some(hint) = match_result.hint(path_str) {
+                result["fuzzy_hint"] = serde_json::json!(hint);
+            }
+        }
+
+        Ok(ToolOutput::success(result, duration))
     }
 }

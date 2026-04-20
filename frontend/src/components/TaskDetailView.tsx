@@ -15,8 +15,6 @@ interface TaskDetailViewProps {
   selectedFilePath: string | null;
   /// Callback when expand button is clicked
   onExpand?: () => void;
-  /// Refresh key to trigger file re-read
-  fileRefreshKey?: number;
   /// Callback when file is saved
   onFileSaved?: () => void;
   /// Callback when selection changes in editor
@@ -29,9 +27,9 @@ interface TaskDetailViewProps {
   onTabClose?: (closedFilePath: string, newActiveFilePath: string | null) => void;
 }
 
-export function TaskDetailView({ taskId, selectedFilePath, onExpand, fileRefreshKey, onFileSaved, onSelectionChange, isArtifact, onOpenTrace, onTabClose }: TaskDetailViewProps) {
+export function TaskDetailView({ taskId, selectedFilePath, onExpand, onFileSaved, onSelectionChange, isArtifact, onOpenTrace, onTabClose }: TaskDetailViewProps) {
   // Editor store
-  const { openFile, getActiveTab } = useEditorStore();
+  const { openFile } = useEditorStore();
 
   //! Open file in editor when selectedFilePath changes
   useEffect(() => {
@@ -47,14 +45,6 @@ export function TaskDetailView({ taskId, selectedFilePath, onExpand, fileRefresh
       });
     }
   }, [selectedFilePath, openFile]);
-
-  //! Handle file refresh (triggered by external changes)
-  useEffect(() => {
-    if (fileRefreshKey && fileRefreshKey > 0) {
-      // Reload content for active tab
-      getActiveTab();
-    }
-  }, [fileRefreshKey, getActiveTab]);
 
   //! Handle tab close - sync selectedFilePath with parent
   const handleTabClose = (closedFilePath: string, newActiveFilePath: string | null) => {

@@ -37,15 +37,26 @@ function formatTokens(tokens: number): string {
   return tokens.toString();
 }
 
-// Token estimate interface
+// Token estimate interface - matches backend TokenEstimateResponse
 interface TokenEstimate {
-  system_prompt_tokens: number;
+  identity_tokens: number;
   history_summary_tokens: number;
-  history_messages_tokens: number;
-  user_input_tokens: number;
-  context_tokens: number;
+  recent_history_tokens: number;
+  task_context_tokens: number;
+  environment_tokens: number;
+  working_set_tokens: number;
+  user_question_tokens: number;
   total_tokens: number;
-  has_summary: boolean;
+  layer_breakdown: {
+    layer1_identity: number;
+    layer2_history_summary: number;
+    layer3_recent_history: number;
+    layer4_task_context: number;
+    layer5_environment: number;
+    layer6_working_set: number;
+    layer7_user_question: number;
+  };
+  has_history_summary: boolean;
   recent_messages_count: number;
 }
 
@@ -167,6 +178,7 @@ export function TargetedInputBox({
       setIsEstimating(true);
       try {
         // Build unified RunStartContext
+        // focused_file is inferred from tab_attention.tabs where last_activated_at=0
         const context = {
           selection: currentSelection ? {
             text: currentSelection.text,
@@ -187,17 +199,27 @@ export function TargetedInputBox({
         );
 
         const totalTokens = estimates.reduce((sum, e) => sum + e.total_tokens, 0);
-        const avgHasSummary = estimates.some(e => e.has_summary);
 
-        // 合并结果，只保留需要显示的字段
+        // 合并结果 - 更新为新字段名
         setTokenEstimate({
-          system_prompt_tokens: estimates.reduce((s, e) => s + e.system_prompt_tokens, 0),
+          identity_tokens: estimates.reduce((s, e) => s + e.identity_tokens, 0),
           history_summary_tokens: estimates.reduce((s, e) => s + e.history_summary_tokens, 0),
-          history_messages_tokens: estimates.reduce((s, e) => s + e.history_messages_tokens, 0),
-          user_input_tokens: estimates.reduce((s, e) => s + e.user_input_tokens, 0),
-          context_tokens: estimates.reduce((s, e) => s + e.context_tokens, 0),
+          recent_history_tokens: estimates.reduce((s, e) => s + e.recent_history_tokens, 0),
+          task_context_tokens: estimates.reduce((s, e) => s + e.task_context_tokens, 0),
+          environment_tokens: estimates.reduce((s, e) => s + e.environment_tokens, 0),
+          working_set_tokens: estimates.reduce((s, e) => s + e.working_set_tokens, 0),
+          user_question_tokens: estimates.reduce((s, e) => s + e.user_question_tokens, 0),
           total_tokens: totalTokens,
-          has_summary: avgHasSummary,
+          layer_breakdown: {
+            layer1_identity: estimates.reduce((s, e) => s + e.layer_breakdown.layer1_identity, 0),
+            layer2_history_summary: estimates.reduce((s, e) => s + e.layer_breakdown.layer2_history_summary, 0),
+            layer3_recent_history: estimates.reduce((s, e) => s + e.layer_breakdown.layer3_recent_history, 0),
+            layer4_task_context: estimates.reduce((s, e) => s + e.layer_breakdown.layer4_task_context, 0),
+            layer5_environment: estimates.reduce((s, e) => s + e.layer_breakdown.layer5_environment, 0),
+            layer6_working_set: estimates.reduce((s, e) => s + e.layer_breakdown.layer6_working_set, 0),
+            layer7_user_question: estimates.reduce((s, e) => s + e.layer_breakdown.layer7_user_question, 0),
+          },
+          has_history_summary: estimates.some(e => e.has_history_summary),
           recent_messages_count: estimates.reduce((s, e) => s + e.recent_messages_count, 0),
         });
       } catch (err) {
@@ -273,6 +295,7 @@ export function TargetedInputBox({
       const agent = agents.find((a) => a.id === agentId);
       try {
         // Build unified RunStartContext (same structure as estimate/export)
+        // focused_file is inferred from tab_attention.tabs where last_activated_at=0
         const context = {
           selection: currentSelection ? {
             text: currentSelection.text,
@@ -376,6 +399,7 @@ export function TargetedInputBox({
       const result = await tasksExportPrompt({
         task_id: taskId,
         agent_id: selectedAgent?.id,
+        user_input: inputText || undefined,  // 包含用户当前输入
         context,
         history_limit: 20,
       });

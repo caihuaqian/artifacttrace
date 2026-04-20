@@ -7,8 +7,9 @@ use crate::history::get_history_manager;
 use crate::ws::methods::artifact::is_artifact_file;
 use crate::ws::handler::SubscriptionTracker;
 use crate::ws::methods::run::utils;
+use crate::ws::methods::run::{build_export_prompt, PromptBuildResult};
 use artifacttrace_core::Task;
-use artifacttrace_executor::runner::{PromptBuilder, UiContext, TextSelection};
+use artifacttrace_executor::runner::infer_file_type;
 use artifacttrace_indexer::ArtifactStore;
 use artifacttrace_workspace::{get_task_status_manager, MarkedStatus};
 use std::sync::{Arc, Mutex};
@@ -107,8 +108,35 @@ fn handle_tasks_create(msg: &ClientMessage) -> ServerMessage {
 
             match Task::create_dir(&workspace_root, &p.title) {
                 Ok(task_id) => {
-                    // 读取新创建的 Task
                     let task_path = workspace_root.join("tasks").join(&task_id);
+
+                    // 如果指定了 template_id，复制模板内容
+                    if let Some(ref template_id) = p.template_id {
+                        let template_path = workspace_root.join("templates").join(template_id);
+                        if template_path.exists() && template_path.is_dir() {
+                            if let Err(e) = copy_template_to_task(&template_path, &task_path, &p.description) {
+                                tracing::warn!("Failed to copy template {}: {}", template_id, e);
+                            } else {
+                                tracing::info!("Template {} copied to task {}", template_id, task_id);
+                            }
+                        } else {
+                            tracing::warn!("Template {} not found at {:?}", template_id, template_path);
+                        }
+                    } else if let Some(ref description) = p.description {
+                        // 没有 template_id 但有 description，写入 TASK.md
+                        let task_md_path = task_path.join("TASK.md");
+                        let content = format!(
+                            "# {}\n\n{}\n\n---\n\ncreated: {}\n",
+                            p.title,
+                            description,
+                            chrono::Utc::now().format("%Y-%m-%d %H:%M:%S")
+                        );
+                        if let Err(e) = std::fs::write(&task_md_path, &content) {
+                            tracing::warn!("Failed to write TASK.md: {}", e);
+                        }
+                    }
+
+                    // 读取新创建的 Task
                     match Task::from_dir(&task_path) {
                         Some(task) => ServerMessage::success(&msg.msg_type, msg.id.clone(), serde_json::json!({
                             "task": task_to_json(&task)
@@ -121,6 +149,69 @@ fn handle_tasks_create(msg: &ClientMessage) -> ServerMessage {
         }
         Err(_) => ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::InvalidParams, "Invalid parameters. Required: title"),
     }
+}
+
+/// 复制模板目录内容到新 Task 目录
+fn copy_template_to_task(template_path: &std::path::Path, task_path: &std::path::Path, description: &Option<String>) -> Result<(), String> {
+    use std::fs;
+
+    // 复制模板目录中的所有文件和子目录（排除 .at 等隐藏目录）
+    fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> Result<(), String> {
+        if !src.exists() {
+            return Err(format!("Source path does not exist: {:?}", src));
+        }
+
+        for entry in fs::read_dir(src).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let entry_path = entry.path();
+            let name = entry_path.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("");
+
+            // 跳过隐藏文件和目录
+            if name.starts_with('.') {
+                continue;
+            }
+
+            let dst_path = dst.join(name);
+
+            if entry_path.is_dir() {
+                fs::create_dir_all(&dst_path).map_err(|e| e.to_string())?;
+                copy_dir_recursive(&entry_path, &dst_path)?;
+            } else {
+                fs::copy(&entry_path, &dst_path).map_err(|e| e.to_string())?;
+            }
+        }
+
+        Ok(())
+    }
+
+    copy_dir_recursive(template_path, task_path)?;
+
+    // 如果有 description，追加到 TASK.md（如果存在）
+    if let Some(ref desc) = description {
+        let task_md_path = task_path.join("TASK.md");
+        if task_md_path.exists() {
+            let existing_content = fs::read_to_string(&task_md_path).map_err(|e| e.to_string())?;
+            // 在现有内容末尾追加 description
+            let new_content = format!(
+                "{}\n\n## 任务描述\n\n{}\n",
+                existing_content.trim(),
+                desc
+            );
+            fs::write(&task_md_path, &new_content).map_err(|e| e.to_string())?;
+        } else {
+            // TASK.md 不存在，创建新的
+            let content = format!(
+                "# Task\n\n{}\n\n---\n\ncreated: {}\n",
+                desc,
+                chrono::Utc::now().format("%Y-%m-%d %H:%M:%S")
+            );
+            fs::write(&task_md_path, &content).map_err(|e| e.to_string())?;
+        }
+    }
+
+    Ok(())
 }
 
 /// tasks.get - 获取 Task 详情
@@ -460,6 +551,9 @@ fn handle_tasks_delete(msg: &ClientMessage) -> ServerMessage {
 }
 
 /// tasks.export_prompt - 导出提示词
+///
+/// 使用统一的 build_export_prompt 构建各层内容。
+/// 各层内容已自带 markdown 标题格式，直接输出并用分隔线组织。
 async fn handle_tasks_export_prompt(msg: &ClientMessage) -> ServerMessage {
     let params: Result<TasksExportPromptParams, _> = msg.parse_payload();
 
@@ -476,36 +570,47 @@ async fn handle_tasks_export_prompt(msg: &ClientMessage) -> ServerMessage {
 
             // Header
             let now = chrono::Local::now();
-            markdown.push_str(&format!("# Task Context Export\n\n"));
+            markdown.push_str("# Task Context Export\n\n");
             markdown.push_str(&format!("**Task ID**: {}\n", p.task_id));
             if let Some(ref agent_id) = p.agent_id {
                 markdown.push_str(&format!("**Agent**: {}\n", agent_id));
             }
             markdown.push_str(&format!("**Exported at**: {}\n\n", now.format("%Y-%m-%d %H:%M:%S %Z")));
-            markdown.push_str("---\n\n");
 
-            // 1. History Summary
-            let history_manager = get_history_manager();
-            if let Some(summary) = history_manager.get_summary(&p.task_id).await {
-                markdown.push_str("## History Summary\n\n");
-                markdown.push_str(&summary);
-                markdown.push_str("\n\n---\n\n");
-            }
+            // 使用统一的 build_export_prompt
+            let agent_id = p.agent_id.clone().unwrap_or_default();
 
-            // 2. History Messages
-            let history_messages = if let Some(ref agent_id) = p.agent_id {
-                // Agent mode
-                let agent_run_dir = workspace_root.join("agents").join(agent_id).join("run");
-                utils::load_agent_history_messages(&agent_run_dir, agent_id, 10)
-            } else {
-                // Task mode - use .at/run directory
-                let at_run_dir = task_path.join(".at/run");
-                utils::load_history_messages(&at_run_dir, &p.task_id, "", p.history_limit, false, None)
+            let request = RunsStartParams {
+                task_id: Some(p.task_id.clone()),
+                agent_id: p.agent_id.clone(),
+                mode: Some("task".to_string()),
+                context: p.context.clone(),
+                ..Default::default()
             };
 
-            if !history_messages.is_empty() {
-                markdown.push_str("## Conversation History\n\n");
-                for msg in &history_messages {
+            let result = build_export_prompt(
+                &workspace_root,
+                &task_path,
+                &p.task_id,
+                &agent_id,
+                Some(&request),
+                p.user_input.as_deref(),  // 传入用户输入作为 Layer 7
+            ).await;
+
+            // 各层之间用分隔线组织
+            // Layer 2: History Summary (已包含 "# History Summary" 标题)
+            if let Some(ref summary) = result.layer_history_summary {
+                markdown.push_str("\n---\n\n");
+                // 将一级标题降为二级，避免与主标题冲突
+                let adjusted = summary.replace("# History Summary", "## Layer 2: History Summary");
+                markdown.push_str(&adjusted);
+            }
+
+            // Layer 3: Recent Conversation (原始消息，需要添加标题)
+            if !result.layer_recent_messages.is_empty() {
+                markdown.push_str("\n---\n\n");
+                markdown.push_str("## Layer 3: Recent Conversation\n\n");
+                for msg in &result.layer_recent_messages {
                     let role = match msg.role.as_str() {
                         "user" => "User",
                         "assistant" => "Assistant",
@@ -518,41 +623,60 @@ async fn handle_tasks_export_prompt(msg: &ClientMessage) -> ServerMessage {
                         markdown.push_str("\n\n");
                     }
                 }
-                markdown.push_str("---\n\n");
             }
 
-            // 3. Current Environment
-            let mut prompt_builder = PromptBuilder::new(Some(task_path.clone()), None)
-                .with_working_dir(task_path.clone());
+            // Layer 4: Task Context (已包含 "# Task Context" 标题)
+            if let Some(ref task_context) = result.layer_task_context {
+                markdown.push_str("\n---\n\n");
+                // 将一级标题降为二级
+                let adjusted = task_context.replace("# Task Context", "## Layer 4: Task Context");
+                markdown.push_str(&adjusted);
+            }
 
-            // Build UI context
-            let ui_context = UiContext {
-                focused_file: p.focused_file.clone(),
-                selection: p.selection.as_ref().map(|s| TextSelection {
-                    text: s.text.clone(),
-                    start_line: s.start_line,
-                    end_line: s.end_line,
-                    byte_offset: s.byte_offset,
-                    byte_count: s.byte_count,
-                }),
-            };
-            prompt_builder = prompt_builder.with_ui_context(ui_context);
+            // Layer 5: Environment (不带标题，需要添加)
+            if let Some(ref environment) = result.layer_environment {
+                if !environment.is_empty() {
+                    markdown.push_str("\n---\n\n");
+                    markdown.push_str("## Layer 5: Current Environment\n\n");
+                    markdown.push_str(environment);
+                }
+            }
 
-            let environment_section = prompt_builder.build_layer4();
-            if !environment_section.is_empty() {
-                markdown.push_str("## Current Environment\n\n");
-                markdown.push_str(&environment_section);
-                markdown.push_str("\n\n");
+            // Layer 6: Working Set (已包含 "# Current Working Set" 标题)
+            if let Some(ref working_set) = result.layer_working_set {
+                markdown.push_str("\n---\n\n");
+                // 将一级标题降为二级
+                let adjusted = working_set.replace("# Current Working Set", "## Layer 6: Working Set");
+                markdown.push_str(&adjusted);
+            }
+
+            // Layer 7: User Request
+            markdown.push_str("\n---\n\n");
+            markdown.push_str("## Layer 7: User Request\n\n");
+            if let Some(ref user_question) = result.layer_user_question {
+                markdown.push_str(user_question);
+                markdown.push_str("\n");
+            } else {
+                markdown.push_str("*User input would be added here during actual run.*\n");
             }
 
             // Footer
-            markdown.push_str("---\n\n*Exported from ArtifactTrace*\n");
+            markdown.push_str("\n---\n\n*Exported from ArtifactTrace*\n");
 
             let bytes = markdown.len();
 
             ServerMessage::success(&msg.msg_type, msg.id.clone(), serde_json::json!({
                 "markdown": markdown,
-                "bytes": bytes
+                "bytes": bytes,
+                "token_stats": {
+                    "history_summary_tokens": result.token_stats.history_summary_tokens,
+                    "recent_history_tokens": result.token_stats.recent_history_tokens,
+                    "task_context_tokens": result.token_stats.task_context_tokens,
+                    "environment_tokens": result.token_stats.environment_tokens,
+                    "working_set_tokens": result.token_stats.working_set_tokens,
+                    "user_question_tokens": result.token_stats.user_question_tokens,
+                    "total_tokens": result.token_stats.total_tokens,
+                }
             }))
         }
         Err(_) => ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::InvalidParams, "Invalid parameters. Required: task_id"),

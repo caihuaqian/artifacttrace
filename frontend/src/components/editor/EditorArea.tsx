@@ -45,6 +45,16 @@ export default function EditorArea({ onSave, onLoad, onSelectionChange }: Props)
   const { tabs, activeTabId, contents, isLoading, updateContent, currentTaskId } = useEditorStore();
   const monacoRef = useRef<any>(null);
   const prevActiveTabIdRef = useRef<string | null>(null);
+  //! Ref to keep latest onSave callback (avoid stale closure in addCommand)
+  const onSaveRef = useRef(onSave);
+  //! DiffEditor refs (for cleanup)
+  const diffEditorRef = useRef<any>(null);
+  const diffTabEditorRef = useRef<any>(null);
+
+  //! Keep onSaveRef updated
+  useEffect(() => {
+    onSaveRef.current = onSave;
+  }, [onSave]);
 
   //! Get active tab
   const activeTab = tabs.find(t => t.fileId === activeTabId);
@@ -53,6 +63,12 @@ export default function EditorArea({ onSave, onLoad, onSelectionChange }: Props)
   const isDiffTab = activeTab?.isDiffTab ?? false;
   const isVersionHistoryTab = activeTab?.isVersionHistoryTab ?? false;
   const diffInfo = activeTab?.diffInfo;
+
+  //! Get Monaco language (must be before early returns for hooks rules)
+  const language = useMemo(() => {
+    if (!activeTab) return 'plaintext';
+    return getMonacoLanguage(activeTab.fileType, activeTab.fileName);
+  }, [activeTab?.fileType, activeTab?.fileName]);
 
   //! ========== Version History Tab State (always declared) ==========
   const [versions, setVersions] = useState<FileVersion[]>([]);
@@ -69,6 +85,46 @@ export default function EditorArea({ onSave, onLoad, onSelectionChange }: Props)
   const [isLoadingDiffContent, setIsLoadingDiffContent] = useState(false);
   const [originalRunId, setOriginalRunId] = useState(diffInfo?.originalRunId || '');
   const [modifiedRunId, setModifiedRunId] = useState(diffInfo?.modifiedRunId || '');
+
+  //! Compute blob_ids from run_ids (at top level for hooks)
+  const originalBlobId = diffVersions.find(v => v.run_id === originalRunId)?.blob_id || '';
+  const modifiedBlobId = diffVersions.find(v => v.run_id === modifiedRunId)?.blob_id || '';
+
+  //! Cleanup version history diff editor models
+  useEffect(() => {
+    return () => {
+      if (diffEditorRef.current) {
+        try {
+          const editor = diffEditorRef.current;
+          const originalModel = editor.getOriginalEditor()?.getModel();
+          const modifiedModel = editor.getModifiedEditor()?.getModel();
+          if (originalModel) originalModel.dispose();
+          if (modifiedModel) modifiedModel.dispose();
+        } catch (e) {
+          // Ignore cleanup errors
+        }
+        diffEditorRef.current = null;
+      }
+    };
+  }, [leftBlobId, rightBlobId]);
+
+  //! Cleanup diff tab editor models
+  useEffect(() => {
+    return () => {
+      if (diffTabEditorRef.current) {
+        try {
+          const editor = diffTabEditorRef.current;
+          const originalModel = editor.getOriginalEditor()?.getModel();
+          const modifiedModel = editor.getModifiedEditor()?.getModel();
+          if (originalModel) originalModel.dispose();
+          if (modifiedModel) modifiedModel.dispose();
+        } catch (e) {
+          // Ignore cleanup errors
+        }
+        diffTabEditorRef.current = null;
+      }
+    };
+  }, [originalBlobId, modifiedBlobId]);
 
   //! ========== Version History Tab: Load version list on tab open ==========
   useEffect(() => {
@@ -213,7 +269,7 @@ export default function EditorArea({ onSave, onLoad, onSelectionChange }: Props)
     Modal.confirm({
       title: '删除历史版本',
       icon: <ExclamationCircleOutlined />,
-      content: `确定删除版本 "${version.user_message || '手动保存'}" (${version.timestamp_str})？删除后无法恢复。`,
+      content: `确定删除版本 "${version.commit_message || '手动保存'}" (${version.timestamp_str})？删除后无法恢复。`,
       okText: '删除',
       cancelText: '取消',
       okButtonProps: { danger: true },
@@ -340,10 +396,10 @@ export default function EditorArea({ onSave, onLoad, onSelectionChange }: Props)
       editorInstances.set(activeTabId, editor);
     }
 
-    //! Register save shortcut
+    //! Register save shortcut (use ref to avoid stale closure)
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-      if (activeTabId && onSave) {
-        onSave(activeTabId);
+      if (activeTabId && onSaveRef.current) {
+        onSaveRef.current(activeTabId);
       }
     });
 
@@ -435,7 +491,7 @@ const handleVersionChange = useCallback(async (side: 'original' | 'modified', bl
   try {
     const result = await fileVersionGet(taskId, activeTab.filePath, blobId);
     const version = diffVersions.find(v => v.blob_id === blobId);
-    const label = version ? `${version.timestamp_str} - ${version.user_message || '手动保存'}` : blobId;
+    const label = version ? `${version.timestamp_str} - ${version.commit_message || '手动保存'}` : blobId;
     const runId = version?.run_id || '';
 
     //! Update store
@@ -517,9 +573,6 @@ const handleVersionChange = useCallback(async (side: 'original' | 'modified', bl
     );
   }
 
-  //! Get Monaco language
-  const language = useMemo(() => getMonacoLanguage(activeTab.fileType, activeTab.fileName), [activeTab]);
-
   //! Key for forcing remount
   const editorKey = `${activeTabId}_${activeTab.loadedAt || 0}`;
 
@@ -535,13 +588,13 @@ const handleVersionChange = useCallback(async (side: 'original' | 'modified', bl
     //! Get current version label
     const currentVersion = versions.find(v => v.blob_id === leftBlobId);
     const leftLabel = currentVersion
-      ? `${currentVersion.timestamp_str} - ${currentVersion.user_message || '手动保存'}`
+      ? `${currentVersion.timestamp_str} - ${currentVersion.commit_message || '手动保存'}`
       : '选择版本';
 
     //! Build select options
     const versionOptions = versions.map(v => ({
       value: v.blob_id,
-      label: `${v.timestamp_str} - ${v.user_message || '手动保存'}`,
+      label: `${v.timestamp_str} - ${v.commit_message || '手动保存'}`,
     }));
 
     //! Right select has additional <无> option at the start
@@ -602,7 +655,7 @@ const handleVersionChange = useCallback(async (side: 'original' | 'modified', bl
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  {v.user_message || '手动保存'}
+                  {v.commit_message || '手动保存'}
                 </div>
                 <div style={{ color: '#999', fontSize: '12px' }}>{v.timestamp_str}</div>
               </div>
@@ -623,7 +676,8 @@ const handleVersionChange = useCallback(async (side: 'original' | 'modified', bl
     );
 
     //! Handle diff editor mount - store reference for cleanup
-    const handleDiffEditorMount = (_editor: any, monaco: any) => {
+    const handleDiffEditorMount = (editor: any, monaco: any) => {
+      diffEditorRef.current = editor;
       monacoRef.current = monaco;
     };
 
@@ -741,19 +795,16 @@ const handleVersionChange = useCallback(async (side: 'original' | 'modified', bl
     //! Build select options (use blob_id for diff tab too)
     const versionOptions = diffVersions.map(v => ({
       value: v.blob_id,
-      label: `${v.timestamp_str} - ${v.user_message || '手动保存'}`,
+      label: `${v.timestamp_str} - ${v.commit_message || '手动保存'}`,
     }));
 
     //! Get diff contents
     const originalContent = contents[activeTab.fileId + ':original'] || '';
     const modifiedContent = contents[activeTab.fileId + ':modified'] || '';
 
-    //! Find blob_id for current original/modified run_id
-    const originalBlobId = diffVersions.find(v => v.run_id === originalRunId)?.blob_id || '';
-    const modifiedBlobId = diffVersions.find(v => v.run_id === modifiedRunId)?.blob_id || '';
-
     //! Handle diff editor mount
-    const handleDiffTabMount = (_editor: any, monaco: any) => {
+    const handleDiffTabMount = (editor: any, monaco: any) => {
+      diffTabEditorRef.current = editor;
       monacoRef.current = monaco;
     };
 

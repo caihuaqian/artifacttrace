@@ -3,11 +3,13 @@
 //! 使用 tokio::sync::broadcast 实现事件发布订阅
 //! 使用 TraceEvent 作为统一事件类型
 
+mod compact;
 mod queue;
 mod side_effects;
 mod trace_repair;
 mod types;
 
+pub use compact::*;
 pub use side_effects::*;
 pub use trace_repair::*;
 pub use types::*;
@@ -103,12 +105,30 @@ impl RunRegistry {
         run_id: &str,
         request: crate::ws::message::RunsStartParams,
     ) -> EnqueueResult {
-        
+        // Check if task is compacting first
+        let compact_key = (task_id.to_string(), "compact".to_string());
+        let agent_key = (task_id.to_string(), agent_id.to_string());
 
-        let key = (task_id.to_string(), agent_id.to_string());
         let mut runs = self.runs.write().await;
 
-        if runs.contains_key(&key) {
+        // 1. If compact is running, queue the request
+        if runs.contains_key(&compact_key) {
+            let prompt_summary = request.inputs.as_ref()
+                .and_then(|v| v.get("prompt"))
+                .and_then(|p| p.as_str())
+                .unwrap_or("")
+                .to_string();
+
+            drop(runs);
+            let queue_id = self.enqueue_internal(task_id, agent_id, request).await;
+            let event = TraceEvent::run_queued(&queue_id, task_id, agent_id, &prompt_summary);
+            self.publish(task_id, agent_id, event).await;
+            tracing::info!("Queued run for ({}, {}) because task is compacting", task_id, agent_id);
+            return EnqueueResult::Queued { queue_id };
+        }
+
+        // 2. If same agent is running, queue the request
+        if runs.contains_key(&agent_key) {
             let prompt_summary = request.inputs.as_ref()
                 .and_then(|v| v.get("prompt"))
                 .and_then(|p| p.as_str())
@@ -123,7 +143,7 @@ impl RunRegistry {
         } else {
             let (tx, cancelled, tracer) = self.create_run_resources(task_id, run_id).await;
 
-            runs.insert(key, RunningRun {
+            runs.insert(agent_key, RunningRun {
                 run_id: run_id.to_string(),
                 task_id: task_id.to_string(),
                 agent_id: agent_id.to_string(),
@@ -134,6 +154,7 @@ impl RunRegistry {
                 current_tool_call_id: None,
                 pending_side_effects: HashMap::new(),
                 streaming_content: String::new(),
+                compact_state: None,  // Normal run, no compact state
                 call_from: None,
                 parent_run_id: None,
                 root_run_id: None,
@@ -180,6 +201,7 @@ impl RunRegistry {
             current_tool_call_id: None,
             pending_side_effects: HashMap::new(),
             streaming_content: String::new(),
+            compact_state: None,  // Normal run, no compact state
             call_from,
             parent_run_id,
             root_run_id,
@@ -303,7 +325,7 @@ impl RunRegistry {
     pub async fn add_task_subscriber(&self, task_id: &str, event_tx: mpsc::Sender<TaskMessage>) -> Vec<(String, String)> {
         {
             let mut subscribers = self.task_subscribers.write().await;
-            subscribers.entry(task_id.to_string()).or_default().push(TaskSubscriber { event_tx });
+            subscribers.entry(task_id.to_string()).or_default().push(TaskSubscriber { event_tx: event_tx.clone() });
         }
 
         let mut runs = self.runs.write().await;
@@ -316,10 +338,38 @@ impl RunRegistry {
                     e.event_type == TraceEventType::RunCompleted || e.event_type == TraceEventType::RunFailed
                 }).unwrap_or(false);
 
-                if completed {
+                // Check if this is a compact run
+                if agent_id == "compact" {
+                    // Compact runs don't have RunCompleted/RunFailed, check compact_state
+                    let is_compact_done = run.compact_state.as_ref()
+                        .map(|s| s.status == CompactStatus::Completed || s.status == CompactStatus::Failed)
+                        .unwrap_or(false);
+
+                    if !is_compact_done {
+                        running.push((agent_id.clone(), run.run_id.clone()));
+
+                        // Send cached compact progress event to new subscriber
+                        if let Some(ref state) = run.compact_state {
+                            let progress_event = TraceEvent::compact_progress(
+                                &run.run_id,
+                                task_id,
+                                state.progress,
+                                state.message.as_deref(),
+                            );
+                            // Send directly to the new subscriber
+                            let _ = event_tx.try_send(TaskMessage::TraceEvent(progress_event));
+                        }
+                    }
+                } else if completed {
                     to_remove.push((tid.clone(), agent_id.clone()));
                 } else {
                     running.push((agent_id.clone(), run.run_id.clone()));
+
+                    // Send cached streaming_content for normal runs
+                    if !run.streaming_content.is_empty() {
+                        let chunk_event = TraceEvent::model_call_chunk(&run.run_id, &run.streaming_content);
+                        let _ = event_tx.try_send(TaskMessage::TraceEvent(chunk_event));
+                    }
                 }
             }
         }
@@ -334,9 +384,24 @@ impl RunRegistry {
             .filter(|((tid, _), _)| tid == task_id)
             .map(|(_, run)| {
                 let mut events = run.history.clone();
-                if !run.streaming_content.is_empty() {
+
+                // Add streaming content for normal runs
+                if !run.streaming_content.is_empty() && run.agent_id != "compact" {
                     events.push(TraceEvent::model_call_chunk(&run.run_id, &run.streaming_content));
                 }
+
+                // Add compact progress for compact runs
+                if run.agent_id == "compact" {
+                    if let Some(ref state) = run.compact_state {
+                        events.push(TraceEvent::compact_progress(
+                            &run.run_id,
+                            task_id,
+                            state.progress,
+                            state.message.as_deref(),
+                        ));
+                    }
+                }
+
                 (run.agent_id.clone(), run.run_id.clone(), events)
             })
             .collect()

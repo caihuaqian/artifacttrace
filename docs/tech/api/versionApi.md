@@ -105,7 +105,7 @@ GET /api/tasks/{taskId}/files/{path}/versions/{blobId}
 ### 请求
 
 ```
-POST /api/tasks/{taskId}/files/{path}/restore/{runId}
+POST /api/tasks/{taskId}/files/{path}/restore/{blobId}
 ```
 
 ### 说明

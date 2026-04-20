@@ -199,6 +199,12 @@ impl HistoryManager {
         compact::compact_history(self, task_id, agent_id, keep_recent).await
     }
 
+    /// 检查是否有足够的 run 可以 compact
+    /// 返回可 compact 的 run 数量
+    pub fn check_can_compact(&self, task_id: &str, keep_recent: usize) -> usize {
+        compact::get_runs_to_compact_count(self, task_id, keep_recent)
+    }
+
     /// 获取精确的 History token 统计
     pub async fn get_history_stats(&self, task_id: &str) -> HistoryStats {
         estimate::get_history_stats(self, task_id).await

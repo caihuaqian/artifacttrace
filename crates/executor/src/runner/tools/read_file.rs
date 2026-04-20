@@ -4,8 +4,9 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 
-use crate::runner::tool::{Tool, ToolError, ToolOutput, require_str, optional_str};
+use crate::runner::tool::{Tool, ToolError, ToolOutput, require_str, optional_str, soft_error_param};
 use crate::runner::RunnerContext;
+use artifacttrace_workspace::{FuzzyMatchResult, fuzzy_match_path};
 
 /// Maximum file size to read (1MB)
 const MAX_READ_SIZE: u64 = 1024 * 1024;
@@ -73,9 +74,31 @@ impl Tool for ReadFileTool {
     ) -> Result<ToolOutput, ToolError> {
         let start = Instant::now();
 
-        // Get path parameter
-        let path_str = require_str(&params, "path")?;
-        let path = ctx.resolve_path(path_str);
+        // Get path parameter - return soft error for missing params
+        let path_str = match require_str(&params, "path") {
+            Ok(s) => s,
+            Err(e) => return Ok(soft_error_param(e.to_string())),
+        };
+
+        // 三阶段模糊匹配
+        let base_dir = ctx.task_dir.as_ref().unwrap_or(&ctx.workspace_root);
+        let match_result = fuzzy_match_path(base_dir, path_str);
+
+        tracing::info!(
+            "[ReadFile] fuzzy_match result: original={}, matched={}, is_fuzzy={}",
+            path_str,
+            match_result.matched_path_str().unwrap_or("none"),
+            match_result.is_fuzzy()
+        );
+
+        // 获取匹配路径
+        let path = match match_result.matched_path() {
+            Some(p) => p.clone(),
+            None => return Err(ToolError::FileNotFound(path_str.to_string())),
+        };
+
+        // 获取匹配路径字符串（用于返回）
+        let matched_path_str = match_result.matched_path_str().unwrap_or(path_str).to_string();
 
         tracing::debug!(path = %path.display(), "Reading file");
 
@@ -174,34 +197,40 @@ impl Tool for ReadFileTool {
         let duration = start.elapsed();
         let shown_lines = result.lines().count();
 
-        if truncated {
-            Ok(ToolOutput::success(
-                serde_json::json!({
-                    "path": path_str,
-                    "content": result,
-                    "lines": total_lines,
-                    "shown_lines": shown_lines,
-                    "start_line": 1,
-                    "truncated": true,
-                    "hint": format!(
-                        "File has {} lines, showing first {}. Use start_line and limit/end_line parameters to read other sections.",
-                        total_lines, shown_lines
-                    )
-                }),
-                duration,
-            ))
+        // 构建结果
+        let mut result_json = if truncated {
+            serde_json::json!({
+                "path": matched_path_str,
+                "content": result,
+                "lines": total_lines,
+                "shown_lines": shown_lines,
+                "start_line": 1,
+                "truncated": true,
+                "hint": format!(
+                    "File has {} lines, showing first {}. Use start_line and limit/end_line parameters to read other sections.",
+                    total_lines, shown_lines
+                )
+            })
         } else {
-            Ok(ToolOutput::success(
-                serde_json::json!({
-                    "path": path_str,
-                    "content": result,
-                    "lines": total_lines,
-                    "shown_lines": shown_lines,
-                    "start_line": start_line
-                }),
-                duration,
-            ))
+            serde_json::json!({
+                "path": matched_path_str,
+                "content": result,
+                "lines": total_lines,
+                "shown_lines": shown_lines,
+                "start_line": start_line
+            })
+        };
+
+        // 添加模糊匹配信息
+        if match_result.is_fuzzy() {
+            result_json["original_path"] = serde_json::json!(path_str);
+            result_json["fuzzy_matched"] = serde_json::json!(true);
+            if let Some(hint) = match_result.hint(path_str) {
+                result_json["fuzzy_hint"] = serde_json::json!(hint);
+            }
         }
+
+        Ok(ToolOutput::success(result_json, duration))
     }
 }
 

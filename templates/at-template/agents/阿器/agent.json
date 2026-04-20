@@ -2,7 +2,7 @@
   "id": "阿器",
   "name": "阿器",
   "description": "一个可以操作浏览器的智能体",
-  "avatar": "🧑‍🔧",
+  "avatar": "🐶",
   "tool_permissions": {
     "mode": "whitelist",
     "allowed": [
@@ -35,9 +35,11 @@
       "read_file",
       "write_file",
       "search_file",
-      "http"
+      "http",
+      "shell"
     ],
-    "denied": []
+    "denied": [],
+    "canCallAgent": false
   },
   "metadata": {
     "version": "1.0.0"

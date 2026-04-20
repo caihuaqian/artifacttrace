@@ -1,19 +1,24 @@
 //! Template and Skill API endpoints (HTTP)
 
 export interface TaskTemplateSummary {
-  template_id: string;
+  id: string;
   name: string;
-  description: string;
+  description?: string;
+  directory: string;
+  agent?: string;
+  exists: boolean;
 }
 
 export interface TaskTemplate {
-  template_id: string;
+  id: string;
   name: string;
-  description: string;
-  context: string[];
-  skills: string[];
-  artifacts: string[];
-  template_md_path?: string;
+  description?: string;
+  directory: string;
+  agent?: string;
+  exists: boolean;
+  context?: string[];
+  skills?: string[];
+  artifacts?: string[];
 }
 
 export interface SkillSummary {

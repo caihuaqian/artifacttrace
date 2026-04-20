@@ -30,6 +30,12 @@ pub enum TraceEventType {
 
     // 文件变化事件（不持久化，用于前端刷新）
     FileChanged,
+
+    // Compact 事件（特殊 Run）
+    CompactStarted,
+    CompactProgress,
+    CompactCompleted,
+    CompactFailed,
 }
 
 impl TraceEventType {
@@ -40,7 +46,8 @@ impl TraceEventType {
             TraceEventType::ToolCallChunk |
             TraceEventType::FileChanged |
             TraceEventType::RunQueued |
-            TraceEventType::RunDequeued
+            TraceEventType::RunDequeued |
+            TraceEventType::CompactProgress  // Progress 不持久化，只推送
         )
     }
 }

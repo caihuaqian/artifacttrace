@@ -16,6 +16,20 @@ interface Props {
   onViewVersion: (runId: string, content: string, userMessage?: string) => void;
 }
 
+//! 格式化毫秒时间戳为本地时间字符串
+function formatLocalTime(timestampMs: number): string {
+  const date = new Date(timestampMs);
+  return date.toLocaleString('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+}
+
 export default function FileVersionHistory({
   taskId,
   filePath,
@@ -33,10 +47,10 @@ export default function FileVersionHistory({
   });
 
   // Handle view button click
-  const handleView = async (runId: string, userMessage?: string) => {
+  const handleView = async (blobId: string, userMessage?: string) => {
     try {
-      const version = await fileVersionGet(taskId, filePath, runId);
-      onViewVersion(runId, version.content, userMessage);
+      const version = await fileVersionGet(taskId, filePath, blobId);
+      onViewVersion(blobId, version.content, userMessage);
       onClose();
     } catch (e) {
       console.error('Failed to get version:', e);
@@ -66,15 +80,15 @@ export default function FileVersionHistory({
                 <Button
                   size="small"
                   icon={<EyeOutlined />}
-                  onClick={() => handleView(v.run_id, v.user_message)}
+                  onClick={() => handleView(v.blob_id, v.commit_message)}
                 >
                   {t('versionHistory.view')}
                 </Button>,
               ]}
             >
               <List.Item.Meta
-                title={v.user_message || v.run_id.slice(0, 20)}
-                description={`${v.timestamp_str} (${v.run_id.slice(0, 10)}...)`}
+                title={v.commit_message || v.run_id.slice(0, 20)}
+                description={`${formatLocalTime(v.timestamp_ms)} (${v.run_id.slice(0, 10)}...)`}
               />
             </List.Item>
           )}

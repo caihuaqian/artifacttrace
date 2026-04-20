@@ -4,23 +4,48 @@ import { getWsClient } from './ws';
 import type { WsMessage } from './ws';
 import type { RunStartContext } from './runApi';
 
+//! Token Estimate Response - Layer breakdown
 export interface TokenEstimateResponse {
-  system_prompt_tokens: number;
+  //! Layer 1: Identity tokens
+  identity_tokens: number;
+  //! Layer 2: History Summary tokens
   history_summary_tokens: number;
-  history_messages_tokens: number;
-  user_input_tokens: number;
-  context_tokens: number;
+  //! Layer 3: Recent History tokens
+  recent_history_tokens: number;
+  //! Layer 4: Task Context tokens
+  task_context_tokens: number;
+  //! Layer 5: Environment tokens
+  environment_tokens: number;
+  //! Layer 6: Working Set tokens
+  working_set_tokens: number;
+  //! Layer 7: User Question tokens
+  user_question_tokens: number;
+  //! Total tokens
   total_tokens: number;
-  has_summary: boolean;
+  //! Layer breakdown object
+  layer_breakdown: {
+    layer1_identity: number;
+    layer2_history_summary: number;
+    layer3_recent_history: number;
+    layer4_task_context: number;
+    layer5_environment: number;
+    layer6_working_set: number;
+    layer7_user_question: number;
+  };
+  //! Has history summary
+  has_history_summary: boolean;
+  //! Recent messages count
   recent_messages_count: number;
 }
 
 export interface CompactResultResponse {
-  summary_id: string | null;
-  compacted_runs: number;
-  original_tokens: number;
-  summary_tokens: number;
-  saved_tokens: number;
+  compact_id: string | null;
+  status: 'pending' | 'skipped' | 'completed' | 'failed';
+  summary_id?: string | null;
+  compacted_runs?: number;
+  original_tokens?: number;
+  summary_tokens?: number;
+  saved_tokens?: number;
   message?: string;
 }
 

@@ -58,6 +58,29 @@ pub struct QueuedRunRequest {
     pub enqueued_at: i64,
 }
 
+/// Compact 状态
+#[derive(Debug, Clone, Serialize)]
+pub struct CompactState {
+    /// Compact ID
+    pub compact_id: String,
+    /// 状态
+    pub status: CompactStatus,
+    /// 进度 (0-100)
+    pub progress: u8,
+    /// 当前步骤描述
+    pub message: Option<String>,
+}
+
+/// Compact 状态枚举
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CompactStatus {
+    Pending,
+    Running,
+    Completed,
+    Failed,
+}
+
 /// 正在运行的 Run 信息
 pub struct RunningRun {
     pub run_id: String,
@@ -78,6 +101,9 @@ pub struct RunningRun {
     /// 累积的流式输出内容（model_call_chunk 内容合并）
     /// 用于在 subscribe 时发送完整的历史流式输出
     pub streaming_content: String,
+    /// Compact 状态缓存（仅 compact run 使用）
+    /// 用于刷新页面后恢复 compact 进度显示
+    pub compact_state: Option<CompactState>,
     /// 多智能体调度字段
     pub call_from: Option<String>,
     pub parent_run_id: Option<String>,

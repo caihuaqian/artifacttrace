@@ -164,11 +164,16 @@ pub trait Tool: Send + Sync {
 }
 
 /// Extract a required string parameter from a JSON object.
+///
+/// Returns a friendly error message for LLM to understand and fix.
 pub fn require_str<'a>(params: &'a serde_json::Value, name: &str) -> Result<&'a str, ToolError> {
     params
         .get(name)
         .and_then(|v| v.as_str())
-        .ok_or_else(|| ToolError::InvalidParameters(format!("missing '{}' parameter", name)))
+        .ok_or_else(|| ToolError::InvalidParameters(format!(
+            "Missing required parameter '{}'. Please provide the '{}' parameter in your tool call.",
+            name, name
+        )))
 }
 
 /// Extract an optional string parameter from a JSON object.
@@ -177,11 +182,24 @@ pub fn optional_str<'a>(params: &'a serde_json::Value, name: &str) -> Option<&'a
 }
 
 /// Extract a required parameter of any type from a JSON object.
+///
+/// Returns a friendly error message for LLM to understand and fix.
 pub fn require_param<'a>(
     params: &'a serde_json::Value,
     name: &str,
 ) -> Result<&'a serde_json::Value, ToolError> {
     params
         .get(name)
-        .ok_or_else(|| ToolError::InvalidParameters(format!("missing '{}' parameter", name)))
+        .ok_or_else(|| ToolError::InvalidParameters(format!(
+            "Missing required parameter '{}'. Please provide the '{}' parameter in your tool call.",
+            name, name
+        )))
+}
+
+/// Create a soft error output for parameter errors.
+///
+/// This returns a success response containing an error message,
+/// allowing LLM to see the error and retry with corrected parameters.
+pub fn soft_error_param(message: impl Into<String>) -> ToolOutput {
+    ToolOutput::error(message.into(), std::time::Duration::ZERO)
 }

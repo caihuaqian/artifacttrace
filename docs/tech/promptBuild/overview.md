@@ -18,7 +18,7 @@ Layer 2: History Summary    → 压缩的历史摘要            (过去发生�
 Layer 3: Recent Conversation → 最近几轮完整对话          (刚才做了什么)
         │
         ▼
-Layer 4: Task Context       → SKILLS + TASK.md         (这次要做什么)
+Layer 4: Task Context       → TASK.md +SKILLS         (这次要做什么)
         │
         ▼
 Layer 5: Environment        → UI 状态 + 工作目录        (在哪做)

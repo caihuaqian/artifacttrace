@@ -8,6 +8,7 @@ use artifacttrace_llm::ToolCallRequest;
 use super::types::{AgenticLoop, ToolCallResult};
 use crate::runner::context::RunnerContext;
 use crate::runner::tool::{ToolError, ToolOutput};
+use crate::runner::blob_store::{BlobStore, CommitType, BlobInfo};
 
 impl AgenticLoop {
     /// Execute tool calls with trace recording.
@@ -142,15 +143,37 @@ impl AgenticLoop {
 
         match &execution_result {
             Ok(output) => {
+                // Commit version to BlobStore (if applicable)
+                let blob_info = self.commit_tool_output(&call.name, &output.result, ctx).await;
+
+                // Build result with blob info if available
+                let result_json = if let Some(ref blob) = blob_info {
+                    // Add blob_id + preview, truncate large content
+                    let mut result_map = output.result.clone();
+                    result_map["blob_id"] = serde_json::json!(blob.blob_id);
+                    result_map["preview"] = serde_json::json!(blob.preview);
+                    // Mark content as truncated if > 200 chars (Phase 3 会处理)
+                    if let Some(content) = result_map.get("content") {
+                        if let Some(content_str) = content.as_str() {
+                            if content_str.len() > 200 {
+                                result_map["content_truncated"] = serde_json::json!(true);
+                            }
+                        }
+                    }
+                    result_map
+                } else {
+                    output.result.clone()
+                };
+
                 self.emit_event("tool_call_completed", &serde_json::json!({
                     "run_id": ctx.run_id,
                     "agent_id": ctx.agent_id,
                     "step_id": step_id,
                     "tool_call_id": call.id,
                     "tool_name": call.name,
-                    "result": output.result,
-                    "input_files": input_files,   // 读取的文件
-                    "output_files": output_files, // 写入的文件
+                    "result": result_json,
+                    "input_files": input_files,
+                    "output_files": output_files,
                     "modified_files": modified_files,
                     "duration_ms": duration_ms
                 }).to_string());
@@ -221,5 +244,146 @@ impl AgenticLoop {
                 Err(ToolError::Timeout(timeout_duration))
             }
         }
+    }
+
+    /// Commit tool output to BlobStore.
+    ///
+    /// 根据 tool_name 判断是否需要 commit 版本：
+    /// - read_file: 无版本则 commit baseline
+    /// - write_file: 每次 commit 新版本
+    /// - apply_patch: 每次 commit 新版本
+    async fn commit_tool_output(
+        &self,
+        tool_name: &str,
+        result: &serde_json::Value,
+        ctx: &RunnerContext,
+    ) -> Option<BlobInfo> {
+        // 只处理需要版本追踪的 tool
+        if !matches!(tool_name, "read_file" | "write_file" | "apply_patch" | "delete_file" | "move_file") {
+            return None;
+        }
+
+        // BlobStore 必须存在（task mode）
+        let store = ctx.blob_store.as_ref()?;
+
+        // 处理 delete_file
+        if tool_name == "delete_file" {
+            let path_str = result.get("path").and_then(|p| p.as_str())?;
+            let absolute_path = ctx.resolve_path(path_str);
+            let relative_path = Self::get_relative_path(&absolute_path, ctx);
+
+            // 只记录文件删除（不记录目录）
+            let is_file = result.get("type").and_then(|t| t.as_str()) == Some("file");
+            if !is_file {
+                return None;
+            }
+
+            store.record_delete(&relative_path, &ctx.run_id, ctx.user_message.as_deref()).ok();
+            tracing::info!("Recorded delete for {}", relative_path);
+            return None;
+        }
+
+        // 处理 move_file
+        if tool_name == "move_file" {
+            let source_str = result.get("source").and_then(|s| s.as_str())?;
+            let dest_str = result.get("destination").and_then(|d| d.as_str())?;
+
+            let source_absolute = ctx.resolve_path(source_str);
+            let dest_absolute = ctx.resolve_path(dest_str);
+            let source_relative = Self::get_relative_path(&source_absolute, ctx);
+            let dest_relative = Self::get_relative_path(&dest_absolute, ctx);
+
+            // 源文件记录删除（如果是文件）
+            if result.get("type").and_then(|t| t.as_str()) != Some("directory") {
+                store.record_delete(&source_relative, &ctx.run_id, ctx.user_message.as_deref()).ok();
+                tracing::info!("Recorded delete (move source) for {}", source_relative);
+            }
+
+            // 目标文件 commit 版本（如果存在且是文件）
+            if dest_absolute.exists() && dest_absolute.is_file() {
+                let content = tokio::fs::read(&dest_absolute).await.ok()?;
+                // 如果目标文件没有历史，用 read (baseline)；否则用 patch
+                let has_history = store.has_index(&dest_relative);
+                let commit_type = if has_history { CommitType::Patch } else { CommitType::Read };
+
+                let info = store.commit(
+                    &dest_relative,
+                    &content,
+                    &ctx.run_id,
+                    commit_type,
+                    ctx.user_message.as_deref(),
+                ).ok();
+
+                if let Some(ref blob) = info {
+                    tracing::info!(
+                        "Committed version for {} (move dest): blob_id={}, size={}, commit_by={:?}",
+                        dest_relative, blob.blob_id, blob.size, commit_type
+                    );
+                }
+                return info;
+            }
+            return None;
+        }
+
+        // 处理 read_file, write_file, apply_patch
+        // 从 result 获取文件路径
+        let path_str = result.get("path")
+            .and_then(|p| p.as_str())?;
+
+        // 获取相对路径
+        let absolute_path = ctx.resolve_path(path_str);
+        let relative_path = Self::get_relative_path(&absolute_path, ctx);
+
+        // 读取文件内容
+        let content = tokio::fs::read(&absolute_path).await.ok()?;
+
+        // 确定 commit 类型
+        let commit_type = match tool_name {
+            "read_file" => CommitType::Read,
+            "write_file" => CommitType::Write,
+            "apply_patch" => CommitType::Patch,
+            _ => return None,
+        };
+
+        // Commit 版本（传入 user_message 作为 commit_message）
+        tracing::info!(
+            "[BlobStore] commit_via_tool_result: path={}, tool={}, user_message={:?}",
+            relative_path, tool_name, ctx.user_message
+        );
+
+        let info = store.commit(
+            &relative_path,
+            &content,
+            &ctx.run_id,
+            commit_type,
+            ctx.user_message.as_deref(),
+        ).ok();
+
+        if let Some(ref blob) = info {
+            tracing::info!(
+                "Committed version for {} via {}: blob_id={}, size={}",
+                relative_path, tool_name, blob.blob_id, blob.size
+            );
+        }
+
+        info
+    }
+
+    /// Get relative path from absolute path
+    fn get_relative_path(absolute_path: &std::path::Path, ctx: &RunnerContext) -> String {
+        // Try task_dir first
+        if let Some(task_dir) = &ctx.task_dir {
+            if let Ok(relative) = absolute_path.strip_prefix(task_dir) {
+                return relative.to_string_lossy().to_string();
+            }
+        }
+
+        // Try workspace_root
+        if let Ok(relative) = absolute_path.strip_prefix(&ctx.workspace_root) {
+            return relative.to_string_lossy().to_string();
+        }
+
+        // Fallback to absolute path
+        absolute_path.to_string_lossy().to_string()
     }
 }

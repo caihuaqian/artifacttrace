@@ -63,22 +63,24 @@ function extractSourceAgent(event: TraceEvent, agentMap: Map<string, AgentInfo>)
 
   const agentRequest = inputs.find((inp: any) => inp.data_type === 'agent_request');
   if (agentRequest) {
-    const sourceAgentId = (agentRequest as any).data_id || '';
-    const sourceAgent = agentMap.get(sourceAgentId);
+    // caller_agent_id is the actual source agent (e.g., "阿排")
+    const callerAgentId = (agentRequest as any).caller_agent_id || '';
+    const sourceAgent = agentMap.get(callerAgentId);
     return {
-      sourceAgentId,
-      sourceAgentName: sourceAgent?.name || sourceAgentId,
+      sourceAgentId: callerAgentId,
+      sourceAgentName: sourceAgent?.name || callerAgentId,
       sourceAgentAvatar: sourceAgent?.avatar,
     };
   }
 
   const agentResult = inputs.find((inp: any) => inp.data_type === 'agent_result');
   if (agentResult) {
-    const sourceAgentId = (agentResult as any).data_id || '';
-    const sourceAgent = agentMap.get(sourceAgentId);
+    // For agent_result, the source is the child agent that completed
+    const callerAgentId = (agentResult as any).caller_agent_id || '';
+    const sourceAgent = agentMap.get(callerAgentId);
     return {
-      sourceAgentId,
-      sourceAgentName: sourceAgent?.name || sourceAgentId,
+      sourceAgentId: callerAgentId,
+      sourceAgentName: sourceAgent?.name || callerAgentId,
       sourceAgentAvatar: sourceAgent?.avatar,
     };
   }

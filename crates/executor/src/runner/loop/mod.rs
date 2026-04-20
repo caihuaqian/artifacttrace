@@ -74,8 +74,19 @@ impl AgenticLoop {
             let model_call_id = format!("model_{}", iteration);
             let mut model_inputs: Vec<DpmlDataRef> = available_inputs.clone();
 
-            // Add user message as input reference
-            let input_ref = DpmlDataRef::user_input(&ctx.run_id).with_content(&user_message, self.config.max_content_trunc);
+            // Add input reference based on run_mode (caller info)
+            let input_ref = match ctx.run_mode.as_deref() {
+                Some("delegate") | Some("return") => {
+                    // Agent call from another agent via callagent
+                    DpmlDataRef::agent_request(&ctx.run_id, ctx.caller_agent_id.as_deref())
+                        .with_content(&user_message, self.config.max_content_trunc)
+                }
+                _ => {
+                    // Direct user input
+                    DpmlDataRef::user_input(&ctx.run_id)
+                        .with_content(&user_message, self.config.max_content_trunc)
+                }
+            };
             model_inputs.push(input_ref);
 
             self.emit_event("model_call_started", &serde_json::json!({
@@ -98,6 +109,12 @@ impl AgenticLoop {
                     }
                     if let Some(size) = i.size {
                         json["size"] = serde_json::Value::Number(size.into());
+                    }
+                    // Add caller_agent_id for agent_request type inputs
+                    if i.data_type == artifacttrace_core::DataType::AgentRequest {
+                        if let Some(ref caller_id) = ctx.caller_agent_id {
+                            json["caller_agent_id"] = serde_json::Value::String(caller_id.clone());
+                        }
                     }
                     json
                 }).collect::<Vec<_>>()
@@ -259,26 +276,21 @@ impl AgenticLoop {
             let mut model_inputs: Vec<DpmlDataRef> = available_inputs.clone();
 
             let input_ref = match call_source {
-                "agent_call" => {
-                    let caller = ctx.caller_agent_id.clone().unwrap_or_default();
-                    DpmlDataRef {
-                        data_type: artifacttrace_core::DataType::AgentRequest,
-                        data_id: caller,
-                        ref_type: artifacttrace_core::RefType::PromptInjection,
-                        snapshot: None,
-                        size: None,
-                        content: Some(user_message.chars().take(self.config.max_content_trunc).collect()),
-                    }
+                "agent_request" => {
+                    // Agent call from another agent via callagent
+                    DpmlDataRef::agent_request(&ctx.run_id, ctx.caller_agent_id.as_deref())
+                        .with_content(user_message, self.config.max_content_trunc)
                 },
-                "return_run" => {
-                    let caller = ctx.caller_agent_id.clone().unwrap_or_default();
+                "agent_result" => {
+                    // Return from delegated agent
                     DpmlDataRef {
                         data_type: artifacttrace_core::DataType::AgentResult,
-                        data_id: caller,
+                        data_id: ctx.run_id.clone(),
                         ref_type: artifacttrace_core::RefType::PromptInjection,
                         snapshot: None,
                         size: None,
                         content: Some(user_message.chars().take(self.config.max_content_trunc).collect()),
+                        caller_agent_id: None,
                     }
                 },
                 _ => DpmlDataRef::user_input("user_message").with_content(user_message, self.config.max_content_trunc),
@@ -305,6 +317,12 @@ impl AgenticLoop {
                     }
                     if let Some(size) = i.size {
                         json["size"] = serde_json::Value::Number(size.into());
+                    }
+                    // Add caller_agent_id for agent_request type inputs
+                    if i.data_type == artifacttrace_core::DataType::AgentRequest {
+                        if let Some(ref caller_id) = ctx.caller_agent_id {
+                            json["caller_agent_id"] = serde_json::Value::String(caller_id.clone());
+                        }
                     }
                     json
                 }).collect::<Vec<_>>()

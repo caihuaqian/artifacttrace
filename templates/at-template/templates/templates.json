@@ -1,0 +1,20 @@
+{
+    "templates": [
+        {
+            "agent": "阿排",
+            "description": "研究工作的模板，调研、复现、写论文...",
+            "directory": "research",
+            "exists": true,
+            "id": "research",
+            "name": "research"
+        },
+        {
+            "agent": "阿排",
+            "description": "写PPT的模板",
+            "directory": "ppt",
+            "exists": true,
+            "id": "ppt",
+            "name": "ppt"
+        }
+    ]
+}

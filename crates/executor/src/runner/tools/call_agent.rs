@@ -86,7 +86,7 @@ impl Tool for CallAgentTool {
             "properties": {
                 "agent_id": {
                     "type": "string",
-                    "description": "Target agent ID to delegate the task to (e.g., 'worker', 'researcher')"
+                    "description": "Target agent ID to delegate the task to (e.g., '阿工', '阿器')"
                 },
                 "prompt": {
                     "type": "string",

@@ -67,16 +67,17 @@ export function parseTraceEventsToMessages(
                 (inp) => inp.data_type === 'agent_request' && inp.content
               );
               if (agentRequest?.content) {
-                const sourceAgentId = (agentRequest as any).data_id || '';
-                const sourceAgent = agentMap.get(sourceAgentId);
+                // caller_agent_id is the actual source agent (e.g., "阿排")
+                const callerAgentId = (agentRequest as any).caller_agent_id || '';
+                const sourceAgent = agentMap.get(callerAgentId);
                 messages.push({
                   id: `${msgId}-user`,
                   role: 'user',
                   content: agentRequest.content,
                   timestamp: event.timestamp,
                   runId: event.run_id,
-                  sourceAgentId,
-                  sourceAgentName: sourceAgent?.name || sourceAgentId,
+                  sourceAgentId: callerAgentId,
+                  sourceAgentName: sourceAgent?.name || callerAgentId,
                   sourceAgentAvatar: sourceAgent?.avatar,
                 });
                 userMessageAdded = true;

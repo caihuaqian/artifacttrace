@@ -3,7 +3,7 @@
 //! Combined multi-tab file editor with TabBar, EditorArea, Preview, StatusBar
 //! Version history: unified panel for viewing and comparing versions
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Spin, message, Modal } from 'antd';
 import { EditOutlined, EyeOutlined, SaveOutlined, ExclamationCircleOutlined, HistoryOutlined, BranchesOutlined } from '@ant-design/icons';
@@ -143,20 +143,7 @@ export default function MultiTabEditor({
     }
   }, [taskId, tabs, loadContent, t]);
 
-  //! Keyboard shortcut: Ctrl+S / Cmd+S to save
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 's') {
-        e.preventDefault();
-        if (activeTabId) {
-          handleSaveFile(activeTabId);
-        }
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeTabId, handleSaveFile]);
+  //! Note: Ctrl+S / Cmd+S save shortcut is handled by Monaco editor's addCommand in EditorArea.tsx
 
   //! Toggle preview mode for markdown files
   const togglePreviewMode = () => {

@@ -44,4 +44,5 @@ export type {
   TaskRunsState,
   PendingQueueItem,
   TaskChannelStore,
+  CompactProgress,
 } from './types';

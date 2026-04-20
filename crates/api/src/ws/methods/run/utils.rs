@@ -194,11 +194,19 @@ pub fn generate_summary(
     output: &str,
     status: &artifacttrace_core::RunStatus,
     error_msg: &Option<String>,
+    caller_agent_id: Option<&str>,
 ) -> String {
     let status_icon = match status {
         artifacttrace_core::RunStatus::Completed => "✓",
         artifacttrace_core::RunStatus::Failed => "✗",
         _ => "○",
+    };
+
+    // Determine caller label: [User] or [CallerAgentName]
+    let caller_label = if let Some(caller) = caller_agent_id {
+        format!("[{}]", caller)
+    } else {
+        "[User]".to_string()
     };
 
     let mut summary = format!(
@@ -207,9 +215,10 @@ Run: {}
 Agent: {} | Status: {} {}
 ════════════════════════════════════════════════════════════
 
-[User] {}
+{} {}
 "#,
         run_id, agent_id, status_icon, format!("{:?}", status),
+        caller_label,
         if user_message.chars().count() > 500 {
             format!("{}...", user_message.chars().take(500).collect::<String>())
         } else {
@@ -271,6 +280,7 @@ pub fn load_history_messages(
     const MAX_MESSAGE_CONTENT: usize = 5000;
 
     if !at_run_dir.exists() {
+        tracing::debug!("load_history_messages: at_run_dir does not exist: {:?}", at_run_dir);
         return Vec::new();
     }
 
@@ -285,6 +295,14 @@ pub fn load_history_messages(
                 if trace_path.exists() {
                     let (_, trace_agent_id) = parse_task_agent_from_trace(&trace_path);
 
+                    tracing::debug!(
+                        "load_history_messages: checking run {}, trace_agent_id={}, current_agent_id={}, filter_by_agent={}",
+                        run_dir.file_name().unwrap().to_string_lossy(),
+                        trace_agent_id,
+                        current_agent_id,
+                        filter_by_agent
+                    );
+
                     if !filter_by_agent || trace_agent_id == current_agent_id {
                         let run_id = run_dir.file_name().unwrap().to_string_lossy().to_string();
                         let created_at = get_run_created_at(&trace_path);
@@ -294,6 +312,12 @@ pub fn load_history_messages(
             }
         }
     }
+
+    tracing::debug!(
+        "load_history_messages: collected {} runs, after_run_id={:?}",
+        run_dirs.len(),
+        after_run_id
+    );
 
     // 按创建时间正序（旧的在前）
     run_dirs.sort_by(|a, b| {
@@ -306,15 +330,20 @@ pub fn load_history_messages(
     if let Some(after_id) = after_run_id {
         let after_index = run_dirs.iter().position(|(id, _, _, _)| id == after_id);
         if let Some(idx) = after_index {
+            tracing::debug!("load_history_messages: filtering runs after {} (index {}), keeping {} runs", after_id, idx, run_dirs.len() - idx - 1);
             // 保留 after_run_id 之后的 run（即 idx+1 开始）
             run_dirs.drain(0..idx + 1);
+        } else {
+            tracing::debug!("load_history_messages: after_run_id {} not found, keeping all {} runs", after_id, run_dirs.len());
         }
     }
 
-    // 限制数量
+    // 限制数量（max_runs=0 表示不限制）
     if max_runs > 0 && run_dirs.len() > max_runs {
         run_dirs.drain(0..run_dirs.len() - max_runs);
     }
+
+    let run_dirs_count = run_dirs.len();
 
     // 从每个 run 解析消息
     let mut messages = Vec::new();
@@ -338,6 +367,8 @@ pub fn load_history_messages(
         }
     }
 
+    tracing::debug!("load_history_messages: loaded {} messages from {} runs", messages.len(), run_dirs_count);
+
     messages
 }
 
@@ -349,6 +380,7 @@ pub fn load_agent_history_messages(agent_run_dir: &PathBuf, current_agent_id: &s
     const MAX_MESSAGE_CONTENT: usize = 5000;
 
     if !agent_run_dir.exists() {
+        tracing::debug!("load_agent_history_messages: agent_run_dir does not exist: {:?}", agent_run_dir);
         return Vec::new();
     }
 
@@ -369,6 +401,13 @@ pub fn load_agent_history_messages(agent_run_dir: &PathBuf, current_agent_id: &s
         }
     }
 
+    tracing::debug!(
+        "load_agent_history_messages: collected {} runs from {:?}, max_runs={}",
+        run_dirs.len(),
+        agent_run_dir,
+        max_runs
+    );
+
     // 按创建时间正序
     run_dirs.sort_by(|a, b| {
         let a_time = a.2.as_deref().unwrap_or("");
@@ -376,10 +415,12 @@ pub fn load_agent_history_messages(agent_run_dir: &PathBuf, current_agent_id: &s
         a_time.cmp(b_time)
     });
 
-    // 限制数量
+    // 限制数量（max_runs=0 表示不限制）
     if max_runs > 0 && run_dirs.len() > max_runs {
         run_dirs.drain(0..run_dirs.len() - max_runs);
     }
+
+    let run_dirs_count = run_dirs.len();
 
     // 解析消息
     let mut messages = Vec::new();
@@ -396,6 +437,8 @@ pub fn load_agent_history_messages(agent_run_dir: &PathBuf, current_agent_id: &s
             break;
         }
     }
+
+    tracing::debug!("load_agent_history_messages: loaded {} messages from {} runs", messages.len(), run_dirs_count);
 
     messages
 }

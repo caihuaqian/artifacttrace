@@ -66,8 +66,8 @@ export default function NewTaskModal({ visible, onClose, onSubmit }: NewTaskModa
   const templateOptions = [
     { value: '', label: t('tasks.noTemplate') },
     ...templates.map(t => ({
-      value: t.template_id,
-      label: `${t.name} (${t.template_id})`,
+      value: t.id,
+      label: t.description ? `${t.name} - ${t.description}` : t.name,
     })),
   ];
 

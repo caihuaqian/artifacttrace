@@ -71,7 +71,7 @@ function TaskTemplateCard({ template, onEdit, onDelete }: {
         fontSize: 12,
         color: 'var(--text-tertiary)',
       }}>
-        ID: {template.template_id}
+        ID: {template.id}
       </div>
     </Card>
   );
@@ -116,9 +116,9 @@ function TemplateModal({ visible, template, onClose, onSubmit }: {
   template: TaskTemplate | null;
   onClose: () => void;
   onSubmit: (values: {
-    template_id: string;
+    id: string;
     name: string;
-    description: string;
+    description?: string;
     context: string[];
     skills: string[];
     artifacts: string[];
@@ -133,7 +133,7 @@ function TemplateModal({ visible, template, onClose, onSubmit }: {
     if (visible) {
       if (template) {
         form.setFieldsValue({
-          template_id: template.template_id,
+          id: template.id,
           name: template.name,
           description: template.description,
           context: template.context || [],
@@ -173,7 +173,7 @@ function TemplateModal({ visible, template, onClose, onSubmit }: {
         layout="vertical"
       >
         <Form.Item
-          name="template_id"
+          name="id"
           label={t('templates.templateId')}
           rules={[{ required: true, message: 'Template ID is required' }]}
         >
@@ -393,18 +393,18 @@ export default function TemplatesPage() {
 
   // Handle submit template
   const handleSubmitTemplate = async (values: {
-    template_id: string;
+    id: string;
     name: string;
-    description: string;
+    description?: string;
     context: string[];
     skills: string[];
     artifacts: string[];
   }) => {
     try {
       if (editingTemplate) {
-        await templatesUpdate(editingTemplate.template_id, {
+        await templatesUpdate(editingTemplate.id, {
           name: values.name,
-          description: values.description,
+          description: values.description || '',
           context: values.context,
           skills: values.skills,
           artifacts: values.artifacts,
@@ -412,9 +412,9 @@ export default function TemplatesPage() {
         message.success(t('templates.saveSuccess'));
       } else {
         await templatesCreate({
-          template_id: values.template_id,
+          template_id: values.id,
           name: values.name,
-          description: values.description,
+          description: values.description || '',
           context: values.context,
           skills: values.skills,
           artifacts: values.artifacts,
@@ -433,9 +433,9 @@ export default function TemplatesPage() {
     if (!templatesSearch.trim()) return templates;
     const query = templatesSearch.toLowerCase();
     return templates.filter(t =>
-      t.template_id.toLowerCase().includes(query) ||
+      t.id.toLowerCase().includes(query) ||
       t.name.toLowerCase().includes(query) ||
-      t.description.toLowerCase().includes(query)
+      (t.description && t.description.toLowerCase().includes(query))
     );
   }, [templates, templatesSearch]);
 
@@ -525,10 +525,10 @@ export default function TemplatesPage() {
             }}>
               {filteredTemplates.map((template) => (
                 <TaskTemplateCard
-                  key={template.template_id}
+                  key={template.id}
                   template={template}
-                  onEdit={() => handleEditTemplate(template.template_id)}
-                  onDelete={() => handleDeleteTemplate(template.template_id)}
+                  onEdit={() => handleEditTemplate(template.id)}
+                  onDelete={() => handleDeleteTemplate(template.id)}
                 />
               ))}
             </div>

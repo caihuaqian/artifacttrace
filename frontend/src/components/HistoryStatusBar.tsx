@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { compactHistory } from '../services/api';
 import { useTaskChannelStore } from '../store/taskChannelStore';
 import { Loader2, Compress } from './Icons';
+import { App } from 'antd';
 
 /// Format token number for display
 function formatToken(n: number): string {
@@ -35,22 +36,32 @@ interface HistoryStatusBarProps {
 
 export function HistoryStatusBar({ taskId, defaultAgentId }: HistoryStatusBarProps) {
   const { t } = useTranslation();
+  const { message } = App.useApp();
 
-  // 从 store 读取 history stats（包含 isCompacting 状态）
+  // 从 store 读取 history stats（包含 compactProgress 状态）
   const taskState = useTaskChannelStore((state) => state.taskStates[taskId]);
   const historyStats = taskState?.historyStats;
-  const isCompacting = historyStats?.isCompacting ?? false;
+  const compactProgress = historyStats?.compactProgress;
+  const isCompacting = compactProgress?.status === 'pending' || compactProgress?.status === 'running';
 
   // Handle compact
   async function handleCompact() {
     if (!defaultAgentId || isCompacting) return;
 
     try {
-      await compactHistory(taskId, defaultAgentId, 5);
-      // isCompacting 状态由 WebSocket 事件控制（compact_started/compact_completed）
+      console.log('[HistoryStatusBar] Calling compactHistory...');
+      const result = await compactHistory(taskId, defaultAgentId, 5);
+      console.log('[HistoryStatusBar] compactHistory result:', result);
+      console.log('[HistoryStatusBar] result.status:', result.status, 'result.message:', result.message);
+      // Handle "skipped" status (no runs to compact)
+      if (result.status === 'skipped') {
+        console.log('[HistoryStatusBar] Showing toast for skipped status');
+        message.info(result.message || t('taskDetail.noRunsToCompact'));
+      }
+      // compactProgress 状态由 WebSocket 事件控制（compact_started/compact_progress/compact_completed）
     } catch (e) {
       console.error('Compact failed:', e);
-      alert(t('taskDetail.compactFailed', { error: String(e) }));
+      message.warning(t('taskDetail.compactFailed', { error: String(e) }));
     }
   }
 
@@ -104,7 +115,7 @@ export function HistoryStatusBar({ taskId, defaultAgentId }: HistoryStatusBarPro
       <button
         onClick={handleCompact}
         disabled={isCompacting}
-        title={t('taskDetail.compactTooltip')}
+        title={isCompacting ? `压缩中 ${compactProgress?.progress || 0}%` : t('taskDetail.compactTooltip')}
         className="focus-ring"
         style={{
           padding: 'var(--space-1) var(--space-2)',
@@ -112,19 +123,24 @@ export function HistoryStatusBar({ taskId, defaultAgentId }: HistoryStatusBarPro
           display: 'flex',
           alignItems: 'center',
           gap: 'var(--space-1)',
-          background: 'var(--bg)',
+          background: isCompacting ? 'var(--system-blue-transparent)' : 'var(--bg)',
           border: '1px solid var(--separator)',
-          color: 'var(--text-secondary)',
-          cursor: 'pointer',
+          color: isCompacting ? 'var(--system-blue)' : 'var(--text-secondary)',
+          cursor: isCompacting ? 'not-allowed' : 'pointer',
           fontSize: 'var(--text-caption2)',
         }}
       >
         {isCompacting ? (
-          <Loader2 size={12} className="animate-spin" />
+          <>
+            <Loader2 size={12} className="animate-spin" />
+            <span>{compactProgress?.progress || 0}%</span>
+          </>
         ) : (
-          <Compress size={12} />
+          <>
+            <Compress size={12} />
+            <span>Compact</span>
+          </>
         )}
-        <span>Compact</span>
       </button>
     </div>
   );

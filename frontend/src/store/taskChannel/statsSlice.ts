@@ -1,7 +1,7 @@
 //! Stats slice - manages token statistics and history stats
 
 import type { StateCreator } from 'zustand';
-import type { TaskChannelStore } from './types';
+import type { TaskChannelStore, CompactProgress } from './types';
 import { DEFAULT_TASK_STATE } from './types';
 
 //! Stats slice actions
@@ -12,7 +12,7 @@ export interface StatsSlice {
     hasSummary: boolean;
     recentMessagesCount: number;
   }) => void;
-  setCompacting: (taskId: string, isCompacting: boolean) => void;
+  setCompactProgress: (taskId: string, progress: CompactProgress | undefined) => void;
   setTaskTokens: (taskId: string, inputTokens: number, outputTokens: number) => void;
   addTaskTokens: (taskId: string, inputTokens: number, outputTokens: number) => void;
 }
@@ -30,7 +30,7 @@ export const createStatsSlice: StateCreator<TaskChannelStore, [], [], StatsSlice
             historyStats: {
               ...taskState.historyStats,
               ...stats,
-              isCompacting: false, // Stats updated means compact completed
+              compactProgress: undefined, // Stats updated means compact completed
             },
           },
         },
@@ -38,7 +38,7 @@ export const createStatsSlice: StateCreator<TaskChannelStore, [], [], StatsSlice
     });
   },
 
-  setCompacting: (taskId, isCompacting) => {
+  setCompactProgress: (taskId, progress) => {
     set((state) => {
       const taskState = state.taskStates[taskId] || DEFAULT_TASK_STATE;
       return {
@@ -48,7 +48,7 @@ export const createStatsSlice: StateCreator<TaskChannelStore, [], [], StatsSlice
             ...taskState,
             historyStats: {
               ...taskState.historyStats,
-              isCompacting,
+              compactProgress: progress,
             },
           },
         },

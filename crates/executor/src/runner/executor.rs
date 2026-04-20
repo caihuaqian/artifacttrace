@@ -182,7 +182,8 @@ impl RunExecutor {
          .with_caller_agent_id(caller_agent_id)
          .with_history_mode(history_mode)
          .with_ui_context(ui_context)
-         .with_mode(mode);
+         .with_mode(mode)
+         .with_user_message(Some(user_message.to_string()));
 
         // Create agentic loop
         let loop_config = LoopConfig {
@@ -337,6 +338,8 @@ impl RunExecutor {
         history_mode: Option<String>,
         ui_context: Option<RunStartContext>,
         mode: Option<String>,
+        // User message (for version tracking commit_message)
+        user_message: Option<String>,
     ) -> Result<RunResult, ExecutorError> {
         // Emit run_started event
         self.emit_event("run_started", &serde_json::json!({
@@ -347,6 +350,11 @@ impl RunExecutor {
             "root_run_id": root_run_id,
             "parent_run_id": parent_run_id,
         }).to_string());
+
+        tracing::info!(
+            "[Executor] execute_with_messages: user_message={:?}",
+            user_message
+        );
 
         // Build runner context with tool permissions and multi-agent fields
         let ctx = RunnerContext::new(
@@ -366,7 +374,8 @@ impl RunExecutor {
          .with_caller_agent_id(caller_agent_id)
          .with_history_mode(history_mode)
          .with_ui_context(ui_context)
-         .with_mode(mode);
+         .with_mode(mode)
+         .with_user_message(user_message);
 
         // Create agentic loop
         let loop_config = LoopConfig {

@@ -134,9 +134,11 @@ fn get_workspace_root(cli: &Cli) -> PathBuf {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    // 初始化日志
+    // 初始化日志（从 RUST_LOG 环境变量读取，默认 INFO）
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::from_default_env().add_directive(tracing::Level::INFO.into()))
+        .with_env_filter(EnvFilter::builder()
+            .with_default_directive(tracing::Level::INFO.into())
+            .from_env_lossy())
         .init();
 
     let cli = Cli::parse();

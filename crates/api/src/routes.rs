@@ -98,6 +98,13 @@ pub fn create_app(frontend_path: Option<PathBuf>) -> App<impl actix_web::dev::Se
         // Docs API - 用户手册
         .route("/api/docs/user-guide", web::get().to(crate::http::get_user_guide))
         .route("/api/docs/user-guide/images/{filename}", web::get().to(crate::http::get_user_guide_image))
+        // Version API - 文件版本管理
+        .route("/api/tasks/{task_id}/files/{path}/versions", web::get().to(crate::http::list_versions))
+        .route("/api/tasks/{task_id}/files/{path}/versions/{blob_id}", web::get().to(crate::http::get_version_content))
+        .route("/api/tasks/{task_id}/files/{path}/restore/{blob_id}", web::post().to(crate::http::restore_version))
+        .route("/api/tasks/{task_id}/files/{path}/versions/{blob_id}", web::delete().to(crate::http::delete_version))
+        // Templates API - 模板列表
+        .route("/api/templates", web::get().to(crate::http::list_templates))
         // WebSocket 入口
         .route("/ws", actix_web::web::get().to(ws::ws_index));
 

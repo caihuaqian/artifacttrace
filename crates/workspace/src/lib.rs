@@ -5,6 +5,7 @@
 pub mod workspace;
 pub mod file_ops;
 pub mod path_resolver;
+pub mod path_fuzzy;
 pub mod todo_parser;
 pub mod error;
 pub mod artifact;
@@ -13,6 +14,7 @@ pub mod task_status;
 pub use workspace::{Workspace, WorkspaceManager};
 pub use file_ops::{FileReader, FileWriter};
 pub use path_resolver::{PathResolver, WorkspacePathResolver};
+pub use path_fuzzy::{FuzzyMatchResult, fuzzy_match_path};
 pub use todo_parser::{TodoParser, TodoDocument};
 pub use error::WorkspaceError;
 pub use artifact::{ArtifactRegistry, ArtifactEvent, ArtifactEventType, SharedArtifactRegistry, find_available_path};

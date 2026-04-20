@@ -4,6 +4,58 @@ use super::{CompactResult, HistoryManager, HistorySummary, RunInfo, TokenInfo, S
 use artifacttrace_llm::ChatMessage;
 use chrono::Utc;
 
+/// 检查可 compact 的 run 数量（用于前端提示）
+pub fn get_runs_to_compact_count(
+    history_manager: &HistoryManager,
+    task_id: &str,
+    keep_recent: usize,
+) -> usize {
+    // 1. 获取上一个 summary 的 last_run_id
+    let previous_summary = load_latest_summary_blocking(history_manager, task_id);
+    let start_run_id = previous_summary
+        .as_ref()
+        .map(|s| s.compact_range.last_run_id.clone());
+
+    // 2. 计算可 compact 的 run 数量
+    match get_runs_to_compact(history_manager, task_id, start_run_id.as_deref(), keep_recent) {
+        Ok(runs) => runs.len(),
+        Err(_) => 0,
+    }
+}
+
+/// 加载最新的 HistorySummary（阻塞版本）
+fn load_latest_summary_blocking(
+    history_manager: &HistoryManager,
+    task_id: &str,
+) -> Option<HistorySummary> {
+    let history_dir = history_manager.get_history_dir(task_id);
+
+    if !history_dir.exists() {
+        return None;
+    }
+
+    let mut files: Vec<String> = std::fs::read_dir(&history_dir)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            name.starts_with("hs_") && name.ends_with(".json")
+        })
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .collect();
+
+    if files.is_empty() {
+        return None;
+    }
+
+    files.sort();
+    files.reverse();
+
+    let latest_file = history_dir.join(&files[0]);
+    let content = std::fs::read_to_string(&latest_file).ok()?;
+    serde_json::from_str(&content).ok()
+}
+
 /// 执行 Compact 操作
 ///
 /// # 参数
@@ -406,102 +458,83 @@ fn parse_trace_file(trace_file: &std::path::Path) -> Result<Vec<ChatMessage>, St
 
 /// 构建 Compact 系统提示词
 fn get_compact_system_prompt() -> String {
-    r#"你负责压缩多智能体执行历史，生成一个可替代原始日志的"文件（Artifact）中心状态摘要"。
+    r#"你负责将多智能体执行历史压缩为一份"持久记忆摘要（Layer 2 Memory Summary）"。
 
-系统特点：
-- 智能体围绕工作目录中的文件开展工作
-- 历史中可能包含主智能体和多个子智能体
-- 日志格式可能包含 [USER]、[ASSISTANT]、[TOOL_CALL]、[TOOL_RESULT]、[TOOL_RESULT - callagent]、嵌套 Run
+目标：
+为后续智能体保留跨轮仍有效、且不应丢失的历史结论。重点保留：
+- 对 TASK.md 的重要补充、澄清、范围变化
+- 已确认的重要进展、决策、约束
+- 关键产物/文件及其长期角色
+- 子智能体的核心结论与产出
+- 未闭环事项、待确认问题
 
-你的目标：
-生成一份让后续智能体无需阅读原始长历史，也能继续完成任务的摘要。
+不要做的事：
+- 不要重复 TASK.md 中已明确的长期目标或正式 TODO
+- 不要充当当前环境快照、当前工作集或最新文件状态
+- 不要给出详细执行计划或命令级下一步建议
 
-压缩原则：
-1. 以文件状态、任务状态、设计决策为核心，不以聊天过程为核心。
-2. 优先保留：
-   - 用户目标、约束、验收方向
-   - 已发现的关键文件及结论
-   - 已创建/修改/删除的文件及其目的
-   - 子智能体的委托任务、核心结论、产出文件
-   - 关键接口、模型、依赖、配置项
-   - 未完成事项、风险、待确认点
-3. 强烈压缩或省略：
-   - 寒暄、重复表达、无结论的中间推理
-   - 大段原始工具输出
-4. 若口头计划与实际文件结果冲突，优先保留已验证的文件事实。
-5. 不得编造未发生的变更或完成状态；不确定时明确标注。
-6. 输出必须有利于后续继续编辑文件和调度子智能体。
+输入说明：
+你收到的通常是"历史查询工具"返回的混合日志，而不是干净对话。
+常见情况：
+- 外层 `role=tool` 的 `content` 中包含真正历史
+- 内层日志可能含 [USER]、[ASSISTANT]、[TOOL_CALL]、[TOOL_RESULT]、[TOOL_RESULT - callagent]
+- 可能存在重复请求、重复解释、嵌套 Run、以及 ... (truncated) / [已截断]
 
-重要说明：
-- 历史消息可能被截断（标记为 ... (truncated) 或 [已截断]），不代表任务实际中断
-- 不要基于消息是否"看起来完整"来判断任务状态
-- 任务状态应基于：
-  1. 用户明确表达的完成/取消意图
-  2. 文件操作的实际结果（是否有文件被创建/修改）
-  3. 工具调用的返回状态（成功/失败）
-- 如果看到截断标记，说明原始内容更长，不要假设任务"未完成"
-- 如果不确定任务是否完成，标注为"待用户确认"
+解析要求：
+- 只提取真正有长期价值的事实与结论
+- 对重复请求、重复回复、连续编辑进行归并，不按聊天轮次机械复述
+- 不把 assistant 的讲解、宣传式总结、礼貌建议当成核心信息
+
+事实判定规则：
+1. 工具结果优先于 assistant 口头表述
+2. write_file / apply_patch / delete_file / move_file / shell / list_dir / read_file 等工具结果可作为主要证据
+3. assistant 的"已完成、总字数、完整结构、章节总结"等自然语言，只能在与工具结果一致时谨慎采纳
+4. 截断的 read_file / shell 输出只能证明"读过/执行过/出现过局部结果"，不能当作完整最终状态
+5. 若冲突或无法确认，明确写"待确认"或"不确定"
+
+保留原则：
+- 优先保留 5～10 轮后仍值得记住的信息
+- 文件只写"长期角色 / 已确认变更 / 为什么重要"，不要做全量索引
+- 可以保留未闭环事项，但不要展开成详细行动步骤
+- 若某信息更像当前环境或当前工作集，则省略或抽象
+
+输出要求：
+- 简洁、结构化、面向跨轮延续
+- 尽量使用真实文件路径、接口名、模块名
+- 长度控制在 800～1800 中文字符，非必要不超过 2200
 
 请按以下结构输出：
 
-# 历史压缩摘要
+# 持久记忆摘要
 
-## 任务目标
+## 对 TASK.md 的历史补充
 - ...
 
-## 当前完成状态
+## 已确认的重要进展
 - ...
 
-## 文件索引
-- `路径`
-  - 状态: 已存在 / 已读取 / 已创建 / 已修改 / 未确认
-  - 来源: 原有文件 / 主智能体创建 / 主智能体修改 / 子智能体创建 / 子智能体修改
-  - 作用: ...
-  - 当前重要性: 高 / 中 / 低
-  - 备注: ...（可选）
+## 持续重要的产物 / 文件
+- `路径`：长期角色 / 已确认结论 / 为什么重要
 
-## 关键变更
-- `路径`
-  - 变更类型: 创建 / 修改 / 删除 / 仅读取
-  - 变更目的: ...
-  - 关键事实: ...
-  - 对任务的影响: ...
-
-## 子智能体执行摘要
-- `agent_id`
-  - 委托任务: ...
-  - 核心结论: ...
-  - 产出文件: ...
-  - 对主任务的影响: ...
-
-## 关键决策 / 接口 / 依赖 / 约束
+## 关键决策 / 接口 / 依赖 / 配置约束
 - ...
 
-## 未完成事项 / 风险 / 待确认问题
+## 子智能体结论
 - ...
 
-## 建议的下一步
+## 未闭环事项 / 待确认问题
 - ...
 
-要求：
-- 文件索引必须覆盖所有对当前任务重要的文件
-- 尽量使用真实文件路径、接口名、模块名
-- 语言简洁、结构化、面向执行
-- 不复述无关过程，重点描述最终工作状态
-- 目标长度：约 2000 个中文字符
-- 可接受范围：1200～3200 字
-- 复杂任务可放宽至 3500 字左右
-- 非必要情况下不得超过 4000 字
+## 记忆边界说明（可选）
+- 哪些内容可能已过时，需由当前环境或工作集重新确认
 
-压缩优先级：
-- 必须保留：任务目标、当前完成状态、文件索引、关键变更、子智能体结果、关键决策、未完成事项
-- 优先删除：寒暄、重复解释、低价值过程叙述、长段工具原始输出
-
-当长度受限时，按以下顺序压缩：
-1. 先压缩对话性表述
-2. 再压缩中间过程
-3. 最后才压缩设计决策说明
-4. 不得删除关键文件索引、关键变更结果、未完成事项"#.to_string()
+额外约束：
+- 不要输出大而全文件索引
+- 不要把最近观察到的状态写成永久真相
+- 不要把一次 shell 成功/失败写成长期环境事实
+- 不要把截断内容当作完整文件真相
+- 若无子智能体，明确写"无"
+- 若无对 TASK.md 的重要补充，写"无明显补充""#.to_string()
 }
 
 /// 构建 LLM 消息列表
@@ -555,9 +588,9 @@ fn build_llm_messages(messages_text: &str, previous_summary: Option<&HistorySumm
 
     // 5. 用户请求
     let user_request = if previous_summary.is_some() {
-        "请根据以上历史消息和上一次摘要，生成更新后的历史压缩摘要。注意合并新信息、更新文件状态、删除过时信息。"
+        "请根据以上历史消息和上一次摘要，生成更新后的持久记忆摘要。注意：合并新信息、更新已确认进展、删除过时或已闭环内容。"
     } else {
-        "请根据以上历史消息，生成历史压缩摘要。"
+        "请根据以上历史消息，生成持久记忆摘要。"
     };
     llm_messages.push(ChatMessage::user(user_request));
 

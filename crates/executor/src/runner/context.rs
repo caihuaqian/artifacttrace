@@ -1,7 +1,9 @@
 //! Runner context for tool execution.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use artifacttrace_core::{ToolPermissions, RunStartContext};
+use crate::runner::blob_store::BlobStore;
 
 /// Runner context passed to tools during execution.
 #[derive(Debug, Clone)]
@@ -22,6 +24,10 @@ pub struct RunnerContext {
     pub run_dir: Option<PathBuf>,
     /// Tool permissions from agent configuration.
     pub tool_permissions: ToolPermissions,
+    /// BlobStore for version tracking (optional, only for task mode).
+    pub blob_store: Option<Arc<BlobStore>>,
+    /// User message for this Run (for commit_message in version tracking).
+    pub user_message: Option<String>,
 
     // ========== 多智能体调度字段 ==========
 
@@ -81,6 +87,8 @@ impl RunnerContext {
             task_dir: None,
             run_dir: None,
             tool_permissions: ToolPermissions::default(),
+            blob_store: None,
+            user_message: None,
             depth: 0,
             root_run_id: None,
             parent_run_id: None,
@@ -102,7 +110,11 @@ impl RunnerContext {
 
     /// Set the task directory.
     pub fn with_task_dir(mut self, path: PathBuf) -> Self {
-        self.task_dir = Some(path);
+        self.task_dir = Some(path.clone());
+        // 自动初始化 BlobStore
+        if let Ok(store) = BlobStore::new(&path) {
+            self.blob_store = Some(Arc::new(store));
+        }
         self
     }
 
@@ -178,11 +190,18 @@ impl RunnerContext {
         self
     }
 
+    /// Set user message (for version tracking commit_message).
+    pub fn with_user_message(mut self, user_message: Option<String>) -> Self {
+        self.user_message = user_message;
+        self
+    }
+
     /// Infer call source type based on run_mode.
+    /// Returns data_type name for consistency.
     pub fn infer_call_source(&self) -> &'static str {
         match self.run_mode.as_deref() {
-            Some("delegate") => "agent_call",
-            Some("return") => "return_run",
+            Some("delegate") => "agent_request",
+            Some("return") => "agent_result",
             _ => "user_input",
         }
     }
@@ -277,6 +296,8 @@ impl Default for RunnerContext {
             task_dir: None,
             run_dir: None,
             tool_permissions: ToolPermissions::default(),
+            blob_store: None,
+            user_message: None,
             depth: 0,
             root_run_id: None,
             parent_run_id: None,

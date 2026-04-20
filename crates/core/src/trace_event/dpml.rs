@@ -25,6 +25,9 @@ pub struct DpmlDataRef {
     /// 内容（截断后的内容）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
+    /// 调用者 agent ID（仅用于 agent_request 类型）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caller_agent_id: Option<String>,
 }
 
 impl DpmlDataRef {
@@ -37,6 +40,7 @@ impl DpmlDataRef {
             snapshot: None,
             size: None,
             content: None,
+            caller_agent_id: None,
         }
     }
 
@@ -64,6 +68,7 @@ impl DpmlDataRef {
             snapshot: None,
             size: None,
             content: None,
+            caller_agent_id: None,
         }
     }
 
@@ -76,6 +81,7 @@ impl DpmlDataRef {
             snapshot: None,
             size: None,
             content: None,
+            caller_agent_id: None,
         }
     }
 
@@ -88,6 +94,20 @@ impl DpmlDataRef {
             snapshot: None,
             size: None,
             content: None,
+            caller_agent_id: None,
+        }
+    }
+
+    /// 创建 Agent 委托请求引用（来自其他 agent 的 callagent 调用）
+    pub fn agent_request(run_id: impl Into<String>, caller_agent_id: Option<&str>) -> Self {
+        Self {
+            data_type: DataType::AgentRequest,
+            data_id: run_id.into(),
+            ref_type: RefType::PromptInjection,
+            snapshot: None,
+            size: None,
+            content: caller_agent_id.map(|id| format!("Called by agent: {}", id)),
+            caller_agent_id: caller_agent_id.map(|id| id.to_string()),
         }
     }
 
@@ -101,6 +121,7 @@ impl DpmlDataRef {
             snapshot: None,
             size: Some(args_str.chars().count()),
             content: Some(format!("{}({})", tool_name, args_str)),
+            caller_agent_id: None,
         }
     }
 

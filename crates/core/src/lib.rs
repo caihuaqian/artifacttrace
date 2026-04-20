@@ -32,4 +32,4 @@ pub use trace_event::{
     SideEffect, SideEffectType, ExecutionStatus,
 };
 pub use error::CoreError;
-pub use context::{RunStartContext, TextSelection};
+pub use context::{RunStartContext, TextSelection, TabAttentionContext, TabInfo};

@@ -15,6 +15,7 @@ export interface Run {
 
 //! RunStartContext - unified context for runs.start, runs.estimate, tasks.export_prompt
 export interface RunStartContext {
+  /// Selected text in editor
   selection?: {
     text: string;
     start_line: number;
@@ -22,7 +23,10 @@ export interface RunStartContext {
     byte_offset: number;
     byte_count: number;
   };
+  /// Expanded directories in file tree
   expanded_dirs?: string[];
+  /// Tab attention info (focus time, recently viewed)
+  /// The focused file is inferred from tabs where last_activated_at=0
   tab_attention?: {
     tabs: Array<{
       path: string;
@@ -120,6 +124,7 @@ export type TraceEventType =
   | 'run_queued'
   | 'run_dequeued'
   | 'compact_started'
+  | 'compact_progress'
   | 'compact_completed'
   | 'compact_failed'
   | 'model_call_started'

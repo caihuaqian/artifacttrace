@@ -39,6 +39,14 @@ export interface AgentQueueState {
   updatedAt: number;
 }
 
+//! Compact 进度状态
+export interface CompactProgress {
+  compactId: string;
+  progress: number;
+  message?: string;
+  status: 'pending' | 'running' | 'completed' | 'failed';
+}
+
 //! Task 的状态（包含多个 run 和 activities）
 export interface TaskRunsState {
   //! Run ID -> RunState
@@ -75,8 +83,8 @@ export interface TaskRunsState {
     hasSummary: boolean;
     //! 最近消息数量
     recentMessagesCount: number;
-    //! 是否正在压缩（响应 compact_started/compact_completed）
-    isCompacting: boolean;
+    //! Compact 进度状态（用于显示进度条）
+    compactProgress?: CompactProgress;
   };
   //! Task 级别累计 token 统计
   totalInputTokens: number;
@@ -114,7 +122,7 @@ export const DEFAULT_TASK_STATE: TaskRunsState = {
     historyMessagesTokens: 0,
     hasSummary: false,
     recentMessagesCount: 0,
-    isCompacting: false,
+    compactProgress: undefined,
   },
   totalInputTokens: 0,
   totalOutputTokens: 0,
@@ -257,8 +265,8 @@ export interface TaskChannelStore {
     recentMessagesCount: number;
   }) => void;
 
-  //! 设置压缩状态（响应 compact_started/compact_completed）
-  setCompacting: (taskId: string, isCompacting: boolean) => void;
+  //! 设置 Compact 进度状态（响应 compact_started/compact_progress/compact_completed/compact_failed）
+  setCompactProgress: (taskId: string, progress: CompactProgress | undefined) => void;
 
   //! 设置 Task 级别 token 统计（从 API 初始化）
   setTaskTokens: (taskId: string, inputTokens: number, outputTokens: number) => void;

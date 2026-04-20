@@ -251,8 +251,15 @@ impl RunRegistry {
         let mut queues = self.agent_queues.write().await;
         let mut runs = self.runs.write().await;
 
+        // Filter keys that are ready: not running AND not compacting
         let ready_keys: Vec<(String, String)> = queues.iter()
-            .filter(|((task_id, agent_id), _)| !runs.contains_key(&(task_id.clone(), agent_id.clone())))
+            .filter(|((task_id, agent_id), _)| {
+                // Check if this agent is running
+                let agent_running = runs.contains_key(&(task_id.clone(), agent_id.clone()));
+                // Check if task is compacting
+                let compact_running = runs.contains_key(&(task_id.clone(), "compact".to_string()));
+                !agent_running && !compact_running
+            })
             .filter(|(_, queue)| !queue.is_empty())
             .map(|((task_id, agent_id), _)| (task_id.clone(), agent_id.clone()))
             .collect();
@@ -285,6 +292,7 @@ impl RunRegistry {
             current_tool_call_id: None,
             pending_side_effects: HashMap::new(),
             streaming_content: String::new(),
+            compact_state: None,  // Normal run
             call_from: None,
             parent_run_id: None,
             root_run_id: None,
