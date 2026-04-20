@@ -3,8 +3,8 @@
 创建一个./research/的子目录，并根据以下研究流程说明创建一个 `./research/TODO.md。`
 ## 研究流程说明
 1. 确认搜索计划：与用户交互，形成`./relatedwork/search-proposal.md`
-在这个阶段，需要适时地熟悉一下`paper-lookup`这个skill里，都有哪些数据库，分别是覆盖啥领域的。
-在search-proposal.md里，需要明确地指出是在哪个数据库里搜索哪些不同的关键词。
+在这个阶段，需要适时地熟悉可用的搜索 skill：当研究主题属于 AI / 计算机视觉 / 跨模态方法时，**优先**使用 `paper-graph`（实验室自有图谱，agentic 多轮筛选）；需要公开学术库、生物医学或非 AI 领域覆盖，或 `paper-graph` 命中失败时，回退到 `paper-lookup`（10 个公开数据库）。
+在search-proposal.md里，需要明确地指出使用哪个 skill、在哪个数据库里搜索哪些不同的关键词；如使用 `paper-graph`，列出预期的筛选维度（任务方向、硬件、架构家族等）以便多轮对话。
 2. 根据搜索计划，让@阿器 开始执行，搜索出来的相关结果，放到`./relatedwork`里。
 3. 初步总结， 根据搜索的摘要形成`./relatedwork/search-summary.md`
 4. 确认精读计划， 与用户交互，确认`./peruse/peruse-proposal.md`，这里列出来精读的列表。
