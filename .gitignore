@@ -53,5 +53,9 @@ tasks
 # Claude Code plans (local)
 .claude/plans/
 
+# Claude Code project memory (local)
+CLAUDE.md
+**/CLAUDE.md
+
 # agents
 agents
