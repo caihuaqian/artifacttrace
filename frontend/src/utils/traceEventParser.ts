@@ -216,6 +216,101 @@ export function parseTraceEventsToMessages(
         break;
       }
 
+      //! Background tool events - render output from completed/cancelled/failed
+      case 'background_tool_started': {
+        //! This event just marks that a tool went to background
+        //! The tool_call_completed already has the background_tool_id
+        //! We don't render a separate message here to avoid duplication
+        //! Just store the info for later matching
+        break;
+      }
+
+      case 'background_tool_completed': {
+        const bgToolId = event.background_tool_id || '';
+        const outputs = event.head?.outputs;
+        let outputContent = '';
+        if (outputs && Array.isArray(outputs)) {
+          const toolOutput = outputs.find((out) => out.data_type === 'tool_output' && out.ref_type === 'prompt_injection');
+          if (toolOutput?.content) {
+            outputContent = toolOutput.content;
+          }
+        }
+        const duration = event.head?.duration_ms || 0;
+        const durationStr = duration > 1000 ? `${(duration / 1000).toFixed(1)}s` : `${duration}ms`;
+
+        //! Get tool name from tail.algorithm if available
+        const toolName = event.tail?.algorithm?.algo_id || 'shell';
+
+        messages.push({
+          id: `${msgId}-bg-complete`,
+          role: 'system',
+          content: `✓ [${toolName}] ${bgToolId} 后台完成 (${durationStr})\n${outputContent}`,
+          timestamp: event.timestamp,
+          runId: event.run_id,
+        });
+        break;
+      }
+
+      case 'background_tool_failed': {
+        const bgToolId = event.background_tool_id || '';
+        const error = event.head?.error || '未知错误';
+        const outputs = event.head?.outputs;
+        let outputContent = '';
+        if (outputs && Array.isArray(outputs)) {
+          const toolOutput = outputs.find((out) => out.data_type === 'tool_output');
+          if (toolOutput?.content) {
+            outputContent = toolOutput.content;
+          }
+        }
+        const duration = event.head?.duration_ms || 0;
+        const durationStr = duration > 1000 ? `${(duration / 1000).toFixed(1)}s` : `${duration}ms`;
+
+        //! Get tool name from tail.algorithm if available
+        const toolName = event.tail?.algorithm?.algo_id || 'shell';
+
+        messages.push({
+          id: `${msgId}-bg-fail`,
+          role: 'system',
+          content: `✗ [${toolName}] ${bgToolId} 后台失败: ${error} (${durationStr})\n${outputContent}`,
+          timestamp: event.timestamp,
+          runId: event.run_id,
+        });
+        break;
+      }
+
+      case 'background_tool_cancelled': {
+        const bgToolId = event.background_tool_id || '';
+        const outputs = event.head?.outputs;
+        let outputContent = '';
+        if (outputs && Array.isArray(outputs)) {
+          const toolOutput = outputs.find((out) => out.data_type === 'tool_output');
+          if (toolOutput?.content) {
+            outputContent = toolOutput.content;
+          }
+        }
+        const duration = event.head?.duration_ms || 0;
+        const durationStr = duration > 1000 ? `${(duration / 1000).toFixed(1)}s` : `${duration}ms`;
+
+        //! Get tool name from tail.algorithm if available
+        const toolName = event.tail?.algorithm?.algo_id || 'shell';
+
+        messages.push({
+          id: `${msgId}-bg-cancel`,
+          role: 'system',
+          content: `⏹ [${toolName}] ${bgToolId} 后台已取消 (${durationStr})\n${outputContent}`,
+          timestamp: event.timestamp,
+          runId: event.run_id,
+        });
+        break;
+      }
+
+      //! Background tool output chunks (for real-time display, not persisted in history)
+      case 'tool_output_chunk': {
+        //! This is handled in real-time updates via runSlice
+        //! Not rendered as a message in history
+        break;
+      }
+
       // model_call_chunk is not persisted, only sent in real-time
       case 'model_call_chunk': {
         // This is handled separately in real-time updates

@@ -41,6 +41,9 @@ pub const MSG_SETTINGS_UPDATE: &str = "settings.update";
 
 /// Tools related methods
 pub const MSG_TOOLS_LIST: &str = "tools.list";
+pub const MSG_TOOLS_CANCEL: &str = "tools.cancel";
+pub const MSG_TOOLS_STATUS: &str = "tools.status";
+pub const MSG_TOOLS_LIST_RUNNING: &str = "tools.list_running";
 
 // ============================================================================
 // Run methods

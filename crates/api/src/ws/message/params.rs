@@ -259,6 +259,13 @@ pub struct RunsCancelQueuedParams {
     pub queue_id: String,
 }
 
+/// tools.cancel params - cancel running tool
+#[derive(Debug, Clone, Deserialize)]
+pub struct ToolsCancelParams {
+    /// Tool call ID to cancel
+    pub tool_call_id: String,
+}
+
 /// runs.clear_queue params - clear queue
 #[derive(Debug, Clone, Deserialize)]
 pub struct RunsClearQueueParams {

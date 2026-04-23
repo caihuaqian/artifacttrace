@@ -19,7 +19,7 @@ interface Props {
 
 export default function TabBar({ onReload, onSave, onTabClose }: Props) {
   const { t } = useTranslation();
-  const { tabs, activeTabId, closeTab, closeAllTabs, closeOtherTabs, setActiveTab, clearExternalModification } = useEditorStore();
+  const { tabs, activeTabId, closeTab, closeAllTabs, closeOtherTabs, setActiveTab, clearExternallyModified } = useEditorStore();
   const [contextMenuTab, setContextMenuTab] = useState<string | null>(null);
   const [confirmModal, setConfirmModal] = useState<{
     visible: boolean;
@@ -161,7 +161,7 @@ export default function TabBar({ onReload, onSave, onTabClose }: Props) {
         break;
       case 'reload':
         if (onReload) {
-          clearExternalModification(fileId);
+          clearExternallyModified(fileId);
           onReload(fileId);
         }
         setActiveTab(fileId);

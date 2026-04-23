@@ -144,7 +144,8 @@ export const createFeedSlice: StateCreator<TaskChannelStore, [], [], FeedSlice> 
       case 'tool_call_failed':
       case 'model_call_completed':
       case 'run_completed':
-      case 'run_failed': {
+      case 'run_failed':
+      case 'run_cancelled': {
         // Update existing card
         const taskState = get().taskStates[taskId];
         const existingCard = taskState?.feedCards.find(c => c.runId === runId);

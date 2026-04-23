@@ -411,5 +411,18 @@
     "title": "文件历史版本 - {{path}}",
     "noVersions": "暂无历史版本",
     "view": "查看"
+  },
+  "toolOutput": {
+    "running": "工具 {{count}}",
+    "tools": "工具",
+    "cancel": "取消",
+    "waiting": "等待输出...",
+    "runningStatus": "运行中",
+    "completed": "完成",
+    "failed": "失败",
+    "cancelled": "已取消",
+    "clickToOpen": "点击在编辑器中查看",
+    "openInTab": "在 Tab 中打开",
+    "triggerMessage": "触发消息"
   }
 }

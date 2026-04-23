@@ -12,7 +12,7 @@ export interface RunFeedCard {
   agentId: string;
   agentName: string;
   agentAvatar?: string;
-  status: 'pending' | 'running' | 'completed' | 'failed';
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
 
   // 触发信息
   triggerType: TriggerType;

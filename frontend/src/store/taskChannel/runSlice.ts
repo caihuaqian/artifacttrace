@@ -3,7 +3,7 @@
 import type { StateCreator } from 'zustand';
 import type { ChatMessage } from '../../components/MessageBubble';
 import type { TraceEvent, QueueItem } from '../../services/api';
-import type { TaskChannelStore, RunState, TaskRunsState } from './types';
+import type { TaskChannelStore, RunState, TaskRunsState, ToolOutputBuffer } from './types';
 import { DEFAULT_TASK_STATE } from './types';
 import {
   syncStreamBufferToState,
@@ -20,7 +20,7 @@ import { traceEventToActivity } from '../../utils/activity';
 export interface RunSlice {
   getTaskState: (taskId: string) => TaskRunsState;
   upsertRun: (taskId: string, run: Partial<RunState> & { runId: string; agentId: string; agentName: string; agentAvatar?: string }) => void;
-  setRunStatus: (taskId: string, runId: string, status: 'running' | 'completed' | 'failed') => void;
+  setRunStatus: (taskId: string, runId: string, status: 'running' | 'completed' | 'failed' | 'cancelled') => void;
   addMessageToRun: (taskId: string, runId: string, message: ChatMessage) => void;
   setRunMessages: (taskId: string, runId: string, messages: ChatMessage[]) => void;
   setRunTokens: (taskId: string, runId: string, inputTokens: number, outputTokens: number) => void;
@@ -117,9 +117,21 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
       if (!taskState || !taskState.runs[runId]) return state;
 
       const run = taskState.runs[runId];
+
+      //! Insert message by timestamp (maintain sorted order)
+      const messages = [...run.messages];
+      const insertIndex = messages.findIndex(m => m.timestamp > message.timestamp);
+      if (insertIndex === -1) {
+        //! All existing messages have earlier timestamp, append at end
+        messages.push(message);
+      } else {
+        //! Insert before the first message with later timestamp
+        messages.splice(insertIndex, 0, message);
+      }
+
       const newRun: RunState = {
         ...run,
-        messages: [...run.messages, message],
+        messages,
       };
 
       return {
@@ -324,6 +336,22 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
         break;
       }
 
+      case 'run_cancelled': {
+        // Sync any remaining streaming content before cancelled
+        const buffer = getStreamBuffer(runId);
+        if (buffer && (buffer.content.length > 0 || buffer.hasToolProgress)) {
+          syncStreamBufferToState(runId, get());
+        }
+        clearStreamBuffer(runId);
+
+        const tokenUsage = event.head?.token_usage;
+        if (tokenUsage) {
+          get().setRunTokens(taskId, runId, tokenUsage.input, tokenUsage.output);
+        }
+        get().setRunStatus(taskId, runId, 'cancelled');
+        break;
+      }
+
       case 'model_call_started': {
         const inputs = event.tail?.inputs;
         if (inputs && Array.isArray(inputs)) {
@@ -431,6 +459,175 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
             get().setRunMessages(taskId, runId, updatedMessages);
           }
         }
+
+        // tool_call_completed/failed 时清理 tool output buffer
+        if (event.event_type === 'tool_call_completed' || event.event_type === 'tool_call_failed') {
+          const toolCallId = event.tool_call_id;
+          if (toolCallId) {
+            get().setToolOutputStatus(taskId, toolCallId, event.event_type === 'tool_call_completed' ? 'completed' : 'failed');
+            // 2分钟后清理（在 setTimeout 中处理，这里只标记状态）
+          }
+        }
+        break;
+      }
+
+      case 'tool_output_chunk': {
+        // 解析 content（JSON 字符串）
+        const toolCallId = event.tool_call_id;
+        const backgroundToolId = event.background_tool_id;
+        if (!toolCallId && !backgroundToolId) break;
+
+        let chunkData: { tool_name?: string; stream?: string; data?: string } = {};
+        if (event.content) {
+          try {
+            chunkData = JSON.parse(event.content);
+          } catch {
+            // 如果解析失败，直接使用 content 作为 data
+            chunkData = { data: event.content };
+          }
+        }
+
+        const toolName = chunkData.tool_name || 'unknown';
+        const stream = chunkData.stream || 'stdout';
+        const data = chunkData.data || '';
+
+        // 使用 background_tool_id 或 tool_call_id 作为 buffer key
+        const bufferId = backgroundToolId || toolCallId!;
+
+        // 获取或创建 buffer
+        const existingBuffer = get().taskStates[taskId]?.toolOutputBuffers[bufferId];
+        if (existingBuffer) {
+          // 追加输出
+          get().updateToolOutputBuffer(taskId, bufferId, data);
+        } else {
+          // 创建新 buffer
+          const buffer: ToolOutputBuffer = {
+            toolName,
+            startTime: event.timestamp,
+            status: 'running',
+            output: data,
+            stream,
+          };
+          get().addToolOutputBuffer(taskId, bufferId, buffer);
+        }
+        break;
+      }
+
+      case 'background_tool_started': {
+        const backgroundToolId = event.background_tool_id;
+        const toolCallId = event.tool_call_id;
+        if (!backgroundToolId) break;
+
+        //! Extract command from tail.configuration.arguments
+        const tail = event.tail as any;  //! Use any for flexible access
+        let command = '';
+        if (tail?.configuration?.arguments?.command) {
+          command = String(tail.configuration.arguments.command);
+        }
+
+        //! Extract toolName from tail.algorithm.algo_id
+        const toolName = tail?.algorithm?.algo_id || 'shell';
+
+        // 创建工具输出 buffer
+        const buffer: ToolOutputBuffer = {
+          toolName,
+          startTime: event.timestamp,
+          status: 'running',
+          output: '',
+          stream: 'stdout',
+          command,
+        };
+        get().addToolOutputBuffer(taskId, backgroundToolId, buffer);
+
+        // 同时关联 tool_call_id（如果有）
+        if (toolCallId) {
+          // 可以用 background_tool_id 作为主 buffer，tool_call_id 作为别名
+          get().addToolOutputBuffer(taskId, toolCallId, buffer);
+        }
+        break;
+      }
+
+      case 'background_tool_completed':
+      case 'background_tool_failed':
+      case 'background_tool_cancelled': {
+        const backgroundToolId = event.background_tool_id;
+        if (!backgroundToolId) break;
+
+        const status = event.event_type === 'background_tool_completed' ? 'completed'
+          : event.event_type === 'background_tool_failed' ? 'failed'
+          : 'cancelled';
+
+        get().setToolOutputStatus(taskId, backgroundToolId, status);
+
+        //! Extract output content from head.outputs
+        const outputs = event.head?.outputs;
+        let outputContent = '';
+        if (outputs && Array.isArray(outputs)) {
+          const toolOutput = outputs.find((out: any) => out.data_type === 'tool_output');
+          if (toolOutput?.content) {
+            outputContent = toolOutput.content;
+          }
+        }
+
+        //! Also check event.content for result data (legacy format)
+        if (!outputContent && event.content) {
+          try {
+            const resultData = JSON.parse(event.content);
+            if (resultData.result?.stdout || resultData.result?.stderr) {
+              outputContent = resultData.result.stdout + '\n' + resultData.result.stderr;
+            }
+          } catch {
+            // 解析失败，忽略
+          }
+        }
+
+        //! Update toolOutputBuffer with final output
+        if (outputContent) {
+          const existingBuffer = get().taskStates[taskId]?.toolOutputBuffers[backgroundToolId];
+          if (existingBuffer) {
+            //! Append or replace output
+            get().updateToolOutputBuffer(taskId, backgroundToolId, '\n' + outputContent);
+          }
+        }
+
+        //! Add a ChatMessage to runState.messages for background tool completion
+        const durationMs = event.head?.duration_ms || 0;
+        const durationStr = durationMs > 1000 ? `${(durationMs / 1000).toFixed(1)}s` : `${durationMs}ms`;
+
+        //! Get tool name from existing buffer or tail
+        const buffer = get().taskStates[taskId]?.toolOutputBuffers[backgroundToolId];
+        const toolName = buffer?.toolName || event.tail?.algorithm?.algo_id || 'shell';
+
+        //! Create status icon
+        const statusIcon = status === 'completed' ? '✓' : status === 'failed' ? '✗' : '⏹';
+        const statusText = status === 'completed' ? '后台完成' : status === 'failed' ? '后台失败' : '后台已取消';
+
+        //! Create message content
+        const messageContent = event.head?.error
+          ? `${statusIcon} [${toolName}] ${backgroundToolId} ${statusText}: ${event.head.error} (${durationStr})\n${outputContent}`
+          : `${statusIcon} [${toolName}] ${backgroundToolId} ${statusText} (${durationStr})\n${outputContent}`;
+
+        //! Add message to run
+        const runState = get().taskStates[taskId]?.runs[runId];
+        if (runState) {
+          const bgMessage: ChatMessage = {
+            id: `bg-${backgroundToolId}-${Date.now()}`,
+            role: 'system',
+            content: messageContent,
+            timestamp: event.timestamp,
+            runId,
+          };
+          get().addMessageToRun(taskId, runId, bgMessage);
+        }
+        break;
+      }
+
+      case 'background_tool_progress': {
+        const backgroundToolId = event.background_tool_id;
+        if (!backgroundToolId) break;
+
+        // 更新进度信息（可以显示在 UI 上）
+        // TODO: 如果需要显示进度，可以添加 progress 字段到 ToolOutputBuffer
         break;
       }
 

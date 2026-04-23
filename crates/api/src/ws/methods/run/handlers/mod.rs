@@ -13,6 +13,7 @@ mod token_stats;
 mod estimate;
 mod queue;
 mod utils;
+mod tool_cancel;
 
 // Re-export handlers
 pub use list::handle_runs_list;
@@ -25,6 +26,7 @@ pub use history::handle_runs_history;
 pub use token_stats::handle_runs_token_stats;
 pub use estimate::handle_runs_estimate;
 pub use queue::{handle_runs_get_queue, handle_runs_cancel_queued, handle_runs_clear_queue};
+pub use tool_cancel::handle_tools_cancel_by_tool_call_id;
 
 use std::path::PathBuf;
 

@@ -1,0 +1,375 @@
+//! Task Detail page - 任务详情页
+//!
+//! 布局结构：
+//! - 顶部 TopBar：返回按钮 + 任务信息 + Agent状态条（可用智能体）
+//! - 左列：文件树（文件区）固定宽度
+//! - 中列+右列：使用 react-resizable-panels 实现可调整大小
+//!   - 中列：详情面板（Run详情或文件预览）
+//!   - 右列：Task Channel（Activity Feed + 输入框）
+
+import { useState, useEffect } from 'react';
+import { useParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { Panel, Group, Separator } from 'react-resizable-panels';
+import { artifactsList } from '../../services/api';
+import { useTaskChannelStore } from '../../store/taskChannelStore';
+import { useFolderStatusStore } from '../../store/folderStatusStore';
+import { TaskBrowseTree } from '../../components/TaskBrowseTree';
+import { TaskChannel, type TaskChannelMode } from '../../components/TaskChannel';
+import { TaskDetailView } from '../../components/TaskDetailView';
+import { ArtifactTraceDrawer } from '../../components/ArtifactTraceDrawer';
+import { AgentStatusBar } from '../../components/AgentStatusBar';
+import { ToolOutputStatusBar } from '../../components/ToolOutputStatusBar';
+import { Loader2 } from '../../components/Icons';
+import { TaskHeader } from './components/TaskHeader';
+import { ExpandedFileModal } from './components/ExpandedFileModal';
+import { useTaskState } from './hooks/useTaskState';
+import { useTaskEvents } from './hooks/useTaskEvents';
+import type { Agent } from '../../services/api';
+
+export default function TaskDetailPage() {
+  const { taskId } = useParams<{ taskId: string }>();
+  const { t } = useTranslation();
+
+  // Get task state from hook
+  const {
+    task,
+    agents,
+    loading,
+    connecting,
+    error,
+    taskRef,
+    tabsRef,
+    reloadTabRef,
+    focusedFilePath,
+    loadAgents,
+    handleBack,
+  } = useTaskState(taskId);
+
+  // Folder status store
+  const {
+    selectedFilePath,
+    setSelectedFilePath,
+    setArtifactPaths,
+    isArtifact,
+  } = useFolderStatusStore();
+
+  // Detail view state
+  const [selectedRunId, setSelectedRunId] = useState<string | undefined>(undefined);
+  const [selectedAgent, setSelectedAgent] = useState<Agent | null>(null);
+  const [expandedFile, setExpandedFile] = useState<string | null>(null);
+  const [fileTreeKey, setFileTreeKey] = useState(0);
+  const [channelMode, setChannelMode] = useState<TaskChannelMode>('overview');
+  const [previousChannelMode, setPreviousChannelMode] = useState<TaskChannelMode>('overview');
+
+  // Artifact trace drawer state
+  const [traceDrawerPath, setTraceDrawerPath] = useState<string | null>(null);
+
+  // Task channel store
+  const { isRunning, getActiveAgentCount } = useTaskChannelStore();
+
+  // File selection state
+  const [currentSelection, setCurrentSelection] = useState<{
+    text: string;
+    startLine: number;
+    endLine: number;
+    byteOffset: number;
+    byteCount: number;
+  } | null>(null);
+
+  // Use task events hook
+  useTaskEvents({
+    task,
+    agents,
+    taskRef,
+    tabsRef,
+    reloadTabRef,
+    onFileTreeRefresh: () => setFileTreeKey(k => k + 1),
+  });
+
+  // Load agents after task is loaded
+  useEffect(() => {
+    if (task && agents.length === 0) {
+      loadAgents();
+    }
+  }, [task, agents.length, loadAgents]);
+
+  // Handler functions
+  function handleRunSelect(runId: string) {
+    setSelectedRunId(runId);
+    setSelectedAgent(null);
+    setChannelMode('run_detail');
+  }
+
+  function handleCloseRunDetail() {
+    setChannelMode('overview');
+    setSelectedRunId(undefined);
+  }
+
+  function handleAgentSelect(agent: Agent | null) {
+    if (agent && channelMode !== 'agent') {
+      setPreviousChannelMode(channelMode);
+    }
+    setSelectedAgent(agent);
+    setSelectedRunId(undefined);
+    setSelectedFilePath(null);
+    if (agent) {
+      setChannelMode('agent');
+    }
+  }
+
+  function handleSelectAgentFromStatusBar(agentName: string) {
+    const agentObj = agents.find(a => a.name === agentName);
+    if (agentObj) {
+      handleAgentSelect(agentObj);
+    }
+  }
+
+  function handleToggleChannelMode() {
+    setChannelMode(prev => prev === 'overview' ? 'workspace' : 'overview');
+    setSelectedAgent(null);
+  }
+
+  function handleCloseAgentChat() {
+    setSelectedAgent(null);
+    setChannelMode(previousChannelMode);
+  }
+
+  function handleFileSelectFromActivity(path: string) {
+    const ext = path.split('.').pop()?.toLowerCase();
+    const binaryExts = new Set([
+      'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'ico', 'bmp',
+      'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx',
+      'zip', 'tar', 'gz', 'rar', '7z', 'bz2',
+      'mp3', 'mp4', 'wav', 'avi', 'mov', 'mkv', 'flv',
+      'exe', 'dll', 'so', 'dylib', 'app', 'dmg',
+      'db', 'sqlite', 'sqlite3',
+      'pyc', 'pyo', 'class', 'jar', 'war',
+    ]);
+    if (ext && binaryExts.has(ext)) return;
+    setSelectedFilePath(path);
+    setSelectedRunId(undefined);
+    setSelectedAgent(null);
+    setChannelMode('overview');
+  }
+
+  function handleSelectionChange(selection: typeof currentSelection) {
+    setCurrentSelection(selection);
+  }
+
+  function handleExpandFile() {
+    setExpandedFile(selectedFilePath);
+  }
+
+  function handleCloseExpandedFile() {
+    setExpandedFile(null);
+  }
+
+  function handleTabClose(_closedFilePath: string, newActiveFilePath: string | null) {
+    setSelectedFilePath(newActiveFilePath);
+  }
+
+  function handleExpandedTabClose(_closedFilePath: string, newActiveFilePath: string | null) {
+    if (!newActiveFilePath) {
+      setExpandedFile(null);
+    } else {
+      setExpandedFile(newActiveFilePath);
+    }
+  }
+
+  // Get task state
+  const hasRunning = task ? isRunning(task.id) : false;
+  const activeAgentCount = task ? getActiveAgentCount(task.id) : 0;
+
+  // Loading and error states
+  if (connecting) {
+    return (
+      <div style={{
+        height: '100%',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 'var(--space-3)',
+        color: 'var(--text-secondary)',
+      }}>
+        <Loader2 size={24} className="animate-spin" />
+        <span style={{ fontSize: 'var(--text-footnote)' }}>{t('taskDetail.connectingBackend')}</span>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div style={{
+        height: '100%',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 'var(--space-3)',
+        padding: 'var(--space-8)',
+        textAlign: 'center',
+      }}>
+        <div style={{ color: 'var(--system-red)', fontSize: 'var(--text-footnote)' }}>{error}</div>
+        <button onClick={handleBack} className="btn-secondary focus-ring">
+          {t('taskDetail.returnToTaskList')}
+        </button>
+      </div>
+    );
+  }
+
+  if (loading || !task) {
+    return (
+      <div style={{
+        height: '100%',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 'var(--space-3)',
+        color: 'var(--text-secondary)',
+      }}>
+        <Loader2 size={24} className="animate-spin" />
+        <span style={{ fontSize: 'var(--text-footnote)' }}>{t('taskDetail.loadingTask')}</span>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{
+      height: '100%',
+      display: 'flex',
+      flexDirection: 'column',
+      background: 'var(--bg)',
+      overflow: 'hidden',
+      position: 'relative',
+    }}>
+      <TaskHeader
+        task={task}
+        isRunning={hasRunning}
+        activeAgentCount={activeAgentCount}
+        onBack={handleBack}
+        t={t}
+        toolOutputStatusBar={<ToolOutputStatusBar taskId={task.id} />}
+        agentStatusBar={
+          <AgentStatusBar
+            taskId={task.id}
+            agents={agents}
+            onSelectAgent={handleSelectAgentFromStatusBar}
+          />
+        }
+      />
+
+      <div style={{ flex: 1, display: 'flex', minHeight: 0, overflow: 'hidden', position: 'relative' }}>
+        {/* Left: File tree */}
+        <div style={{
+          width: 240,
+          borderRight: '1px solid var(--separator)',
+          display: 'flex',
+          flexDirection: 'column',
+          flexShrink: 0,
+          overflow: 'hidden',
+        }}>
+          <div style={{
+            padding: 'var(--space-2) var(--space-4)',
+            fontSize: 'var(--text-caption1)',
+            color: 'var(--text-tertiary)',
+            borderBottom: '1px solid var(--separator)',
+          }}>
+            {t('taskDetail.fileArea')}
+          </div>
+          <div style={{ flex: 1, overflow: 'auto' }}>
+            <TaskBrowseTree
+              taskId={task.id}
+              selectedFilePath={selectedFilePath}
+              onFileSelect={setSelectedFilePath}
+              onArtifactChange={() => {
+                artifactsList(task.id)
+                  .then((paths) => setArtifactPaths(paths))
+                  .catch((e) => console.error('Failed to reload artifacts:', e));
+              }}
+              refreshKey={fileTreeKey}
+            />
+          </div>
+        </div>
+
+        {/* Middle + Right: Resizable panels */}
+        <Group orientation="horizontal" style={{ flex: 1, width: '100%', height: '100%' }}>
+          <Panel defaultSize="70%" minSize="30%" style={{ height: '100%' }}>
+            <div style={{
+              height: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+              borderRight: '1px solid var(--separator)',
+              overflow: 'hidden',
+            }}>
+              <TaskDetailView
+                taskId={task.id}
+                selectedFilePath={selectedFilePath}
+                onExpand={selectedFilePath ? handleExpandFile : undefined}
+                onSelectionChange={handleSelectionChange}
+                isArtifact={selectedFilePath ? isArtifact(selectedFilePath) : false}
+                onOpenTrace={setTraceDrawerPath}
+                onTabClose={handleTabClose}
+              />
+            </div>
+          </Panel>
+
+          <Separator style={{
+            width: '4px',
+            background: 'var(--separator)',
+            cursor: 'col-resize',
+            transition: 'background 0.2s',
+          }} />
+
+          <Panel defaultSize="30%" minSize="15%" maxSize="50%" style={{ height: '100%' }}>
+            <div style={{
+              height: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+            }}>
+              <TaskChannel
+                taskId={task.id}
+                agents={agents}
+                onRunSelect={handleRunSelect}
+                onFileSelect={handleFileSelectFromActivity}
+                currentSelection={currentSelection}
+                selectedFilePath={focusedFilePath}
+                selectedAgent={selectedAgent}
+                selectedRunId={selectedRunId}
+                showInput={true}
+                mode={channelMode}
+                onCloseAgent={handleCloseAgentChat}
+                onToggleChannelMode={handleToggleChannelMode}
+                onCloseRunDetail={handleCloseRunDetail}
+              />
+            </div>
+          </Panel>
+        </Group>
+      </div>
+
+      {/* Expanded file modal */}
+      <ExpandedFileModal
+        expandedFile={expandedFile}
+        task={task}
+        onClose={handleCloseExpandedFile}
+        onSelectionChange={handleSelectionChange}
+        isArtifact={isArtifact}
+        onOpenTrace={setTraceDrawerPath}
+        onTabClose={handleExpandedTabClose}
+      />
+
+      {/* Artifact Trace Drawer */}
+      {traceDrawerPath && (
+        <ArtifactTraceDrawer
+          visible={!!traceDrawerPath}
+          onClose={() => setTraceDrawerPath(null)}
+          taskId={task.id}
+          artifactPath={traceDrawerPath}
+        />
+      )}
+    </div>
+  );
+}

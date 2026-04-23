@@ -113,14 +113,17 @@ fn get_run_created_at_and_agent(trace_path: &PathBuf) -> (Option<String>, Option
 }
 
 /// Parse run details from directory.
+/// Merges events from both trace.jsonl and trace.background.jsonl
 fn parse_run_details(run_dir: &PathBuf, run_id: &str) -> serde_json::Value {
     let trace_path = run_dir.join("trace.jsonl");
+    let background_trace_path = run_dir.join("trace.background.jsonl");
 
     let mut status = "pending".to_string();
     let mut created_at: Option<String> = None;
     let mut completed_at: Option<String> = None;
-    let mut events: Vec<serde_json::Value> = Vec::new();
+    let mut events: Vec<(i64, serde_json::Value)> = Vec::new();
 
+    // Read main trace.jsonl
     if trace_path.exists() {
         if let Ok(content) = std::fs::read_to_string(&trace_path) {
             for line in content.lines() {
@@ -128,47 +131,61 @@ fn parse_run_details(run_dir: &PathBuf, run_id: &str) -> serde_json::Value {
 
                 if let Ok(json) = serde_json::from_str::<serde_json::Value>(line) {
                     let event_type = json.get("event_type").and_then(|v| v.as_str()).unwrap_or("");
-                    let timestamp = json.get("timestamp").and_then(|t| t.as_i64());
+                    let timestamp = json.get("timestamp").and_then(|t| t.as_i64()).unwrap_or(0);
 
                     match event_type {
                         "run_started" => {
                             status = "running".to_string();
-                            if let Some(ts) = timestamp {
-                                if let Some(dt) = chrono::DateTime::from_timestamp_millis(ts) {
-                                    created_at = Some(dt.to_rfc3339());
-                                }
+                            if let Some(dt) = chrono::DateTime::from_timestamp_millis(timestamp) {
+                                created_at = Some(dt.to_rfc3339());
                             }
                         }
                         "run_completed" => {
                             status = "completed".to_string();
-                            if let Some(ts) = timestamp {
-                                if let Some(dt) = chrono::DateTime::from_timestamp_millis(ts) {
-                                    completed_at = Some(dt.to_rfc3339());
-                                }
+                            if let Some(dt) = chrono::DateTime::from_timestamp_millis(timestamp) {
+                                completed_at = Some(dt.to_rfc3339());
                             }
                         }
                         "run_failed" => {
                             status = "failed".to_string();
-                            if let Some(ts) = timestamp {
-                                if let Some(dt) = chrono::DateTime::from_timestamp_millis(ts) {
-                                    completed_at = Some(dt.to_rfc3339());
-                                }
+                            if let Some(dt) = chrono::DateTime::from_timestamp_millis(timestamp) {
+                                completed_at = Some(dt.to_rfc3339());
                             }
                         }
                         _ => {}
                     }
 
-                    events.push(json);
+                    events.push((timestamp, json));
                 }
             }
         }
     }
+
+    // Read background trace.jsonl and merge
+    if background_trace_path.exists() {
+        if let Ok(content) = std::fs::read_to_string(&background_trace_path) {
+            for line in content.lines() {
+                if line.is_empty() { continue; }
+
+                if let Ok(json) = serde_json::from_str::<serde_json::Value>(line) {
+                    let timestamp = json.get("timestamp").and_then(|t| t.as_i64()).unwrap_or(0);
+                    events.push((timestamp, json));
+                }
+            }
+        }
+    }
+
+    // Sort events by timestamp
+    events.sort_by_key(|(ts, _)| *ts);
+
+    // Extract just the JSON values (without timestamp tuple)
+    let sorted_events: Vec<serde_json::Value> = events.into_iter().map(|(_, json)| json).collect();
 
     serde_json::json!({
         "id": run_id,
         "status": status,
         "created_at": created_at,
         "completed_at": completed_at,
-        "events": events
+        "events": sorted_events
     })
 }

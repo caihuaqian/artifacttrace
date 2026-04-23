@@ -291,17 +291,21 @@ pub async fn execute_run_worker(
     }
 
     // 发送完成事件
-    let end_event = if status == RunStatus::Completed {
-        TraceEvent::run_completed(&run_id, &agent_id)
-            .with_task_id(&task_id)
-            .with_head(DpmlHead::success().with_token_usage(input_tokens as u32, output_tokens as u32))
-    } else {
-        TraceEvent::run_failed(&run_id, &agent_id, error_msg.clone().unwrap_or_default())
-            .with_task_id(&task_id)
-            .with_head(DpmlHead::failed(error_msg.clone().unwrap_or_default())
-                .with_token_usage(input_tokens as u32, output_tokens as u32))
-    };
-    registry.publish(&task_id, &agent_id, end_event).await;
+    // 注意：如果是 Paused（被取消），executor 已经通过 event_callback 发送了 run_cancelled，
+    // 不需要再发送 end_event，否则会重复或冲突
+    if status != RunStatus::Paused {
+        let end_event = if status == RunStatus::Completed {
+            TraceEvent::run_completed(&run_id, &agent_id)
+                .with_task_id(&task_id)
+                .with_head(DpmlHead::success().with_token_usage(input_tokens as u32, output_tokens as u32))
+        } else {
+            TraceEvent::run_failed(&run_id, &agent_id, error_msg.clone().unwrap_or_default())
+                .with_task_id(&task_id)
+                .with_head(DpmlHead::failed(error_msg.clone().unwrap_or_default())
+                    .with_token_usage(input_tokens as u32, output_tokens as u32))
+        };
+        registry.publish(&task_id, &agent_id, end_event).await;
+    }
 
     // 生成 SUMMARY.txt
     let summary = utils::generate_summary(

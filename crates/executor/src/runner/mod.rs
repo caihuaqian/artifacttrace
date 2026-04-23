@@ -76,6 +76,7 @@ pub mod executor;
 pub mod prompt;
 pub mod mcp;
 pub mod blob_store;
+pub mod background_tool;
 
 pub use tool::{Tool, ToolError, ToolOutput};
 pub use registry::ToolRegistry;
@@ -105,3 +106,11 @@ pub use blob_store::{BlobStore, BlobInfo, CommitType, IndexRecord, BlobStoreErro
 
 // Re-export callagent handler
 pub use tools::{CallAgentHandler, set_call_agent_handler, get_call_agent_handler, register_callagent_tool};
+
+// Re-export background tool
+pub use background_tool::{
+    BackgroundTool, BackgroundToolStatus, BackgroundToolEventType,
+    BackgroundToolRegistry, BackgroundToolStatusInfo,
+    BackgroundToolEventCallback,
+    init_background_tool_registry, get_background_tool_registry, is_background_tool_registry_initialized,
+};

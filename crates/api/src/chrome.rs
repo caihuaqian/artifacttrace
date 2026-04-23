@@ -262,10 +262,6 @@ pub async fn chrome_start(body: web::Json<ChromeStartRequest>) -> HttpResponse {
         format!("--user-data-dir={}", user_data_dir.display()),
         "--no-first-run".to_string(),
         "--no-default-browser-check".to_string(),
-        "--disable-background-networking".to_string(),
-        "--disable-extensions".to_string(),
-        "--disable-translate".to_string(),
-        "--disable-sync".to_string(),
         "--metrics-recording-only".to_string(),
     ];
 
@@ -312,28 +308,65 @@ pub async fn chrome_start(body: web::Json<ChromeStartRequest>) -> HttpResponse {
 /// POST /api/chrome/stop - 停止 Chrome
 #[post("/api/chrome/stop")]
 pub async fn chrome_stop() -> HttpResponse {
-    let port = CHROME_PORT.load(Ordering::Relaxed) as u16;
+    // 获取保存的 PID
+    let pid = CHROME_PID.lock().unwrap().clone();
 
-    // 尝试通过调试端口关闭
-    let url = format!("http://127.0.0.1:{}/json/close", port);
+    if let Some(pid) = pid {
+        // 使用 kill 命令停止进程
+        let kill_result = if std::env::consts::OS == "windows" {
+            Command::new("taskkill").args(["/F", "/PID", &pid.to_string()]).output()
+        } else {
+            Command::new("kill").arg("-9").arg(pid.to_string()).output()
+        };
 
-    match reqwest::Client::new().get(&url).timeout(std::time::Duration::from_secs(5)).send().await {
-        Ok(_) => {
-            // 更新全局状态
+        match kill_result {
+            Ok(output) if output.status.success() => {
+                // 更新全局状态
+                CHROME_RUNNING.store(false, Ordering::Relaxed);
+                *CHROME_PID.lock().unwrap() = None;
+
+                tracing::info!("Chrome stopped (PID {} killed)", pid);
+
+                HttpResponse::Ok().json(ChromeStopResponse {
+                    success: true,
+                    error: None,
+                })
+            }
+            Ok(output) => {
+                let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+                tracing::warn!("Failed to kill Chrome PID {}: {}", pid, stderr);
+
+                // 即使 kill 失败，也尝试清理状态
+                CHROME_RUNNING.store(false, Ordering::Relaxed);
+                *CHROME_PID.lock().unwrap() = None;
+
+                HttpResponse::Ok().json(ChromeStopResponse {
+                    success: false,
+                    error: Some(format!("无法终止进程: {}", stderr)),
+                })
+            }
+            Err(e) => {
+                HttpResponse::Ok().json(ChromeStopResponse {
+                    success: false,
+                    error: Some(format!("执行 kill 命令失败: {}", e)),
+                })
+            }
+        }
+    } else {
+        // 没有 PID，尝试通过端口检测并清理状态
+        let port = CHROME_PORT.load(Ordering::Relaxed) as u16;
+        let (is_running, _) = check_chrome_running(port).await;
+
+        if !is_running {
             CHROME_RUNNING.store(false, Ordering::Relaxed);
-            *CHROME_PID.lock().unwrap() = None;
-
-            tracing::info!("Chrome stopped");
-
             HttpResponse::Ok().json(ChromeStopResponse {
                 success: true,
                 error: None,
             })
-        }
-        Err(e) => {
+        } else {
             HttpResponse::Ok().json(ChromeStopResponse {
                 success: false,
-                error: Some(format!("停止 Chrome 失败: {}", e)),
+                error: Some("未找到 Chrome 进程 PID，但检测到端口仍在运行".to_string()),
             })
         }
     }

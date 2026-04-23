@@ -23,6 +23,9 @@ pub enum TraceEventType {
     ToolCallCompleted,
     ToolCallFailed,
 
+    /// Tool 输出片段（不持久化，实时推送，适用于 shell/http/mcp 等长时工具）
+    ToolOutputChunk,
+
     // 流式事件（不持久化，只推送）
     ModelCallChunk,
     /// Tool call 参数流式接收进度
@@ -36,6 +39,18 @@ pub enum TraceEventType {
     CompactProgress,
     CompactCompleted,
     CompactFailed,
+
+    // BackgroundTool 事件（后台工具，独立生命周期）
+    /// 后台工具启动（不持久化，实时推送）
+    BackgroundToolStarted,
+    /// 后台工具进度更新（不持久化）
+    BackgroundToolProgress,
+    /// 后台工具完成（不持久化）
+    BackgroundToolCompleted,
+    /// 后台工具失败（不持久化）
+    BackgroundToolFailed,
+    /// 后台工具取消（不持久化）
+    BackgroundToolCancelled,
 }
 
 impl TraceEventType {
@@ -44,10 +59,27 @@ impl TraceEventType {
         !matches!(self,
             TraceEventType::ModelCallChunk |
             TraceEventType::ToolCallChunk |
+            TraceEventType::ToolOutputChunk |  // Tool output 不持久化，实时推送
             TraceEventType::FileChanged |
             TraceEventType::RunQueued |
             TraceEventType::RunDequeued |
-            TraceEventType::CompactProgress  // Progress 不持久化，只推送
+            TraceEventType::CompactProgress |  // Progress 不持久化，只推送
+            // BackgroundTool 事件不持久化到 trace.jsonl（但 Completed 写入 trace.background.jsonl）
+            TraceEventType::BackgroundToolStarted |
+            TraceEventType::BackgroundToolProgress |
+            TraceEventType::BackgroundToolCompleted |  // Completed 写入单独文件
+            TraceEventType::BackgroundToolFailed |
+            TraceEventType::BackgroundToolCancelled
+        )
+    }
+
+    /// 判断是否应该持久化到 trace.background.jsonl
+    pub fn should_persist_to_background(&self) -> bool {
+        matches!(self,
+            TraceEventType::BackgroundToolStarted |
+            TraceEventType::BackgroundToolCompleted |
+            TraceEventType::BackgroundToolFailed |
+            TraceEventType::BackgroundToolCancelled
         )
     }
 }

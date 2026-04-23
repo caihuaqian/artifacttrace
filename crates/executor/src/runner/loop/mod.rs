@@ -9,6 +9,7 @@ mod types;
 pub use types::*;
 
 use std::time::Duration;
+use std::sync::Arc;
 
 use artifacttrace_core::DpmlDataRef;
 use artifacttrace_llm::{ChatMessage, LlmResponse, LlmResponseContent, LlmStreamChunk, ToolCallRequest, ToolDefinition};
@@ -55,8 +56,9 @@ impl AgenticLoop {
             let step_id = format!("step_{}", iteration);
             tracing::info!("=== Loop Iteration {} ===", iteration);
 
+            tracing::info!("[ITERATION-START] Checking cancelled flag before iteration {}", iteration);
             if self.is_cancelled() {
-                tracing::info!("Run cancelled at start of iteration {}", iteration);
+                tracing::info!("[ITERATION-START] Run cancelled at start of iteration {}, emitting run_cancelled event", iteration);
                 self.emit_event("run_cancelled", &serde_json::json!({
                     "run_id": ctx.run_id,
                     "agent_id": ctx.agent_id,
@@ -434,6 +436,8 @@ impl AgenticLoop {
         ctx: &RunnerContext,
     ) -> Result<LlmResponse, ExecutorError> {
         let cancellation_check_interval = Duration::from_millis(100);
+        let check_count = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let check_count_clone = Arc::clone(&check_count);
 
         match self.llm.respond_stream(messages, tool_defs).await {
             Ok(mut stream) => {
@@ -444,8 +448,12 @@ impl AgenticLoop {
                 let mut current_tool_args = String::new();
 
                 loop {
+                    let count = check_count_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if count % 10 == 0 {  // 每 1 秒打印一次
+                        tracing::info!("[STREAM-LOOP] Iteration {}, checking cancelled flag...", count);
+                    }
                     if self.is_cancelled() {
-                        tracing::info!("Run cancelled during streaming");
+                        tracing::info!("[STREAM-LOOP] Run cancelled during streaming! Emitting run_cancelled event");
                         self.emit_event("model_call_failed", &serde_json::json!({
                             "run_id": ctx.run_id,
                             "agent_id": ctx.agent_id,
@@ -460,6 +468,7 @@ impl AgenticLoop {
 
                     match timeout(cancellation_check_interval, stream.next()).await {
                         Ok(Some(chunk)) => {
+                            tracing::debug!("[STREAM-LOOP] Got chunk within timeout");
                             match chunk {
                                 LlmStreamChunk::TextDelta(delta) => {
                                     accumulated_text.push_str(&delta);
@@ -556,17 +565,22 @@ impl AgenticLoop {
                             }
                         }
                         Ok(None) => {
+                            tracing::info!("[STREAM-LOOP] Stream ended (None), returning accumulated response");
                             if !accumulated_tool_calls.is_empty() {
                                 return Ok(LlmResponse::tool_calls(accumulated_tool_calls, if accumulated_text.is_empty() { None } else { Some(accumulated_text.clone()) }));
                             } else {
                                 return Ok(LlmResponse::text(accumulated_text.clone()));
                             }
                         }
-                        Err(_) => { continue; }
+                        Err(_) => {
+                            tracing::debug!("[STREAM-LOOP] stream.next() timed out after 100ms, continuing loop to check cancelled");
+                            continue;
+                        }
                     }
                 }
             }
             Err(e) => {
+                tracing::error!("[STREAM-LOOP] LLM respond_stream failed: {}", e);
                 self.emit_event("model_call_failed", &serde_json::json!({
                     "run_id": ctx.run_id,
                     "agent_id": ctx.agent_id,

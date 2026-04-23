@@ -33,7 +33,7 @@ export interface RunData {
   agentId?: string;
   agentName?: string;
   agentAvatar?: string;
-  status: 'running' | 'completed' | 'failed';
+  status: 'running' | 'completed' | 'failed' | 'cancelled';
   startedAt?: number;
   completedAt?: number;
   messages?: ChatMessage[];

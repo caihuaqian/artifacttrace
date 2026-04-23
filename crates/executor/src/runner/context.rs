@@ -4,9 +4,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use artifacttrace_core::{ToolPermissions, RunStartContext};
 use crate::runner::blob_store::BlobStore;
+use crate::runner::EventCallback;
 
 /// Runner context passed to tools during execution.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RunnerContext {
     /// Run ID.
     pub run_id: String,
@@ -28,6 +29,14 @@ pub struct RunnerContext {
     pub blob_store: Option<Arc<BlobStore>>,
     /// User message for this Run (for commit_message in version tracking).
     pub user_message: Option<String>,
+
+    // ========== 事件推送 ==========
+
+    /// Event callback for emitting events (shell output chunks, etc.)
+    pub event_callback: Option<Arc<EventCallback>>,
+
+    /// Current tool call ID (for emitting tool_output_chunk events)
+    pub tool_call_id: Option<String>,
 
     // ========== 多智能体调度字段 ==========
 
@@ -89,6 +98,8 @@ impl RunnerContext {
             tool_permissions: ToolPermissions::default(),
             blob_store: None,
             user_message: None,
+            event_callback: None,
+            tool_call_id: None,
             depth: 0,
             root_run_id: None,
             parent_run_id: None,
@@ -196,6 +207,25 @@ impl RunnerContext {
         self
     }
 
+    /// Set event callback (for emitting events like shell output chunks).
+    pub fn with_event_callback(mut self, callback: Option<Arc<EventCallback>>) -> Self {
+        self.event_callback = callback;
+        self
+    }
+
+    /// Set tool call ID (for emitting tool_output_chunk events).
+    pub fn with_tool_call_id(mut self, tool_call_id: impl Into<String>) -> Self {
+        self.tool_call_id = Some(tool_call_id.into());
+        self
+    }
+
+    /// Emit an event through the callback if set.
+    pub fn emit_event(&self, event_type: &str, data: &str) {
+        if let Some(callback) = &self.event_callback {
+            callback(event_type, data);
+        }
+    }
+
     /// Infer call source type based on run_mode.
     /// Returns data_type name for consistency.
     pub fn infer_call_source(&self) -> &'static str {
@@ -298,6 +328,8 @@ impl Default for RunnerContext {
             tool_permissions: ToolPermissions::default(),
             blob_store: None,
             user_message: None,
+            event_callback: None,
+            tool_call_id: None,
             depth: 0,
             root_run_id: None,
             parent_run_id: None,
@@ -309,5 +341,34 @@ impl Default for RunnerContext {
             ui_context: None,
             mode: None,
         }
+    }
+}
+
+impl std::fmt::Debug for RunnerContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RunnerContext")
+            .field("run_id", &self.run_id)
+            .field("step_id", &self.step_id)
+            .field("agent_id", &self.agent_id)
+            .field("task_id", &self.task_id)
+            .field("workspace_root", &self.workspace_root)
+            .field("task_dir", &self.task_dir)
+            .field("run_dir", &self.run_dir)
+            .field("tool_permissions", &self.tool_permissions)
+            .field("blob_store", &self.blob_store)
+            .field("user_message", &self.user_message)
+            .field("event_callback", &"<callback>")
+            .field("tool_call_id", &self.tool_call_id)
+            .field("depth", &self.depth)
+            .field("root_run_id", &self.root_run_id)
+            .field("parent_run_id", &self.parent_run_id)
+            .field("max_agent_depth", &self.max_agent_depth)
+            .field("max_callagent_per_run", &self.max_callagent_per_run)
+            .field("run_mode", &self.run_mode)
+            .field("caller_agent_id", &self.caller_agent_id)
+            .field("history_mode", &self.history_mode)
+            .field("ui_context", &self.ui_context)
+            .field("mode", &self.mode)
+            .finish()
     }
 }

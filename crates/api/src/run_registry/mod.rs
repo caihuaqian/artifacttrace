@@ -19,7 +19,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use artifacttrace_core::{DataType, DpmlHead, SideEffectType, TraceEvent, TraceEventType};
+use artifacttrace_core::{DataType, DpmlHead, SideEffectType, TraceEvent, TraceEventType, DpmlTail, DpmlDataRef};
+use artifacttrace_executor::runner::get_background_tool_registry;
 use artifacttrace_indexer::{ArtifactStore, trace_parser};
 use artifacttrace_trace::{FileTracer, Tracer};
 use tokio::sync::{broadcast, mpsc, Notify};
@@ -271,21 +272,51 @@ impl RunRegistry {
     }
 
     pub async fn cancel_by_run_id(&self, run_id: &str) -> bool {
+        tracing::info!("[CANCEL] cancel_by_run_id called for run_id={}", run_id);
         let runs = self.runs.read().await;
+        tracing::info!("[CANCEL] Found {} runs in registry", runs.len());
         for ((task_id, agent_id), run) in runs.iter() {
+            tracing::info!("[CANCEL] Checking run: registry_key=({}, {}), run_id={}, cancelled={}",
+                task_id, agent_id, run.run_id, run.cancelled.load(Ordering::SeqCst));
             if run.run_id == run_id {
+                tracing::info!("[CANCEL] Found matching run! Setting cancelled flag for run_id={}", run_id);
                 run.cancelled.store(true, Ordering::SeqCst);
-                tracing::info!("Cancelled run {} for ({}, {})", run_id, task_id, agent_id);
+                tracing::info!("[CANCEL] Cancelled flag set to true for run {} for ({}, {})", run_id, task_id, agent_id);
+
+                // 立即写入 run_cancelled 事件到 trace.jsonl
+                // 这样即使 loop 卡住，trace 也能闭环
+                let cancel_event = TraceEvent::new(TraceEventType::RunCancelled, run_id, agent_id)
+                    .with_task_id(task_id)
+                    .with_head(DpmlHead::failed("Cancelled by user".to_string()));
+                if let Err(e) = run.tracer.append(&cancel_event).await {
+                    tracing::warn!("[CANCEL] Failed to write run_cancelled event: {:?}", e);
+                } else {
+                    tracing::info!("[CANCEL] Written run_cancelled event to trace.jsonl for run {}", run_id);
+                }
+
                 return true;
             }
         }
 
-        // RUN 不在内存中，检查并修复 trace
-        tracing::warn!("Run {} not found in memory, checking trace...", run_id);
+        // RUN 不在内存中，检查并修复 trace（写入 run_cancelled）
+        tracing::warn!("[CANCEL] Run {} not found in memory, checking trace...", run_id);
         drop(runs);  // 释放读锁
 
-        // 使用 trace_repair 模块查找并修复
-        find_and_repair_trace(&self.workspace_root, run_id)
+        // 使用 trace_repair 模块查找并修复（写入 run_cancelled）
+        find_and_repair_trace_as_cancelled(&self.workspace_root, run_id)
+    }
+
+    /// Cancel by tool_call_id - 查找正在执行该 tool 的 run 并取消
+    pub async fn cancel_by_tool_call_id(&self, tool_call_id: &str) -> Option<String> {
+        let runs = self.runs.read().await;
+        for ((task_id, agent_id), run) in runs.iter() {
+            if run.current_tool_call_id.as_deref() == Some(tool_call_id) {
+                run.cancelled.store(true, Ordering::SeqCst);
+                tracing::info!("Cancelled run {} for tool_call_id {} ({}, {})", run.run_id, tool_call_id, task_id, agent_id);
+                return Some(run.run_id.clone());
+            }
+        }
+        None
     }
 
     pub async fn get_cancelled_flag(&self, task_id: &str, agent_id: &str) -> Option<Arc<AtomicBool>> {
@@ -375,6 +406,44 @@ impl RunRegistry {
         }
 
         for (tid, aid) in to_remove { runs.remove(&(tid, aid)); }
+
+        // Send cached background tool output for this task
+        if let Some(bg_registry) = get_background_tool_registry() {
+            let bg_tools = bg_registry.list_running().await;
+            for bg_tool in bg_tools {
+                // Only send for tools in this task
+                if bg_tool.task_id == task_id && !bg_tool.output_buffer.is_empty() {
+                    // Send background_tool_started event first
+                    let started_event = TraceEvent::new(
+                        TraceEventType::BackgroundToolStarted,
+                        &bg_tool.run_id,
+                        "", // agent_id not available here
+                    )
+                    .with_task_id(task_id)
+                    .with_background_tool_id(&bg_tool.background_tool_id)
+                    .with_tool_call_id(&bg_tool.tool_call_id)
+                    .with_tail(DpmlTail::tool(&bg_tool.tool_name)
+                        .add_config("arguments", serde_json::json!({
+                            "command": bg_tool.command.clone().unwrap_or_default(),
+                        })));
+
+                    let _ = event_tx.try_send(TaskMessage::TraceEvent(started_event));
+
+                    // Send tool_output_chunk event with cached output
+                    let output_event = TraceEvent::tool_output_chunk(
+                        &bg_tool.run_id,
+                        "", // agent_id
+                        task_id,
+                        &bg_tool.background_tool_id,
+                        &bg_tool.tool_name,
+                        "stdout",
+                        &bg_tool.output_buffer,
+                    );
+                    let _ = event_tx.try_send(TaskMessage::TraceEvent(output_event));
+                }
+            }
+        }
+
         running
     }
 
@@ -538,6 +607,38 @@ impl RunRegistry {
                     }
                 });
             }
+        }
+    }
+
+    /// Publish event to task subscribers (for BackgroundTool events).
+    /// This doesn't update run state, just forwards to WebSocket.
+    /// BackgroundTool events are persisted to {run_id}/trace.background.jsonl.
+    pub async fn publish_to_task(&self, task_id: &str, event: &TraceEvent) {
+        // Persist BackgroundTool events to trace.background.jsonl
+        if event.event_type.should_persist_to_background() {
+            let trace_path = self.get_background_trace_path(task_id, &event.run_id);
+            let tracer = FileTracer::new(trace_path);
+            if let Err(e) = tracer.append(event).await {
+                warn!("Failed to write BackgroundTool event to trace.background.jsonl: {:?}", e);
+            }
+        }
+
+        // Forward to WebSocket
+        let subscribers = self.task_subscribers.read().await;
+        if let Some(subs) = subscribers.get(task_id) {
+            for sub in subs {
+                let _ = sub.event_tx.try_send(TaskMessage::TraceEvent(event.clone()));
+            }
+        }
+    }
+
+    /// Get background trace path (trace.background.jsonl in run directory)
+    fn get_background_trace_path(&self, task_id: &str, run_id: &str) -> PathBuf {
+        if task_id.starts_with("agent:") {
+            let agent_id = &task_id[6..];
+            self.workspace_root.join("agents").join(agent_id).join("run").join(run_id).join("trace.background.jsonl")
+        } else {
+            self.workspace_root.join("tasks").join(task_id).join(".at").join("run").join(run_id).join("trace.background.jsonl")
         }
     }
 

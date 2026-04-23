@@ -354,6 +354,18 @@ impl DpmlHead {
         }
     }
 
+    /// 创建取消结果
+    pub fn cancelled() -> Self {
+        Self {
+            outputs: Vec::new(),
+            side_effects: Vec::new(),
+            status: ExecutionStatus::Cancelled,
+            error: None,
+            duration_ms: None,
+            token_usage: None,
+        }
+    }
+
     /// 添加输出
     pub fn add_output(mut self, output: DpmlDataRef) -> Self {
         self.outputs.push(output);

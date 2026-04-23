@@ -194,7 +194,7 @@ export default function MultiTabEditor({
       <TabBar onReload={handleReload} onSave={handleSaveFile} onTabClose={handleTabClose} />
 
       {/* Toolbar */}
-      {activeTab && (
+      {activeTab && !activeTab.isBackgroundToolTab && (
         <div className="editor-toolbar">
           {/* Left: File info */}
           <div className="toolbar-left">
@@ -268,19 +268,21 @@ export default function MultiTabEditor({
         ) : previewMode === 'split' && activeTab?.fileType === FileType.Markdown ? (
           <div className="split-view">
             <div className="split-editor">
-              <EditorArea onSave={handleSaveFile} onLoad={handleLoadContent} onSelectionChange={onSelectionChange} />
+              <EditorArea onSave={handleSaveFile} onLoad={handleLoadContent} onSelectionChange={onSelectionChange} taskId={taskId} />
             </div>
             <div className="split-preview">
               <MarkdownPreview content={displayContent} />
             </div>
           </div>
         ) : (
-          <EditorArea onSave={handleSaveFile} onLoad={handleLoadContent} onSelectionChange={onSelectionChange} />
+          <EditorArea onSave={handleSaveFile} onLoad={handleLoadContent} onSelectionChange={onSelectionChange} taskId={taskId} />
         )}
       </div>
 
-      {/* Status Bar */}
-      <EditorStatusBar onSave={handleSaveFile} />
+      {/* Status Bar - hidden for BackgroundTool tab */}
+      {!activeTab?.isBackgroundToolTab && (
+        <EditorStatusBar onSave={handleSaveFile} />
+      )}
     </div>
   );
 }

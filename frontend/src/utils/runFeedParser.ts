@@ -181,6 +181,13 @@ export function buildFeedCardFromEvents(
         card.completedAt = event.timestamp;
         card.currentAction = undefined;
         break;
+
+      case 'run_cancelled':
+        card.status = 'cancelled';
+        card.error = event.head?.error || '用户取消';
+        card.completedAt = event.timestamp;
+        card.currentAction = undefined;
+        break;
     }
   }
 
@@ -253,6 +260,13 @@ export function updateFeedCardFromEvent(
     case 'run_failed':
       updated.status = 'failed';
       updated.error = event.head?.error || '执行失败';
+      updated.completedAt = event.timestamp;
+      updated.currentAction = undefined;
+      break;
+
+    case 'run_cancelled':
+      updated.status = 'cancelled';
+      updated.error = event.head?.error || '用户取消';
       updated.completedAt = event.timestamp;
       updated.currentAction = undefined;
       break;

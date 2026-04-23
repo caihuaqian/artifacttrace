@@ -12,7 +12,7 @@
 
 use std::path::PathBuf;
 use std::io::Write;
-use artifacttrace_core::TraceEvent;
+use artifacttrace_core::{TraceEvent, TraceEventType, DpmlHead};
 
 /// 终止事件类型
 const TERMINAL_EVENTS: &[&str] = &[
@@ -174,7 +174,7 @@ pub fn repair_trace(trace_path: &PathBuf, state: &TraceState) -> Result<(), Stri
     Ok(())
 }
 
-/// 根据最后事件生成需要补全的事件列表
+/// 根据最后事件生成需要补全的事件列表（server shutdown）
 fn generate_repair_events(state: &TraceState) -> Vec<TraceEvent> {
     let mut events = Vec::new();
     let error_msg = "Run interrupted (server shutdown)".to_string();
@@ -214,6 +214,21 @@ fn generate_repair_events(state: &TraceState) -> Vec<TraceEvent> {
 
     // 最后补全 run_failed
     events.push(TraceEvent::run_failed(&state.run_id, &state.agent_id, &error_msg));
+
+    events
+}
+
+/// 根据最后事件生成需要补全的事件列表（用户取消）
+fn generate_cancel_events(state: &TraceState) -> Vec<TraceEvent> {
+    let mut events = Vec::new();
+    let error_msg = "Cancelled by user".to_string();
+
+    // 不需要补全 tool_call_failed 或 model_call_failed
+    // 因为用户取消时，这些可能还在进行中，不需要闭环
+
+    // 直接写入 run_cancelled
+    events.push(TraceEvent::new(TraceEventType::RunCancelled, &state.run_id, &state.agent_id)
+        .with_head(DpmlHead::failed(error_msg)));
 
     events
 }
@@ -313,6 +328,72 @@ pub fn find_and_repair_trace(workspace_root: &PathBuf, run_id: &str) -> bool {
                             false
                         }
                     }
+                }
+            }
+        }
+        Ok(None) => {
+            tracing::warn!("Run {} not found in workspace", run_id);
+            false
+        }
+        Err(e) => {
+            tracing::error!("Error finding run dir: {}", e);
+            false
+        }
+    }
+}
+
+/// 查找并修复不完整的 trace（写入 run_cancelled）
+///
+/// 用于用户主动取消，当 RUN 不在内存中时
+pub fn find_and_repair_trace_as_cancelled(workspace_root: &PathBuf, run_id: &str) -> bool {
+    match find_run_dir_by_run_id(workspace_root, run_id) {
+        Ok(Some(run_dir)) => {
+            let trace_path = run_dir.join("trace.jsonl");
+
+            match check_trace_completeness(&trace_path) {
+                TraceCheckResult::NotFound => {
+                    tracing::warn!("Trace file not found for run {}", run_id);
+                    false
+                }
+                TraceCheckResult::Complete => {
+                    tracing::info!("Trace already complete for run {}", run_id);
+                    true  // 已经完成，返回 true（表示"已处理"）
+                }
+                TraceCheckResult::Incomplete(state) => {
+                    tracing::info!("Trace incomplete for run {}, writing run_cancelled...", run_id);
+
+                    // 生成取消事件
+                    let events_to_add = generate_cancel_events(&state);
+                    if events_to_add.is_empty() {
+                        return true;
+                    }
+
+                    // 追加写入
+                    let file = std::fs::OpenOptions::new()
+                        .append(true)
+                        .open(&trace_path)
+                        .map_err(|e| {
+                            tracing::error!("Failed to open trace file: {}", e);
+                            e.to_string()
+                        })
+                        .ok();
+
+                    if let Some(mut file) = file {
+                        for event in &events_to_add {
+                            let json = serde_json::to_string(event)
+                                .map_err(|e| format!("Failed to serialize event: {}", e))
+                                .ok();
+                            if let Some(json) = json {
+                                use std::io::Write;
+                                if let Err(e) = writeln!(file, "{}", json) {
+                                    tracing::error!("Failed to write event: {}", e);
+                                }
+                            }
+                        }
+                    }
+
+                    tracing::info!("Written run_cancelled to trace for run {}", run_id);
+                    true
                 }
             }
         }

@@ -48,6 +48,10 @@ export interface Tab {
   isVersionHistoryTab?: boolean;
   //! Version history info (for version history tabs)
   versionHistoryInfo?: VersionHistoryInfo;
+  //! Is this a BackgroundTool output tab
+  isBackgroundToolTab?: boolean;
+  //! BackgroundTool info (for BackgroundTool tabs)
+  backgroundToolInfo?: BackgroundToolInfo;
 }
 
 //! Diff comparison info
@@ -74,6 +78,22 @@ export interface VersionHistoryInfo {
   leftBlobId: string;
   //! Right version blob_id (null means "无" - single view mode)
   rightBlobId: string | null;
+}
+
+//! BackgroundTool info for tab (display shell/http output)
+export interface BackgroundToolInfo {
+  //! Background tool ID (bg_xxx)
+  backgroundToolId: string;
+  //! Tool name (shell, http, etc.)
+  toolName: string;
+  //! Command or arguments
+  command: string;
+  //! Start timestamp
+  startTime: number;
+  //! Status: running, completed, failed, cancelled
+  status: 'running' | 'completed' | 'failed' | 'cancelled';
+  //! Run ID that triggered this tool (for finding triggering message)
+  runId: string;
 }
 
 //! Saved tab data for localStorage
@@ -144,6 +164,8 @@ export interface EditorActions {
   setLoading: (loading: boolean) => void;
   //! Load content from external source
   loadContent: (fileId: string, content: string) => void;
+  //! Mark tab as saved
+  markSaved: (fileId: string) => void;
   //! Mark a tab as externally modified
   markExternallyModified: (fileId: string) => void;
   //! Clear external modification flag
@@ -156,6 +178,14 @@ export interface EditorActions {
   closeOtherTabs: (fileId: string) => void;
   //! Get active tab
   getActiveTab: () => Tab | null;
+  //! Check if has unsaved tabs
+  hasUnsavedTabs: () => boolean;
+  //! Get unsaved tabs
+  getUnsavedTabs: () => Tab[];
+  //! Open a BackgroundTool output tab
+  openBackgroundToolTab: (backgroundToolId: string, toolName: string, command: string, startTime: number, status: 'running' | 'completed' | 'failed' | 'cancelled', runId: string) => void;
+  //! Is loading state
+  isLoading: boolean;
 }
 
 export type EditorStore = EditorState & EditorActions;

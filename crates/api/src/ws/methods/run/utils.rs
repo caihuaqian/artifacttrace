@@ -461,6 +461,7 @@ fn parse_run_messages(
     max_content_len: usize,
 ) -> Vec<ChatMessage> {
     let trace_path = run_dir.join("trace.jsonl");
+    let background_trace_path = run_dir.join("trace.background.jsonl");
     let mut messages = Vec::new();
 
     if !trace_path.exists() {
@@ -485,156 +486,245 @@ fn parse_run_messages(
     // 用于过滤重复的 user message
     let mut last_user_content: Option<String> = None;
 
-    if let Ok(content) = std::fs::read_to_string(&trace_path) {
-        let mut pending_tool_calls: Vec<ToolCallRequest> = Vec::new();
-        let mut assistant_content: Option<String> = None;
+    // 先收集所有事件（包括 background），按 timestamp 排序
+    let mut all_events: Vec<(i64, serde_json::Value)> = Vec::new();
 
+    // 读取主 trace.jsonl
+    if let Ok(content) = std::fs::read_to_string(&trace_path) {
         for line in content.lines() {
             if line.is_empty() { continue; }
-
             if let Ok(json) = serde_json::from_str::<serde_json::Value>(line) {
-                let event_type = json.get("event_type").and_then(|v| v.as_str()).unwrap_or("");
+                let timestamp = json.get("timestamp").and_then(|t| t.as_i64()).unwrap_or(0);
+                all_events.push((timestamp, json));
+            }
+        }
+    }
 
-                match event_type {
-                    "model_call_started" => {
-                        if let Some(inputs) = json.get("tail").and_then(|t| t.get("inputs")).and_then(|i| i.as_array()) {
-                            for input in inputs {
-                                let data_type = input.get("data_type").and_then(|v| v.as_str()).unwrap_or("");
-                                let content = input.get("content").and_then(|c| c.as_str()).unwrap_or("");
-
-                                if data_type == "user_input" && !content.is_empty() {
-                                    let truncated = truncate_text(content, max_content_len);
-
-                                    // workgroup 模式下过滤重复的 user message
-                                    if is_workgroup {
-                                        if last_user_content.as_deref() == Some(truncated.as_str()) {
-                                            // 重复的 user message，跳过
-                                            continue;
-                                        }
-                                        last_user_content = Some(truncated.clone());
-                                    }
-
-                                    // workgroup 模式下，用户消息也用 system role 包裹
-                                    if is_workgroup && !is_own_message {
-                                        messages.push(ChatMessage::system(&format!("群聊历史 - 用户消息：{}", truncated)));
-                                    } else {
-                                        messages.push(ChatMessage::user(truncated));
-                                    }
-                                }
-                            }
-                        }
-
-                        pending_tool_calls.clear();
-                        assistant_content = None;
-                    }
-                    "model_call_completed" => {
-                        if let Some(outputs) = json.get("head").and_then(|h| h.get("outputs")).and_then(|o| o.as_array()) {
-                            for output in outputs {
-                                let data_type = output.get("data_type").and_then(|v| v.as_str()).unwrap_or("");
-                                let content = output.get("content").and_then(|c| c.as_str()).unwrap_or("");
-
-                                match data_type {
-                                    "text" if !content.is_empty() => {
-                                        let truncated = truncate_text(content, max_content_len);
-
-                                        if is_workgroup && !is_own_message {
-                                            // 其他 agent 的消息：用 system role
-                                            assistant_content = Some(format!("群聊历史 - [{}]：{}", message_agent_name, truncated));
-                                        } else {
-                                            // 自己的消息：不加前缀
-                                            assistant_content = Some(truncated);
-                                        }
-                                    }
-                                    "tool_call_request" => {
-                                        // workgroup 模式下，其他 agent 的 tool_call 不加载
-                                        if is_workgroup && !is_own_message {
-                                            continue;
-                                        }
-
-                                        if let Some(paren_pos) = content.find('(') {
-                                            let name = &content[..paren_pos];
-                                            let args_str = &content[paren_pos+1..content.len().saturating_sub(1)];
-                                            let args: serde_json::Value = serde_json::from_str(args_str)
-                                                .unwrap_or_else(|_| {
-                                                    serde_json::Value::String(truncate_text(args_str, max_args_len))
-                                                });
-                                            let tool_call_id = output.get("data_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                                            pending_tool_calls.push(ToolCallRequest {
-                                                id: tool_call_id,
-                                                name: name.to_string(),
-                                                arguments: args,
-                                            });
-                                        }
-                                    }
-                                    _ => {}
-                                }
-                            }
-                        }
-
-                        if !pending_tool_calls.is_empty() {
-                            let tool_calls: Vec<ToolCallRequest> = pending_tool_calls.drain(..).collect();
-                            let content = assistant_content.take().unwrap_or_default();
-                            messages.push(ChatMessage::assistant_with_tool_calls(&content, tool_calls));
-                        } else if let Some(text) = assistant_content.take() {
-                            // workgroup 模式下，其他 agent 的消息用 system role
-                            if is_workgroup && !is_own_message {
-                                messages.push(ChatMessage::system(&text));
-                            } else {
-                                messages.push(ChatMessage::assistant(text));
-                            }
-                        }
-                    }
-                    "tool_call_completed" => {
-                        // workgroup 模式下，其他 agent 的 tool_result 不加载
-                        if is_workgroup && !is_own_message {
-                            continue;
-                        }
-
-                        let tool_call_id = json.get("tool_call_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                        let tool_name = json.get("tail")
-                            .and_then(|t| t.get("algorithm"))
-                            .and_then(|a| a.get("algo_id"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .to_string();
-                        let result = json.get("head")
-                            .and_then(|h| h.get("outputs"))
-                            .and_then(|o| o.as_array())
-                            .and_then(|arr| arr.iter().find(|o| o.get("data_type").and_then(|dt| dt.as_str()) == Some("tool_output")))
-                            .and_then(|output| output.get("content").and_then(|c| c.as_str()))
-                            .unwrap_or("")
-                            .to_string();
-
-                        if !tool_call_id.is_empty() {
-                            messages.push(ChatMessage::tool_result(&tool_call_id, &tool_name, truncate_text(&result, max_result_len)));
-                        }
-                    }
-                    "tool_call_failed" => {
-                        // workgroup 模式下，其他 agent 的 tool_result 不加载
-                        if is_workgroup && !is_own_message {
-                            continue;
-                        }
-
-                        let tool_call_id = json.get("tool_call_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                        let tool_name = json.get("tail")
-                            .and_then(|t| t.get("algorithm"))
-                            .and_then(|a| a.get("algo_id"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .to_string();
-                        let error = json.get("head")
-                            .and_then(|h| h.get("error"))
-                            .and_then(|e| e.as_str())
-                            .unwrap_or("Unknown error")
-                            .to_string();
-
-                        if !tool_call_id.is_empty() {
-                            messages.push(ChatMessage::tool_result(&tool_call_id, &tool_name, format!("Error: {}", error)));
-                        }
-                    }
-                    _ => {}
+    // 读取 background trace.jsonl 并合并
+    if background_trace_path.exists() {
+        if let Ok(content) = std::fs::read_to_string(&background_trace_path) {
+            for line in content.lines() {
+                if line.is_empty() { continue; }
+                if let Ok(json) = serde_json::from_str::<serde_json::Value>(line) {
+                    let timestamp = json.get("timestamp").and_then(|t| t.as_i64()).unwrap_or(0);
+                    all_events.push((timestamp, json));
                 }
             }
+        }
+    }
+
+    // 按时间排序
+    all_events.sort_by_key(|(ts, _)| *ts);
+
+    // 处理事件
+    let mut pending_tool_calls: Vec<ToolCallRequest> = Vec::new();
+    let mut assistant_content: Option<String> = None;
+
+    for (_timestamp, json) in all_events {
+        let event_type = json.get("event_type").and_then(|v| v.as_str()).unwrap_or("");
+
+        match event_type {
+            "model_call_started" => {
+                if let Some(inputs) = json.get("tail").and_then(|t| t.get("inputs")).and_then(|i| i.as_array()) {
+                    for input in inputs {
+                        let data_type = input.get("data_type").and_then(|v| v.as_str()).unwrap_or("");
+                        let content = input.get("content").and_then(|c| c.as_str()).unwrap_or("");
+
+                        if data_type == "user_input" && !content.is_empty() {
+                            let truncated = truncate_text(content, max_content_len);
+
+                            // workgroup 模式下过滤重复的 user message
+                            if is_workgroup {
+                                if last_user_content.as_deref() == Some(truncated.as_str()) {
+                                    // 重复的 user message，跳过
+                                    continue;
+                                }
+                                last_user_content = Some(truncated.clone());
+                            }
+
+                            // workgroup 模式下，用户消息也用 system role 包裹
+                            if is_workgroup && !is_own_message {
+                                messages.push(ChatMessage::system(&format!("群聊历史 - 用户消息：{}", truncated)));
+                            } else {
+                                messages.push(ChatMessage::user(truncated));
+                            }
+                        }
+                    }
+                }
+
+                pending_tool_calls.clear();
+                assistant_content = None;
+            }
+            "model_call_completed" => {
+                if let Some(outputs) = json.get("head").and_then(|h| h.get("outputs")).and_then(|o| o.as_array()) {
+                    for output in outputs {
+                        let data_type = output.get("data_type").and_then(|v| v.as_str()).unwrap_or("");
+                        let content = output.get("content").and_then(|c| c.as_str()).unwrap_or("");
+
+                        match data_type {
+                            "text" if !content.is_empty() => {
+                                let truncated = truncate_text(content, max_content_len);
+
+                                if is_workgroup && !is_own_message {
+                                    // 其他 agent 的消息：用 system role
+                                    assistant_content = Some(format!("群聊历史 - [{}]：{}", message_agent_name, truncated));
+                                } else {
+                                    // 自己的消息：不加前缀
+                                    assistant_content = Some(truncated);
+                                }
+                            }
+                            "tool_call_request" => {
+                                // workgroup 模式下，其他 agent 的 tool_call 不加载
+                                if is_workgroup && !is_own_message {
+                                    continue;
+                                }
+
+                                if let Some(paren_pos) = content.find('(') {
+                                    let name = &content[..paren_pos];
+                                    let args_str = &content[paren_pos+1..content.len().saturating_sub(1)];
+                                    let args: serde_json::Value = serde_json::from_str(args_str)
+                                        .unwrap_or_else(|_| {
+                                            serde_json::Value::String(truncate_text(args_str, max_args_len))
+                                        });
+                                    let tool_call_id = output.get("data_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                                    pending_tool_calls.push(ToolCallRequest {
+                                        id: tool_call_id,
+                                        name: name.to_string(),
+                                        arguments: args,
+                                    });
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+
+                if !pending_tool_calls.is_empty() {
+                    let tool_calls: Vec<ToolCallRequest> = pending_tool_calls.drain(..).collect();
+                    let content = assistant_content.take().unwrap_or_default();
+                    messages.push(ChatMessage::assistant_with_tool_calls(&content, tool_calls));
+                } else if let Some(text) = assistant_content.take() {
+                    // workgroup 模式下，其他 agent 的消息用 system role
+                    if is_workgroup && !is_own_message {
+                        messages.push(ChatMessage::system(&text));
+                    } else {
+                        messages.push(ChatMessage::assistant(text));
+                    }
+                }
+            }
+            "tool_call_completed" => {
+                // workgroup 模式下，其他 agent 的 tool_result 不加载
+                if is_workgroup && !is_own_message {
+                    continue;
+                }
+
+                let tool_call_id = json.get("tool_call_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let tool_name = json.get("tail")
+                    .and_then(|t| t.get("algorithm"))
+                    .and_then(|a| a.get("algo_id"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let result = json.get("head")
+                    .and_then(|h| h.get("outputs"))
+                    .and_then(|o| o.as_array())
+                    .and_then(|arr| arr.iter().find(|o| o.get("data_type").and_then(|dt| dt.as_str()) == Some("tool_output")))
+                    .and_then(|output| output.get("content").and_then(|c| c.as_str()))
+                    .unwrap_or("")
+                    .to_string();
+
+                if !tool_call_id.is_empty() {
+                    messages.push(ChatMessage::tool_result(&tool_call_id, &tool_name, truncate_text(&result, max_result_len)));
+                }
+            }
+            "tool_call_failed" => {
+                // workgroup 模式下，其他 agent 的 tool_result 不加载
+                if is_workgroup && !is_own_message {
+                    continue;
+                }
+
+                let tool_call_id = json.get("tool_call_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let tool_name = json.get("tail")
+                    .and_then(|t| t.get("algorithm"))
+                    .and_then(|a| a.get("algo_id"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let error = json.get("head")
+                    .and_then(|h| h.get("error"))
+                    .and_then(|e| e.as_str())
+                    .unwrap_or("Unknown error")
+                    .to_string();
+
+                if !tool_call_id.is_empty() {
+                    messages.push(ChatMessage::tool_result(&tool_call_id, &tool_name, format!("Error: {}", error)));
+                }
+            }
+            // Background tool events - create system message (not tool_result pair)
+            "background_tool_completed" | "background_tool_failed" | "background_tool_cancelled" => {
+                // workgroup 模式下，其他 agent 的 background tool 结果不加载
+                if is_workgroup && !is_own_message {
+                    continue;
+                }
+
+                let bg_tool_id = json.get("background_tool_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+
+                // 从 tail.configuration 获取工具名
+                let tool_name = json.get("tail")
+                    .and_then(|t| t.get("configuration"))
+                    .and_then(|c| c.get("arguments"))
+                    .and_then(|a| a.get("command"))
+                    .and_then(|cmd| cmd.as_str())
+                    .map(|cmd| truncate_text(cmd, 50))
+                    .unwrap_or_else(|| {
+                        // 尝试从 algorithm.algo_id 获取
+                        json.get("tail")
+                            .and_then(|t| t.get("algorithm"))
+                            .and_then(|a| a.get("algo_id"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("background_tool")
+                            .to_string()
+                    });
+
+                let status = match event_type {
+                    "background_tool_completed" => "完成",
+                    "background_tool_failed" => "失败",
+                    "background_tool_cancelled" => "已取消",
+                    _ => "结束",
+                };
+
+                // 获取耗时
+                let duration_ms = json.get("head")
+                    .and_then(|h| h.get("duration_ms"))
+                    .and_then(|d| d.as_i64())
+                    .unwrap_or(0);
+                let duration_str = if duration_ms < 1000 {
+                    format!("{}ms", duration_ms)
+                } else if duration_ms < 60000 {
+                    format!("{}秒", duration_ms / 1000)
+                } else {
+                    format!("{}分{}秒", duration_ms / 60000, (duration_ms % 60000) / 1000)
+                };
+
+                // 获取输出内容
+                let output_content = json.get("head")
+                    .and_then(|h| h.get("outputs"))
+                    .and_then(|o| o.as_array())
+                    .and_then(|arr| arr.iter().find(|o| o.get("data_type").and_then(|dt| dt.as_str()) == Some("tool_output")))
+                    .and_then(|output| output.get("content").and_then(|c| c.as_str()))
+                    .unwrap_or("");
+
+                // 构造 system 消息
+                let system_msg = if output_content.is_empty() {
+                    format!("后台任务 [{}] {} ({}) ID: {}", tool_name, status, duration_str, bg_tool_id)
+                } else {
+                    let truncated_output = truncate_text(output_content, max_result_len);
+                    format!("后台任务 [{}] {} ({}) ID: {}\n输出:\n{}", tool_name, status, duration_str, bg_tool_id, truncated_output)
+                };
+
+                messages.push(ChatMessage::system(&system_msg));
+            }
+            _ => {}
         }
     }
 

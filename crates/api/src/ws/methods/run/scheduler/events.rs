@@ -257,6 +257,15 @@ pub fn parse_executor_event(
             }
             Some(evt.with_task_id(task_id))
         }
+        "tool_output_chunk" => {
+            // Tool output streaming - not persisted, only pushed to frontend
+            let tool_call_id = json.get("tool_call_id").and_then(|v| v.as_str()).unwrap_or_default();
+            let tool_name = json.get("tool_name").and_then(|v| v.as_str()).unwrap_or_default();
+            let stream = json.get("stream").and_then(|v| v.as_str()).unwrap_or("stdout");
+            let data = json.get("data").and_then(|v| v.as_str()).unwrap_or_default();
+
+            Some(TraceEvent::tool_output_chunk(run_id, agent_id, task_id, tool_call_id, tool_name, stream, data))
+        }
         _ => None,
     }
 }

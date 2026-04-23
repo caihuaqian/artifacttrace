@@ -1,0 +1,164 @@
+//! useTaskState hook - task state management and loading
+
+import { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { tasksList, agentsList, artifactsList } from '../../../services/api';
+import { connectWs } from '../../../services/ws';
+import { useFolderStatusStore } from '../../../store/folderStatusStore';
+import { useEditorStore } from '../../../store/editorStore';
+import { useLayoutStore } from '../../../store/layoutStore';
+import type { Task, Agent } from '../../../services/api';
+
+export interface TaskStateResult {
+  task: Task | null;
+  agents: Agent[];
+  loading: boolean;
+  connecting: boolean;
+  error: string | null;
+  taskId: string | undefined;
+  taskRef: React.MutableRefObject<Task | null>;
+  tabsRef: React.MutableRefObject<any[]>;
+  reloadTabRef: React.MutableRefObject<((fileId: string, content: string) => void) | null>;
+  focusedFilePath: string | null;
+  loadAgents: () => Promise<void>;
+  handleBack: () => void;
+}
+
+export function useTaskState(taskIdParam: string | undefined): TaskStateResult {
+  const navigate = useNavigate();
+  const { t } = useTranslation();
+
+  // Task state
+  const [task, setTask] = useState<Task | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [connecting, setConnecting] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // Agents state
+  const [agents, setAgents] = useState<Agent[]>([]);
+
+  // Folder status store
+  const {
+    setSelectedTaskId,
+    setSelectedFilePath,
+    setArtifactPaths,
+  } = useFolderStatusStore();
+
+  // Layout store
+  const setSidebarCollapsed = useLayoutStore((state) => state.setSidebarCollapsed);
+
+  // Editor store
+  const initTask = useEditorStore((state) => state.initTask);
+  const clearTask = useEditorStore((state) => state.clearTask);
+  const tabs = useEditorStore((state) => state.tabs);
+  const activeTabId = useEditorStore((state) => state.activeTabId);
+  const reloadTab = useEditorStore((state) => state.reloadTab);
+
+  // Keep refs for latest state
+  const taskRef = useRef(task);
+  const tabsRef = useRef(tabs);
+  const reloadTabRef = useRef(reloadTab);
+  taskRef.current = task;
+  tabsRef.current = tabs;
+  reloadTabRef.current = reloadTab;
+
+  // Focused file path for runs.start - uses editor's active tab
+  const focusedFilePath = activeTabId
+    ? tabs.find((t: any) => t.fileId === activeTabId)?.filePath || null
+    : null;
+
+  // Auto-collapse sidebar when entering task detail page
+  useEffect(() => {
+    setSidebarCollapsed(true);
+  }, [setSidebarCollapsed]);
+
+  // Initialize editor store for this task
+  useEffect(() => {
+    if (taskIdParam) {
+      initTask(taskIdParam);
+    }
+    return () => {
+      clearTask();
+    };
+  }, [taskIdParam, initTask, clearTask]);
+
+  // Initialize WebSocket connection
+  useEffect(() => {
+    initWs();
+  }, []);
+
+  async function initWs() {
+    try {
+      await connectWs();
+      setConnecting(false);
+      if (taskIdParam) {
+        loadTask(taskIdParam);
+      }
+      loadAgents();
+    } catch (e) {
+      setConnecting(false);
+      setError(t('taskDetail.connectionFailed'));
+      setLoading(false);
+    }
+  }
+
+  // Load task when taskId changes
+  useEffect(() => {
+    if (taskIdParam && !connecting) {
+      loadTask(taskIdParam);
+    }
+  }, [taskIdParam, connecting]);
+
+  async function loadTask(id: string) {
+    setLoading(true);
+    setError(null);
+    setSelectedFilePath(null);
+
+    try {
+      const list = await tasksList();
+      const found = list.find(t => t.id === id);
+      if (found) {
+        setTask(found);
+        setSelectedTaskId(id);
+        artifactsList(id)
+          .then((paths) => setArtifactPaths(paths))
+          .catch((e) => console.error('Failed to load artifacts:', e));
+      } else {
+        setError(t('taskDetail.taskNotFound'));
+      }
+    } catch (e) {
+      setError(t('taskDetail.loadTaskFailed'));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loadAgents() {
+    try {
+      const list = await agentsList();
+      setAgents(list);
+    } catch (e) {
+      console.error('Failed to load agents:', e);
+    }
+  }
+
+  function handleBack() {
+    navigate('/tasks');
+  }
+
+  return {
+    task,
+    agents,
+    loading,
+    connecting,
+    error,
+    taskId: taskIdParam,
+    taskRef,
+    tabsRef,
+    reloadTabRef,
+    focusedFilePath,
+    loadAgents,
+    handleBack,
+  };
+}

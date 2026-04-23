@@ -14,6 +14,7 @@ import { createFeedSlice } from './feedSlice';
 import { createHistorySlice } from './historySlice';
 import { createStatsSlice } from './statsSlice';
 import { createSelectionSlice } from './selectionSlice';
+import { createToolOutputSlice } from './toolOutputSlice';
 
 //! 组合所有 slice 创建 store
 export const useTaskChannelStore = create<TaskChannelStore>((...a) => ({
@@ -25,6 +26,7 @@ export const useTaskChannelStore = create<TaskChannelStore>((...a) => ({
   ...createHistorySlice(...a),
   ...createStatsSlice(...a),
   ...createSelectionSlice(...a),
+  ...createToolOutputSlice(...a),
 }));
 
 //! Helper to create a user message (legacy, for backward compatibility)
@@ -45,4 +47,5 @@ export type {
   PendingQueueItem,
   TaskChannelStore,
   CompactProgress,
+  ToolOutputBuffer,
 } from './types';

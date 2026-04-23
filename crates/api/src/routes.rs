@@ -15,7 +15,10 @@ use crate::ws::methods::init_scheduler;
 use crate::callagent_handler::init_call_agent_handler;
 use crate::history::init_history_manager;
 use artifacttrace_executor::runner::mcp::manager::get_mcp_manager;
+use artifacttrace_executor::runner::{init_background_tool_registry, BackgroundToolEventType};
 use artifacttrace_indexer::Indexer;
+use artifacttrace_core::TraceEvent;
+use artifacttrace_core::{DpmlTail, DpmlHead, DpmlDataRef};
 
 /// 前端静态文件目录（相对于可执行文件）
 const FRONTEND_DIST: &str = "frontend/dist";
@@ -141,6 +144,132 @@ pub async fn run_server(host: &str, port: u16) -> std::io::Result<()> {
 
     // Initialize RunRegistry with workspace_root
     init_run_registry(workspace_root.clone());
+
+    // Initialize BackgroundToolRegistry
+    let bg_registry = init_background_tool_registry();
+
+    // Set event callback to publish through RunRegistry
+    bg_registry.set_event_callback(Box::new(|event_type, data| {
+        // Get task_id from data
+        let task_id = data.get("task_id").and_then(|v| v.as_str()).unwrap_or("");
+
+        if task_id.is_empty() {
+            return;
+        }
+
+        // Convert to TraceEvent based on event type
+        let trace_event = match event_type {
+            BackgroundToolEventType::Started => {
+                // Create background_tool_started event with tail (arguments)
+                let tool_name = data.get("tool_name").and_then(|v| v.as_str()).unwrap_or("shell");
+                let arguments = data.get("arguments").cloned().unwrap_or(serde_json::json!({}));
+
+                let tail = DpmlTail::tool(tool_name)
+                    .add_config("arguments", arguments);
+
+                TraceEvent::new(artifacttrace_core::TraceEventType::BackgroundToolStarted,
+                    data.get("run_id").and_then(|v| v.as_str()).unwrap_or(""),
+                    data.get("agent_id").and_then(|v| v.as_str()).unwrap_or(""))
+                    .with_task_id(task_id)
+                    .with_background_tool_id(data.get("background_tool_id").and_then(|v| v.as_str()).unwrap_or(""))
+                    .with_tool_call_id(data.get("tool_call_id").and_then(|v| v.as_str()).unwrap_or(""))
+                    .with_tail(tail)
+            }
+            BackgroundToolEventType::OutputChunk => {
+                // Convert to tool_output_chunk
+                TraceEvent::tool_output_chunk(
+                    data.get("run_id").and_then(|v| v.as_str()).unwrap_or(""),
+                    data.get("agent_id").and_then(|v| v.as_str()).unwrap_or(""),
+                    task_id,
+                    data.get("background_tool_id").and_then(|v| v.as_str()).unwrap_or(""),
+                    data.get("tool_name").and_then(|v| v.as_str()).unwrap_or("shell"),
+                    data.get("stream").and_then(|v| v.as_str()).unwrap_or("stdout"),
+                    data.get("data").and_then(|v| v.as_str()).unwrap_or(""))
+            }
+            BackgroundToolEventType::Progress => {
+                // Create background_tool_progress event
+                TraceEvent::new(artifacttrace_core::TraceEventType::BackgroundToolProgress,
+                    data.get("run_id").and_then(|v| v.as_str()).unwrap_or(""),
+                    data.get("agent_id").and_then(|v| v.as_str()).unwrap_or(""))
+                    .with_task_id(task_id)
+                    .with_background_tool_id(data.get("background_tool_id").and_then(|v| v.as_str()).unwrap_or(""))
+            }
+            BackgroundToolEventType::Completed => {
+                // Create background_tool_completed event with head (output)
+                let background_tool_id = data.get("background_tool_id").and_then(|v| v.as_str()).unwrap_or("");
+                let duration_ms = data.get("duration_ms").and_then(|v| v.as_u64()).unwrap_or(0);
+                let result = data.get("result").cloned().unwrap_or(serde_json::json!({}));
+
+                // Extract output_buffer from result if available
+                let output_content = result.get("output_buffer")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+
+                let head = DpmlHead::success()
+                    .with_duration(duration_ms)
+                    .add_output(DpmlDataRef::tool_output(background_tool_id)
+                        .with_content(output_content, 64 * 1024));  // 64KB limit
+
+                TraceEvent::new(artifacttrace_core::TraceEventType::BackgroundToolCompleted,
+                    data.get("run_id").and_then(|v| v.as_str()).unwrap_or(""),
+                    data.get("agent_id").and_then(|v| v.as_str()).unwrap_or(""))
+                    .with_task_id(task_id)
+                    .with_background_tool_id(background_tool_id)
+                    .with_head(head)
+            }
+            BackgroundToolEventType::Failed => {
+                // Create background_tool_failed event with head (error + output)
+                let background_tool_id = data.get("background_tool_id").and_then(|v| v.as_str()).unwrap_or("");
+                let duration_ms = data.get("duration_ms").and_then(|v| v.as_u64()).unwrap_or(0);
+                let error = data.get("error").and_then(|v| v.as_str()).unwrap_or("Unknown error");
+                let output_content = data.get("output_buffer")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+
+                let head = DpmlHead::failed(error)
+                    .with_duration(duration_ms)
+                    .add_output(DpmlDataRef::tool_output(background_tool_id)
+                        .with_content(output_content, 64 * 1024));  // 64KB limit
+
+                TraceEvent::new(artifacttrace_core::TraceEventType::BackgroundToolFailed,
+                    data.get("run_id").and_then(|v| v.as_str()).unwrap_or(""),
+                    data.get("agent_id").and_then(|v| v.as_str()).unwrap_or(""))
+                    .with_task_id(task_id)
+                    .with_background_tool_id(background_tool_id)
+                    .with_head(head)
+            }
+            BackgroundToolEventType::Cancelled => {
+                // Create background_tool_cancelled event with head (output)
+                let background_tool_id = data.get("background_tool_id").and_then(|v| v.as_str()).unwrap_or("");
+                let duration_ms = data.get("duration_ms").and_then(|v| v.as_u64()).unwrap_or(0);
+                let output_content = data.get("output_buffer")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+
+                let head = DpmlHead::cancelled()
+                    .with_duration(duration_ms)
+                    .add_output(DpmlDataRef::tool_output(background_tool_id)
+                        .with_content(output_content, 64 * 1024));  // 64KB limit
+
+                TraceEvent::new(artifacttrace_core::TraceEventType::BackgroundToolCancelled,
+                    data.get("run_id").and_then(|v| v.as_str()).unwrap_or(""),
+                    data.get("agent_id").and_then(|v| v.as_str()).unwrap_or(""))
+                    .with_task_id(task_id)
+                    .with_background_tool_id(background_tool_id)
+                    .with_head(head)
+            }
+        };
+
+        // Publish through RunRegistry using tokio::spawn (not block_on)
+        // to avoid "Cannot start a runtime from within a runtime" error
+        let registry = crate::run_registry::get_run_registry();
+        let task_id = task_id.to_string();
+        tokio::spawn(async move {
+            registry.publish_to_task(&task_id, &trace_event).await;
+        });
+    })).await;
+
+    tracing::info!("BackgroundToolRegistry initialized");
 
     // Initialize HistoryManager for context optimization
     init_history_manager(workspace_root.clone());

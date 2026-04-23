@@ -114,6 +114,7 @@ export interface TraceEvent {
   head?: DpmlHead;
   tool_call_id?: string;
   model_call_id?: string;
+  background_tool_id?: string;
 }
 
 export type TraceEventType =
@@ -135,7 +136,13 @@ export type TraceEventType =
   | 'tool_call_failed'
   | 'model_call_chunk'
   | 'tool_call_chunk'
-  | 'file_changed';
+  | 'tool_output_chunk'
+  | 'file_changed'
+  | 'background_tool_started'
+  | 'background_tool_progress'
+  | 'background_tool_completed'
+  | 'background_tool_failed'
+  | 'background_tool_cancelled';
 
 export interface ToolCallInfo {
   id: string;
@@ -249,6 +256,38 @@ export async function runsCancelQueued(queueId: string): Promise<{ queue_id: str
   const response: WsMessage = await getWsClient().send('runs.cancel_queued', { queue_id: queueId });
   if (response.payload && typeof response.payload === 'object') {
     return response.payload as { queue_id: string; cancelled: boolean };
+  }
+  throw new Error('Invalid response');
+}
+
+export async function toolsCancel(toolCallId: string): Promise<{ cancelled: boolean; tool_call_id: string; run_id?: string }> {
+  const response: WsMessage = await getWsClient().send('tools.cancel', { tool_call_id: toolCallId });
+  if (response.payload && typeof response.payload === 'object') {
+    return response.payload as { cancelled: boolean; tool_call_id: string; run_id?: string };
+  }
+  throw new Error('Invalid response');
+}
+
+//! BackgroundTool status info
+export interface BackgroundToolStatusInfo {
+  background_tool_id: string;
+  tool_call_id: string;
+  tool_name: string;
+  run_id: string;
+  task_id: string;
+  status: 'running' | 'completed' | 'failed' | 'cancelled';
+  start_time_ms: number;
+  pid?: number;
+  error?: string;
+  command?: string;
+  output_buffer?: string;
+}
+
+//! List running background tools
+export async function toolsListRunning(): Promise<{ tools: BackgroundToolStatusInfo[]; total: number }> {
+  const response: WsMessage = await getWsClient().send('tools.list_running', {});
+  if (response.payload && typeof response.payload === 'object') {
+    return response.payload as { tools: BackgroundToolStatusInfo[]; total: number };
   }
   throw new Error('Invalid response');
 }

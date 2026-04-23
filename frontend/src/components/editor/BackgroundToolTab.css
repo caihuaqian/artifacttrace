@@ -1,0 +1,113 @@
+/*! BackgroundTool Tab Styles */
+/*! Terminal-like output display */
+
+.background-tool-tab {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg-primary);
+}
+
+/*! Triggering message panel */
+.bg-trigger-panel {
+  border-bottom: 1px solid var(--separator);
+  background: var(--bg-secondary);
+}
+
+.bg-trigger-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.bg-trigger-header:hover {
+  background: var(--bg-tertiary);
+}
+
+.bg-trigger-title {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.bg-trigger-agent {
+  color: var(--text-tertiary);
+  font-size: 11px;
+  margin-left: 8px;
+}
+
+.bg-trigger-content {
+  padding: 8px 12px 12px;
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 150px;
+  overflow-y: auto;
+  background: var(--bg-tertiary);
+  border-top: 1px solid var(--separator);
+}
+
+.bg-output-area {
+  flex: 1;
+  overflow: auto;
+  padding: 8px 12px;
+  margin: 0;
+  background: #1e1e1e;  /* VS Code dark terminal background */
+  color: #d4d4d4;
+  font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  border: none;
+}
+
+.bg-status-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 12px;
+  background: var(--bg-secondary);
+  border-top: 1px solid var(--separator);
+  font-size: 12px;
+  min-height: 28px;
+}
+
+.bg-status-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bg-tool-name {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.bg-command-full {
+  color: var(--text-secondary);
+  max-width: 500px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bg-time {
+  color: var(--text-tertiary);
+}
+
+.bg-status-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Reuse separator from EditorStatusBar */
+.status-separator {
+  color: var(--text-tertiary);
+}

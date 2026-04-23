@@ -15,8 +15,8 @@ export interface RunState {
   agentName: string;
   //! Agent avatar (emoji or character)
   agentAvatar?: string;
-  //! Status: running, completed, failed
-  status: 'running' | 'completed' | 'failed';
+  //! Status: running, completed, failed, cancelled
+  status: 'running' | 'completed' | 'failed' | 'cancelled';
   //! 消息列表
   messages: ChatMessage[];
   //! 开始时间
@@ -91,6 +91,26 @@ export interface TaskRunsState {
   totalOutputTokens: number;
   //! 完成的 run 数量（用于触发 token 统计刷新）
   completedRunCount: number;
+  //! Tool Output 缓存（用于实时显示长时工具的输出）
+  toolOutputBuffers: Record<string, ToolOutputBuffer>;
+}
+
+//! Tool Output 缓存（用于实时显示 shell/http/mcp 等长时工具的输出）
+export interface ToolOutputBuffer {
+  //! 工具名称（shell, http, mcp 等）
+  toolName: string;
+  //! 开始时间
+  startTime: number;
+  //! 状态：running, completed, failed, cancelled
+  status: 'running' | 'completed' | 'failed' | 'cancelled';
+  //! 缓存的 output stream
+  output: string;
+  //! 输出流类型（stdout, stderr, progress, log 等）
+  stream: string;
+  //! 命令或参数（可选，用于显示在 tab 中）
+  command?: string;
+  //! Run ID（用于查找触发消息）
+  runId?: string;
 }
 
 //! 队列中等待发送的消息
@@ -127,6 +147,7 @@ export const DEFAULT_TASK_STATE: TaskRunsState = {
   totalInputTokens: 0,
   totalOutputTokens: 0,
   completedRunCount: 0,
+  toolOutputBuffers: {},
 };
 
 //! Task channel store 接口
@@ -141,7 +162,7 @@ export interface TaskChannelStore {
   upsertRun: (taskId: string, run: Partial<RunState> & { runId: string; agentId: string; agentName: string; agentAvatar?: string }) => void;
 
   //! 设置 run 状态
-  setRunStatus: (taskId: string, runId: string, status: 'running' | 'completed' | 'failed') => void;
+  setRunStatus: (taskId: string, runId: string, status: 'running' | 'completed' | 'failed' | 'cancelled') => void;
 
   //! 追加消息到 run
   addMessageToRun: (taskId: string, runId: string, message: ChatMessage) => void;
@@ -273,4 +294,31 @@ export interface TaskChannelStore {
 
   //! 累加 Task 级别 token 统计（run 完成时调用）
   addTaskTokens: (taskId: string, inputTokens: number, outputTokens: number) => void;
+
+  //! 添加 Tool Output 缓存
+  addToolOutputBuffer: (taskId: string, toolCallId: string, buffer: ToolOutputBuffer) => void;
+
+  //! 更新 Tool Output 缓存（追加输出）
+  updateToolOutputBuffer: (taskId: string, toolCallId: string, output: string) => void;
+
+  //! 更新 Tool Output 命令（从 tools.list_running 获取）
+  updateToolOutputCommand: (taskId: string, toolCallId: string, command: string) => void;
+
+  //! 更新 Tool Output Run ID（从 tools.list_running 获取）
+  updateToolOutputRunId: (taskId: string, toolCallId: string, runId: string) => void;
+
+  //! 更新 Tool Output StartTime（从 tools.list_running 获取 UTC 时间戳）
+  updateToolOutputStartTime: (taskId: string, toolCallId: string, startTime: number) => void;
+
+  //! 设置 Tool Output 的 output 内容（从 tools.list_running API 获取缓存）
+  setToolOutputContent: (taskId: string, toolCallId: string, output: string) => void;
+
+  //! 设置 Tool Output 状态
+  setToolOutputStatus: (taskId: string, toolCallId: string, status: 'running' | 'completed' | 'failed' | 'cancelled') => void;
+
+  //! 清理 Tool Output 缓存
+  clearToolOutputBuffer: (taskId: string, toolCallId: string) => void;
+
+  //! 获取正在运行的工具数量
+  getRunningToolCount: (taskId: string) => number;
 }

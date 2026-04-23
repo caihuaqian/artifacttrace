@@ -189,7 +189,11 @@ impl AgenticLoop {
 
     /// Check if the run has been cancelled.
     pub(super) fn is_cancelled(&self) -> bool {
-        self.cancelled.as_ref().map_or(false, |c| c.load(Ordering::SeqCst))
+        let result = self.cancelled.as_ref().map_or(false, |c| c.load(Ordering::SeqCst));
+        if result {
+            tracing::info!("[IS_CANCELLED] Cancelled flag is TRUE!");
+        }
+        result
     }
 
     /// Wait for cancellation flag to be set.

@@ -71,4 +71,7 @@ pub struct TraceEvent {
     /// 关联的 ModelCall ID
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_call_id: Option<String>,
+    /// 关联的 BackgroundTool ID（用于后台工具事件）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_tool_id: Option<String>,
 }

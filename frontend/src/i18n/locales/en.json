@@ -411,5 +411,18 @@
     "title": "File History - {{path}}",
     "noVersions": "No history versions",
     "view": "View"
+  },
+  "toolOutput": {
+    "running": "tool {{count}}",
+    "tools": "tools",
+    "cancel": "Cancel",
+    "waiting": "Waiting for output...",
+    "runningStatus": "Running",
+    "completed": "Completed",
+    "failed": "Failed",
+    "cancelled": "Cancelled",
+    "clickToOpen": "Click to view in editor",
+    "openInTab": "Open in Tab",
+    "triggerMessage": "Trigger Message"
   }
 }

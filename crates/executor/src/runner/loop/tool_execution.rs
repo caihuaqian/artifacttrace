@@ -1,4 +1,7 @@
-//! Tool execution for agentic loop
+//! Tool execution for agentic loop (V2)
+//!
+//! V2: tool_execution.rs passes context only.
+//! Tools internally decide execution mode and manage slots.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,7 +11,7 @@ use artifacttrace_llm::ToolCallRequest;
 use super::types::{AgenticLoop, ToolCallResult};
 use crate::runner::context::RunnerContext;
 use crate::runner::tool::{ToolError, ToolOutput};
-use crate::runner::blob_store::{BlobStore, CommitType, BlobInfo};
+use crate::runner::blob_store::{CommitType, BlobInfo};
 
 impl AgenticLoop {
     /// Execute tool calls with trace recording.
@@ -100,10 +103,15 @@ impl AgenticLoop {
         let start = std::time::Instant::now();
         let execution_result = match tool {
             Some(ref tool) => {
+                // V2: No pre-judgment of long-running. Tools decide internally.
+                // Pass event_callback + tool_call_id, tools use if needed.
                 let timeout_duration = tool.execution_timeout();
                 let tool_clone = Arc::clone(tool);
                 let args = call.arguments.clone();
-                let ctx_clone = ctx.clone();
+                // Clone ctx and set event_callback + tool_call_id for tool execution
+                let ctx_clone = ctx.clone()
+                    .with_event_callback(self.event_callback.clone())
+                    .with_tool_call_id(&call.id);
 
                 let result = tokio::select! {
                     // Execute with panic protection and timeout
