@@ -9,9 +9,11 @@ pub mod task;
 pub mod run;
 pub mod step;
 pub mod tool_call;
+pub mod tool_call_info;
 pub mod model_call;
 pub mod artifact;
 pub mod trace_event;
+pub mod version;
 pub mod error;
 pub mod context;
 
@@ -21,15 +23,17 @@ pub use task::{Task, TaskStatus};
 pub use run::{Run, RunStatus, RunWorkspace};
 pub use step::{Step, StepType, StepStatus};
 pub use tool_call::{ToolCall, ToolType, ToolCallStatus, ToolCallError};
+pub use tool_call_info::{ToolCallInfo, ExecutionMode};
 pub use model_call::{ModelCall, ModelConfig, ModelCallStatus, ModelCallError};
 pub use artifact::{Artifact, ArtifactType};
 pub use trace_event::{
-    TraceEvent, TraceEventType, ToolCallInfo,
+    TraceEvent, TraceEventType, ToolCallInfo as TraceToolCallInfo,
     // DPML types
     DpmlTail, DpmlHead, DpmlProperties,
     DpmlDataRef, DataType, RefType,
     AlgorithmRef, AlgorithmType,
     SideEffect, SideEffectType, ExecutionStatus,
 };
+pub use version::{CommitType, IndexRecord, BlobInfo, FileVersion, FileVersionContent};
 pub use error::CoreError;
 pub use context::{RunStartContext, TextSelection, TabAttentionContext, TabInfo};

@@ -5,7 +5,7 @@
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use std::path::PathBuf;
 use crate::config::get_workspace_root;
-use artifacttrace_executor::runner::blob_store::{BlobStore, CommitType};
+use artifacttrace_executor::runner::{BlobStore, CommitType, BlobInfo};
 
 /// 文件大小限制 (100MB)
 const MAX_FILE_SIZE: usize = 100 * 1024 * 1024;
@@ -240,7 +240,7 @@ fn commit_manual_version(
     task_dir: &PathBuf,
     relative_path: &str,
     content: &[u8],
-) -> Option<artifacttrace_executor::runner::blob_store::BlobInfo> {
+) -> Option<BlobInfo> {
     // 初始化 BlobStore
     let store = BlobStore::new(task_dir).ok()?;
 

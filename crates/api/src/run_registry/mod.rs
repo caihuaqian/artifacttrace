@@ -409,7 +409,7 @@ impl RunRegistry {
 
         // Send cached background tool output for this task
         if let Some(bg_registry) = get_background_tool_registry() {
-            let bg_tools = bg_registry.list_running().await;
+            let bg_tools = bg_registry.list_running_status().await;
             for bg_tool in bg_tools {
                 // Only send for tools in this task
                 if bg_tool.task_id == task_id && !bg_tool.output_buffer.is_empty() {

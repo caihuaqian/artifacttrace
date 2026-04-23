@@ -8,31 +8,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tokio::sync::{RwLock, Semaphore, OwnedSemaphorePermit};
+
+// Import types from core
+use artifacttrace_core::{ToolCallStatus, ToolCallInfo};
 
 /// Maximum output buffer size (64KB)
 const MAX_OUTPUT_BUFFER_SIZE: usize = 64 * 1024;
-
-/// Background tool status.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum BackgroundToolStatus {
-    /// Currently running.
-    Running,
-    /// Completed successfully.
-    Completed,
-    /// Failed with error.
-    Failed,
-    /// Cancelled by user.
-    Cancelled,
-}
 
 /// Background tool event callback type.
 /// Called when background tool emits events (output, progress, completion).
 pub type BackgroundToolEventCallback = Box<dyn Fn(BackgroundToolEventType, &serde_json::Value) + Send + Sync>;
 
-/// Background tool event types.
+/// Background tool event types (internal, for callback).
 #[derive(Debug, Clone, Copy)]
 pub enum BackgroundToolEventType {
     /// Tool started.
@@ -49,7 +38,7 @@ pub enum BackgroundToolEventType {
     Cancelled,
 }
 
-/// Background tool context.
+/// Background tool context (runtime state).
 pub struct BackgroundTool {
     /// Unique background tool ID.
     pub id: String,
@@ -70,7 +59,7 @@ pub struct BackgroundTool {
     pub agent_id: String,
 
     /// Current status.
-    pub status: BackgroundToolStatus,
+    pub status: ToolCallStatus,
 
     /// Start time (for duration calculation).
     pub start_time: Instant,
@@ -194,11 +183,11 @@ impl BackgroundTool {
     /// Mark as completed.
     pub fn complete(&mut self, result: serde_json::Value) {
         // Check if already cancelled/completed/failed to prevent duplicate events
-        if self.status != BackgroundToolStatus::Running {
+        if self.status != ToolCallStatus::Running {
             return;
         }
 
-        self.status = BackgroundToolStatus::Completed;
+        self.status = ToolCallStatus::Completed;
         self.result = Some(result.clone());
 
         // Release semaphore permit immediately
@@ -228,11 +217,11 @@ impl BackgroundTool {
     /// Mark as failed.
     pub fn fail(&mut self, error: String) {
         // Check if already cancelled/completed/failed to prevent duplicate events
-        if self.status != BackgroundToolStatus::Running {
+        if self.status != ToolCallStatus::Running {
             return;
         }
 
-        self.status = BackgroundToolStatus::Failed;
+        self.status = ToolCallStatus::Failed;
         self.error = Some(error.clone());
 
         // Release semaphore permit immediately
@@ -252,12 +241,12 @@ impl BackgroundTool {
     /// Mark as cancelled.
     pub fn cancel(&mut self) {
         // Check if already cancelled/completed/failed to prevent duplicate events
-        if self.status != BackgroundToolStatus::Running {
+        if self.status != ToolCallStatus::Running {
             return;
         }
 
         self.cancel_flag.store(true, Ordering::SeqCst);
-        self.status = BackgroundToolStatus::Cancelled;
+        self.status = ToolCallStatus::Cancelled;
 
         // Release semaphore permit immediately
         self.permit = None;
@@ -271,6 +260,21 @@ impl BackgroundTool {
             "output_buffer": self.output_buffer,
             "duration_ms": self.duration_ms(),
         }));
+    }
+
+    /// Convert to ToolCallInfo (lightweight).
+    pub fn to_info(&self) -> ToolCallInfo {
+        ToolCallInfo::background(
+            self.tool_call_id.clone(),
+            self.id.clone(),
+            self.tool_name.clone(),
+            self.run_id.clone(),
+            self.task_id.clone(),
+            Some(self.agent_id.clone()),
+            self.start_timestamp_ms,
+            self.pid,
+            self.command.clone(),
+        )
     }
 }
 
@@ -357,7 +361,7 @@ impl BackgroundToolRegistry {
             run_id: run_id.to_string(),
             task_id: task_id.to_string(),
             agent_id: agent_id.to_string(),
-            status: BackgroundToolStatus::Running,
+            status: ToolCallStatus::Running,
             start_time: Instant::now(),
             start_timestamp_ms: SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64,
             event_callback,
@@ -401,7 +405,7 @@ impl BackgroundToolRegistry {
         let tools = self.tools.read().await;
         if let Some(tool) = tools.get(background_tool_id) {
             let mut tool = tool.write().await;
-            if tool.status == BackgroundToolStatus::Running {
+            if tool.status == ToolCallStatus::Running {
                 tool.cancel();
                 tracing::info!("Cancelled background tool {}", background_tool_id);
                 return true;
@@ -410,8 +414,22 @@ impl BackgroundToolRegistry {
         false
     }
 
-    /// Get status of a background tool.
-    pub async fn get_status(&self, background_tool_id: &str) -> Option<BackgroundToolStatusInfo> {
+    /// Get ToolCallInfo of a background tool.
+    pub async fn get_info(&self, background_tool_id: &str) -> Option<ToolCallInfo> {
+        let tools = self.tools.read().await;
+        if let Some(tool) = tools.get(background_tool_id) {
+            let t = tool.read().await;
+            let mut info = t.to_info();
+            info.status = t.status;
+            info.error = t.error.clone();
+            Some(info)
+        } else {
+            None
+        }
+    }
+
+    /// Get detailed status info (with output_buffer) for API response.
+    pub async fn get_status_info(&self, background_tool_id: &str) -> Option<BackgroundToolStatusInfo> {
         let tools = self.tools.read().await;
         if let Some(tool) = tools.get(background_tool_id) {
             let t = tool.read().await;
@@ -433,13 +451,28 @@ impl BackgroundToolRegistry {
         }
     }
 
-    /// List all running background tools.
-    pub async fn list_running(&self) -> Vec<BackgroundToolStatusInfo> {
+    /// List all running background tools as ToolCallInfo.
+    pub async fn list_running(&self) -> Vec<ToolCallInfo> {
         let tools = self.tools.read().await;
         let mut result = Vec::new();
         for tool in tools.values() {
             let t = tool.read().await;
-            if t.status == BackgroundToolStatus::Running {
+            if t.status == ToolCallStatus::Running {
+                let mut info = t.to_info();
+                info.status = t.status;
+                result.push(info);
+            }
+        }
+        result
+    }
+
+    /// List all running background tools as BackgroundToolStatusInfo (with output_buffer).
+    pub async fn list_running_status(&self) -> Vec<BackgroundToolStatusInfo> {
+        let tools = self.tools.read().await;
+        let mut result = Vec::new();
+        for tool in tools.values() {
+            let t = tool.read().await;
+            if t.status == ToolCallStatus::Running {
                 result.push(BackgroundToolStatusInfo {
                     background_tool_id: t.id.clone(),
                     tool_call_id: t.tool_call_id.clone(),
@@ -449,7 +482,7 @@ impl BackgroundToolRegistry {
                     status: t.status,
                     start_time_ms: t.start_timestamp_ms,
                     pid: t.pid,
-                    error: None,
+                    error: t.error.clone(),
                     command: t.command.clone(),
                     output_buffer: t.output_buffer.clone(),
                 });
@@ -465,7 +498,7 @@ impl BackgroundToolRegistry {
             let tools = self.tools.read().await;
             for (id, tool) in &*tools {
                 let t = tool.read().await;
-                if t.status != BackgroundToolStatus::Running
+                if t.status != ToolCallStatus::Running
                     && t.start_time.elapsed().as_millis() as u64 > retention_ms {
                     to_remove.push(id.clone());
                 }
@@ -487,7 +520,7 @@ impl BackgroundToolRegistry {
         let mut count = 0;
         for tool in tools.values() {
             let t = tool.read().await;
-            if t.status == BackgroundToolStatus::Running {
+            if t.status == ToolCallStatus::Running {
                 count += 1;
             }
         }
@@ -495,7 +528,7 @@ impl BackgroundToolRegistry {
     }
 }
 
-/// Background tool status info for API response.
+/// Background tool status info for API response (with output_buffer).
 #[derive(Debug, Clone, Serialize)]
 pub struct BackgroundToolStatusInfo {
     pub background_tool_id: String,
@@ -503,7 +536,7 @@ pub struct BackgroundToolStatusInfo {
     pub tool_name: String,
     pub run_id: String,
     pub task_id: String,
-    pub status: BackgroundToolStatus,
+    pub status: ToolCallStatus,
     pub start_time_ms: u64,
     pub pid: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -512,6 +545,23 @@ pub struct BackgroundToolStatusInfo {
     pub command: Option<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub output_buffer: String,
+}
+
+impl BackgroundToolStatusInfo {
+    /// Convert to lightweight ToolCallInfo (without output_buffer).
+    pub fn to_info(&self) -> ToolCallInfo {
+        ToolCallInfo::background(
+            self.tool_call_id.clone(),
+            self.background_tool_id.clone(),
+            self.tool_name.clone(),
+            self.run_id.clone(),
+            self.task_id.clone(),
+            None,
+            self.start_time_ms,
+            self.pid,
+            self.command.clone(),
+        )
+    }
 }
 
 // Global registry

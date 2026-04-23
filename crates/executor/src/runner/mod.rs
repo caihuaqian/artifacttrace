@@ -101,16 +101,21 @@ pub use executor::{RunExecutor, RunResult, RunExecutorConfig, register_builtin_t
 // Re-export prompt builder
 pub use prompt::{PromptBuilder, UiContext, TextSelection, RelatedFile, TabAttentionSummary, LastFocusedFile, extract_related_files_with_attention, infer_file_type};
 
-// Re-export blob_store
-pub use blob_store::{BlobStore, BlobInfo, CommitType, IndexRecord, BlobStoreError};
+// Re-export blob_store runtime types
+pub use blob_store::{BlobStore, BlobStoreError};
+
+// Re-export version types from core (for convenience)
+pub use artifacttrace_core::{CommitType, IndexRecord, BlobInfo, FileVersion, FileVersionContent};
 
 // Re-export callagent handler
 pub use tools::{CallAgentHandler, set_call_agent_handler, get_call_agent_handler, register_callagent_tool};
 
-// Re-export background tool
+// Re-export background tool runtime types
 pub use background_tool::{
-    BackgroundTool, BackgroundToolStatus, BackgroundToolEventType,
-    BackgroundToolRegistry, BackgroundToolStatusInfo,
-    BackgroundToolEventCallback,
+    BackgroundTool, BackgroundToolRegistry, BackgroundToolStatusInfo,
+    BackgroundToolEventCallback, BackgroundToolEventType,
     init_background_tool_registry, get_background_tool_registry, is_background_tool_registry_initialized,
 };
+
+// Re-export unified tool call info from core
+pub use artifacttrace_core::{ToolCallInfo, ToolCallStatus, ExecutionMode};

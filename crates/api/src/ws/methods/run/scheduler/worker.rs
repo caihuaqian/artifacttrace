@@ -10,7 +10,7 @@ use artifacttrace_core::{TraceEvent, DpmlHead, RunStatus};
 use artifacttrace_executor::runner::{
     ToolRegistry,
     register_builtin_tools,
-    blob_store::{BlobStore, IndexRecord, CommitType},
+    BlobStore, IndexRecord, CommitType,
 };
 use artifacttrace_executor::runner::mcp::manager::get_mcp_manager;
 use artifacttrace_trace::FileTracer;

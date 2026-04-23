@@ -5,40 +5,13 @@
 //! API 列表：
 //! - GET /api/tasks/{taskId}/files/{path}/versions - 获取版本列表
 //! - GET /api/tasks/{taskId}/files/{path}/versions/{blobId} - 获取版本内容
-//! - POST /api/tasks/{taskId}/files/{path}/restore/{runId} - 恢复到指定版本
+//! - POST /api/tasks/{taskId}/files/{path}/restore/{blobId} - 恢复到指定版本
 //! - DELETE /api/tasks/{taskId}/files/{path}/versions/{blobId} - 删除版本
 
 use actix_web::{web, HttpResponse};
-use std::path::PathBuf;
 use crate::config::get_workspace_root;
-use artifacttrace_executor::runner::blob_store::{BlobStore, IndexRecord, CommitType};
-use serde::{Deserialize, Serialize};
-
-// ============================================================================
-// Response Types
-// ============================================================================
-
-#[derive(Debug, Serialize)]
-pub struct FileVersion {
-    pub blob_id: String,
-    pub run_id: String,
-    #[serde(rename = "type")]
-    pub commit_type: String,
-    pub timestamp_ms: i64,  // 毫秒级，方便前端直接使用
-    pub timestamp_str: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub commit_message: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct FileVersionContent {
-    pub blob_id: String,
-    pub run_id: String,
-    #[serde(rename = "type")]
-    pub commit_type: String,
-    pub content: String,
-    pub timestamp_ms: i64,  // 毫秒级
-}
+use artifacttrace_executor::runner::blob_store::BlobStore;
+use artifacttrace_core::{IndexRecord, CommitType, FileVersion, FileVersionContent};
 
 // ============================================================================
 // API Handlers
@@ -81,28 +54,7 @@ pub async fn list_versions(
     // 转换为 API 格式
     let api_versions: Vec<FileVersion> = versions
         .into_iter()
-        .filter_map(|record| {
-            match record {
-                IndexRecord::Version { blob_id, run_id, timestamp, commit_type, commit_message } => {
-                    // timestamp 是秒级，转换为毫秒级给前端
-                    let timestamp_ms = timestamp * 1000;
-                    let timestamp_str = chrono::DateTime::from_timestamp(timestamp, 0)
-                        .map(|dt| dt.to_rfc3339())
-                        .unwrap_or_default();
-
-                    Some(FileVersion {
-                        blob_id,
-                        run_id,
-                        commit_type: format!("{:?}", commit_type).to_lowercase(),
-                        timestamp_ms,
-                        timestamp_str,
-                        commit_message,
-                    })
-                }
-                IndexRecord::Meta { .. } => None, // 跳过 meta 记录
-                IndexRecord::Delete { .. } => None, // 跳过删除记录
-            }
-        })
+        .filter_map(|record| FileVersion::from_record(&record))
         .collect();
 
     HttpResponse::Ok().json(serde_json::json!({
@@ -157,7 +109,7 @@ pub async fn get_version_content(
             match record {
                 IndexRecord::Version { blob_id: bid, run_id, timestamp, commit_type, .. }
                     if bid == &blob_id => {
-                    Some((run_id.clone(), format!("{:?}", commit_type).to_lowercase(), timestamp * 1000))
+                    Some((run_id.clone(), format!("{}", commit_type), timestamp * 1000))
                 }
                 _ => None,
             }

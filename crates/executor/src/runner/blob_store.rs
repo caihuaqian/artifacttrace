@@ -1,6 +1,6 @@
 //! BlobStore - 文件版本管理
 //!
-//! 使用 gix 实现 Git blob 存储，追踪 task 下文件版本变化。
+//! 使用 Git blob 存储，追踪 task 下文件版本变化。
 //!
 //! 存储结构：
 //! ```
@@ -9,38 +9,20 @@
 //! └── odb/                  # Git Object Database (loose objects)
 //!     └── {blob_id}         # Git blob 文件
 //! ```
-//!
-//! 索引文件格式：
-//! ```jsonl
-//! {"created_at":1776408586,"path":"TODO.md","path_hash":"b5b096f9","type":"meta"}
-//! {"blob_id":"4cdb3023...","commit_message":"用户消息","commit_type":"baseline","run_id":"run_...","timestamp":1776408586,"type":"version"}
-//! {"blob_id":"3fa185f3...","commit_message":null,"commit_type":"patch","run_id":"run_...","timestamp":1776408697,"type":"version"}
-//! ```
-//!
-//! 版本创建时机：
-//! | 时机 | commit_type | 说明 |
-//! |------|-------------|------|
-//! | 文件首次创建 | `baseline` | 基线版本 |
-//! | Run 执行修改 | `patch` | 增量修改 |
-//! | Run 完成 | `run_complete` | 完成时快照 |
-//! | 用户手动保存 | `user_save` | 用户保存版本 |
-//!
-//! 流式哈希计算（优化）：
-//! - write_file: 边写边算哈希，避免重新读取
-//! - read_file: 边读边算哈希，避免重新读取
-//! - apply_patch: 只能重新算（因为要应用 patch）
 
 use std::path::{Path, PathBuf};
 use std::fs;
 use std::io::Write;
 use std::io::Read;
 
-use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use sha1::{Sha1, Digest};
 use flate2::write::ZlibEncoder;
 use flate2::read::ZlibDecoder;
 use flate2::Compression;
+
+// Import types from core
+use artifacttrace_core::{CommitType, IndexRecord, BlobInfo};
 
 // ============================================================================
 // Error Types
@@ -62,75 +44,6 @@ pub enum BlobStoreError {
 }
 
 pub type Result<T> = std::result::Result<T, BlobStoreError>;
-
-// ============================================================================
-// Types
-// ============================================================================
-
-/// Commit 类型 - 对应工具/操作
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum CommitType {
-    /// read_file 建立基线
-    Read,
-    /// write_file 新版本
-    Write,
-    /// apply_patch 新版本
-    Patch,
-    /// 用户手动保存
-    User,
-}
-
-impl std::fmt::Display for CommitType {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            CommitType::Read => write!(f, "read"),
-            CommitType::Write => write!(f, "write"),
-            CommitType::Patch => write!(f, "patch"),
-            CommitType::User => write!(f, "user"),
-        }
-    }
-}
-
-/// 版本索引记录
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum IndexRecord {
-    /// 元信息（第一条）
-    Meta {
-        path: String,
-        path_hash: String,
-        created_at: i64,
-    },
-    /// 版本记录
-    Version {
-        blob_id: String,
-        run_id: String,
-        timestamp: i64,
-        #[serde(rename = "commit_by")]
-        commit_type: CommitType,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        commit_message: Option<String>,
-    },
-    /// 删除记录（delete_file 或 move_file 源文件）
-    Delete {
-        run_id: String,
-        timestamp: i64,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        commit_message: Option<String>,
-    },
-}
-
-/// Blob 信息
-#[derive(Debug, Clone)]
-pub struct BlobInfo {
-    /// SHA-1 hash
-    pub blob_id: String,
-    /// 内容大小
-    pub size: usize,
-    /// Preview（前 N 字符）
-    pub preview: String,
-}
 
 // ============================================================================
 // BlobStore

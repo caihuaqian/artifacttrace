@@ -141,7 +141,7 @@ async fn handle_tools_status(msg: &ClientMessage) -> ServerMessage {
             let registry = get_background_tool_registry();
             match registry {
                 Some(reg) => {
-                    match reg.get_status(bg_id).await {
+                    match reg.get_status_info(bg_id).await {
                         Some(info) => ServerMessage::success(&msg.msg_type, msg.id.clone(), serde_json::to_value(&info).unwrap_or(serde_json::Value::Null)),
                         None => ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::InternalError, "Background tool not found")
                     }

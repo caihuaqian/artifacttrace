@@ -83,7 +83,7 @@ pub struct ToolCall {
 }
 
 /// ToolCall 状态
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolCallStatus {
     Pending,
@@ -97,6 +97,8 @@ pub enum ToolCallStatus {
     #[serde(rename = "rejected")]
     Rejected,
     Skipped,
+    /// Background tool cancelled by user
+    Cancelled,
 }
 
 /// ToolCall 执行结果

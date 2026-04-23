@@ -11,7 +11,7 @@ use artifacttrace_llm::ToolCallRequest;
 use super::types::{AgenticLoop, ToolCallResult};
 use crate::runner::context::RunnerContext;
 use crate::runner::tool::{ToolError, ToolOutput};
-use crate::runner::blob_store::{CommitType, BlobInfo};
+use crate::runner::{CommitType, BlobInfo};
 
 impl AgenticLoop {
     /// Execute tool calls with trace recording.
