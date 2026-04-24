@@ -10,6 +10,8 @@ export interface MessageListProps {
   messages: ChatMessage[];
   /// Agents list for avatar lookup
   agents?: { id: string; name: string; avatar?: string }[];
+  /// Task ID for tool call control lookup
+  taskId?: string;
   /// Display mode: 'default' shows all, 'group_chat' filters agent_request/agent_result
   mode?: 'default' | 'group_chat';
   /// Loading state
@@ -103,6 +105,7 @@ function sortMessagesWithPlaceholdersLast(messages: ChatMessage[]): ChatMessage[
 export function MessageList({
   messages,
   agents,
+  taskId,
   mode = 'default',
   loading,
   loadingText,
@@ -189,7 +192,7 @@ export function MessageList({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
       {sortedMessages.map((msg) => (
-        <MessageBubble key={msg.id} message={msg} agents={agents} />
+        <MessageBubble key={msg.id} message={msg} agents={agents} taskId={taskId} />
       ))}
       <div ref={messagesEndRef} />
     </div>

@@ -162,6 +162,7 @@ export function parseTraceEventsToMessages(
       case 'tool_call_started': {
         const toolName = event.tail?.algorithm?.algo_id || 'tool';
         const args = event.tail?.configuration?.arguments || {};
+        const toolCallId = event.tool_call_id || '';
         // 格式化参数显示
         const argsDisplay = Object.keys(args).length > 0
           ? Object.entries(args)
@@ -174,6 +175,7 @@ export function parseTraceEventsToMessages(
           content: `🔧 ${toolName}${argsDisplay ? `(${argsDisplay})` : ''}`,
           timestamp: event.timestamp,
           runId: event.run_id,
+          toolCallId,  // Store tool_call_id for control lookup
         });
         break;
       }
@@ -480,6 +482,7 @@ export function handleRealtimeTraceEvent(
     case 'tool_call_started': {
       const toolName = event.tail?.algorithm?.algo_id || 'tool';
       const args = event.tail?.configuration?.arguments || {};
+      const toolCallId = event.tool_call_id || '';
       // 格式化参数显示
       const argsDisplay = Object.keys(args).length > 0
         ? Object.entries(args)
@@ -501,6 +504,7 @@ export function handleRealtimeTraceEvent(
           content: `🔧 执行工具: ${toolName}${argsDisplay ? `(${argsDisplay})` : ''}`,
           timestamp: event.timestamp,
           runId: event.run_id,
+          toolCallId,  // Store tool_call_id for control lookup
         };
 
         // If placeholder has content (besides placeholder texts), convert it to a regular message

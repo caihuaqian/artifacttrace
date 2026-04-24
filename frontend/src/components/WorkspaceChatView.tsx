@@ -226,6 +226,7 @@ export function WorkspaceChatView({
         <MessageList
           messages={allMessages}
           agents={agents?.map(a => ({ id: a.id, name: a.name, avatar: a.avatar }))}
+          taskId={taskId}
           mode="group_chat"
           loading={!taskState.historyLoaded}
           loadingText={t('taskDetail.loadingWorkspaceMessages')}

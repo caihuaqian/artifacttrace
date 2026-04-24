@@ -474,6 +474,7 @@ export function AgentChatPanel({
         <MessageList
           messages={messages}
           agents={mode === 'agent' ? [{ id: agent.id, name: agent.name, avatar: agent.avatar }] : agents?.map(a => ({ id: a.id, name: a.name, avatar: a.avatar }))}
+          taskId={effectiveTaskId}
           loading={mode === 'task' && !taskState?.historyLoaded}
           loadingText={t('chat.loadingHistory')}
           emptyText={mode === 'agent' ? t('chat.startChat', { name: agent.name }) : t('chat.noChatHistory')}

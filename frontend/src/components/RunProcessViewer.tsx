@@ -255,6 +255,7 @@ export function RunProcessViewer(props: RunProcessViewerProps) {
         <MessageList
           messages={messages}
           agents={props.agents}
+          taskId={taskId}
           loading={loading}
           loadingText="加载 Run 过程..."
           emptyText="暂无消息记录"

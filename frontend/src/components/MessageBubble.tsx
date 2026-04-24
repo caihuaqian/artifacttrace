@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { App } from 'antd';
 import { Copy, Check, X, Download, Loader2 } from './Icons';
 import { toolsCancel, toolsSwitchAsync } from '../services/api';
+import { ToolCallControl } from './ToolCallControl';
 
 export interface ToolCall {
   id: string;
@@ -26,6 +27,8 @@ export interface ChatMessage {
   timestamp: number;
   runId?: string;
   toolCalls?: ToolCall[];
+  /// Tool call ID (for system messages about tool execution)
+  toolCallId?: string;
   /// Agent ID (for assistant messages in workspace view)
   agentId?: string;
   /// Agent name (for assistant messages in workspace view)
@@ -46,6 +49,8 @@ interface MessageBubbleProps {
   message: ChatMessage;
   /// Optional agents list for avatar lookup
   agents?: { id: string; name: string; avatar?: string }[];
+  /// Task ID for tool call control (needed to look up runningToolCall from store)
+  taskId?: string;
 }
 
 /// Maximum characters before showing expand/collapse
@@ -132,13 +137,18 @@ function getAvatarBorderColor(message: ChatMessage): string {
   return colors[0];
 }
 
-export function MessageBubble({ message, agents }: MessageBubbleProps) {
+export function MessageBubble({ message, agents, taskId }: MessageBubbleProps) {
   const { t } = useTranslation();
   const { message: antdMessage } = App.useApp();
   const isUser = message.role === 'user';
   const isSystem = message.role === 'system';
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  // Extract tool call info from system message (e.g., "🔧 执行工具: shell(command=xxx)")
+  // Format: "🔧 执行工具: toolName(args)" or "🔧 正在构造 toolName..."
+  const isToolMessage = isSystem && message.content.startsWith('🔧');
+  const toolCallIdFromMessage = message.toolCallId;
 
   // Tool call control state
   const [cancellingTools, setCancellingTools] = useState<Set<string>>(new Set());
@@ -277,6 +287,15 @@ export function MessageBubble({ message, agents }: MessageBubbleProps) {
           overflowY: expanded ? 'auto' : 'visible',
         }}>
           {displayContent}
+          {/* Tool call control - show for running tool messages */}
+          {isToolMessage && message.runId && taskId && toolCallIdFromMessage && (
+            <ToolCallControl
+              toolCallId={toolCallIdFromMessage || ''}
+              taskId={taskId}
+              runId={message.runId}
+              startedAt={message.timestamp}
+            />
+          )}
         </div>
         {/* Footer with copy and expand buttons */}
         <div style={{
