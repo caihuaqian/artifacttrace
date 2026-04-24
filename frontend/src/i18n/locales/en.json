@@ -335,7 +335,17 @@
     "returnFrom": "Return from {{name}}",
     "collapse": "Collapse",
     "expand": "Expand",
-    "fromAgent": "From {{name}}"
+    "fromAgent": "From {{name}}",
+    "cancelTool": "Cancel current tool",
+    "cancel": "Cancel",
+    "cancelling": "Cancelling...",
+    "toolCancelled": "Tool cancelled",
+    "toolCancelFailed": "Cancel tool failed: {{error}}",
+    "backgroundTool": "Switch to background",
+    "background": "Background",
+    "backgrounding": "Switching...",
+    "toolBackgrounded": "Switched to background: {{bgId}}",
+    "toolBackgroundFailed": "Switch to background failed: {{error}}"
   },
   "agentStatus": {
     "working": "Working...",

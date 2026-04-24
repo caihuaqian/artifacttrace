@@ -83,9 +83,13 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
   },
 
   setRunStatus: (taskId, runId, status) => {
+    console.log('[setRunStatus] called:', taskId, runId, status);
     set((state) => {
       const taskState = state.taskStates[taskId];
-      if (!taskState || !taskState.runs[runId]) return state;
+      if (!taskState || !taskState.runs[runId]) {
+        console.log('[setRunStatus] taskState or run not found:', taskId, runId);
+        return state;
+      }
 
       const run = taskState.runs[runId];
       const newRun: RunState = {
@@ -97,6 +101,8 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
       const newRunningRunIds = status === 'running'
         ? [...taskState.runningRunIds, runId]
         : taskState.runningRunIds.filter(id => id !== runId);
+
+      console.log('[setRunStatus] newRunningRunIds:', newRunningRunIds, 'previous:', taskState.runningRunIds);
 
       return {
         taskStates: {
@@ -264,6 +270,7 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
 
     switch (event.event_type) {
       case 'run_started': {
+        console.log('[runSlice] run_started event received:', event.run_id, 'agent_id:', event.agent_id);
         // 收到 run_started 时，从队列中移除该 agent 的第一个队列项
         const agentQueue = get().taskStates[taskId]?.agentQueues[agentId];
         if (agentQueue && agentQueue.items.length > 0) {
@@ -273,6 +280,7 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
 
         // Check if run already exists (created by SharedInputBox when sending)
         const existingRun = get().taskStates[taskId]?.runs[runId];
+        console.log('[run_started] existingRun:', existingRun ? 'exists' : 'not found');
         if (existingRun && existingRun.messages.length > 0) {
           // Run already has messages, just update status if needed
           if (existingRun.status !== 'running') {
@@ -298,11 +306,14 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
               agentAvatar,
             }],
           });
+          console.log('[run_started] Created run with placeholder');
         }
+        console.log('[runSlice] After run_started, runningRunIds:', get().taskStates[taskId]?.runningRunIds);
         break;
       }
 
       case 'run_completed': {
+        console.log('[runSlice] run_completed event received:', event.run_id, 'agent_id:', event.agent_id);
         // Sync any remaining streaming content before completing
         const buffer = getStreamBuffer(runId);
         if (buffer && (buffer.content.length > 0 || buffer.hasToolProgress)) {
@@ -317,6 +328,7 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
           get().addTaskTokens(taskId, tokenUsage.input, tokenUsage.output);
         }
         get().setRunStatus(taskId, runId, 'completed');
+        console.log('[runSlice] After setRunStatus, runningRunIds:', get().taskStates[taskId]?.runningRunIds);
         break;
       }
 
@@ -474,8 +486,8 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
       case 'tool_output_chunk': {
         // 解析 content（JSON 字符串）
         const toolCallId = event.tool_call_id;
-        const backgroundToolId = event.background_tool_id;
-        if (!toolCallId && !backgroundToolId) break;
+        const toolContextId = event.tool_context_id;
+        if (!toolCallId && !toolContextId) break;
 
         let chunkData: { tool_name?: string; stream?: string; data?: string } = {};
         if (event.content) {
@@ -487,36 +499,25 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
           }
         }
 
-        const toolName = chunkData.tool_name || 'unknown';
-        const stream = chunkData.stream || 'stdout';
         const data = chunkData.data || '';
 
-        // 使用 background_tool_id 或 tool_call_id 作为 buffer key
-        const bufferId = backgroundToolId || toolCallId!;
+        // 使用 tool_context_id 或 tool_call_id 作为 buffer key
+        const bufferId = toolContextId || toolCallId!;
 
-        // 获取或创建 buffer
+        // 只更新已存在的 buffer（已通过 tool_context_started 创建）
+        // 如果 buffer 不存在，忽略输出（前台工具的输出不需要单独渲染）
         const existingBuffer = get().taskStates[taskId]?.toolOutputBuffers[bufferId];
         if (existingBuffer) {
-          // 追加输出
           get().updateToolOutputBuffer(taskId, bufferId, data);
-        } else {
-          // 创建新 buffer
-          const buffer: ToolOutputBuffer = {
-            toolName,
-            startTime: event.timestamp,
-            status: 'running',
-            output: data,
-            stream,
-          };
-          get().addToolOutputBuffer(taskId, bufferId, buffer);
         }
+        // 不创建新 buffer - 前台工具的输出流会被忽略
         break;
       }
 
-      case 'background_tool_started': {
-        const backgroundToolId = event.background_tool_id;
+      case 'tool_context_started': {
+        const toolContextId = event.tool_context_id;
         const toolCallId = event.tool_call_id;
-        if (!backgroundToolId) break;
+        if (!toolContextId) break;
 
         //! Extract command from tail.configuration.arguments
         const tail = event.tail as any;  //! Use any for flexible access
@@ -537,27 +538,27 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
           stream: 'stdout',
           command,
         };
-        get().addToolOutputBuffer(taskId, backgroundToolId, buffer);
+        get().addToolOutputBuffer(taskId, toolContextId, buffer);
 
         // 同时关联 tool_call_id（如果有）
         if (toolCallId) {
-          // 可以用 background_tool_id 作为主 buffer，tool_call_id 作为别名
+          // 可以用 tool_context_id 作为主 buffer，tool_call_id 作为别名
           get().addToolOutputBuffer(taskId, toolCallId, buffer);
         }
         break;
       }
 
-      case 'background_tool_completed':
-      case 'background_tool_failed':
-      case 'background_tool_cancelled': {
-        const backgroundToolId = event.background_tool_id;
-        if (!backgroundToolId) break;
+      case 'tool_context_completed':
+      case 'tool_context_failed':
+      case 'tool_context_cancelled': {
+        const toolContextId = event.tool_context_id;
+        if (!toolContextId) break;
 
-        const status = event.event_type === 'background_tool_completed' ? 'completed'
-          : event.event_type === 'background_tool_failed' ? 'failed'
+        const status = event.event_type === 'tool_context_completed' ? 'completed'
+          : event.event_type === 'tool_context_failed' ? 'failed'
           : 'cancelled';
 
-        get().setToolOutputStatus(taskId, backgroundToolId, status);
+        get().setToolOutputStatus(taskId, toolContextId, status);
 
         //! Extract output content from head.outputs
         const outputs = event.head?.outputs;
@@ -583,10 +584,10 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
 
         //! Update toolOutputBuffer with final output
         if (outputContent) {
-          const existingBuffer = get().taskStates[taskId]?.toolOutputBuffers[backgroundToolId];
+          const existingBuffer = get().taskStates[taskId]?.toolOutputBuffers[toolContextId];
           if (existingBuffer) {
             //! Append or replace output
-            get().updateToolOutputBuffer(taskId, backgroundToolId, '\n' + outputContent);
+            get().updateToolOutputBuffer(taskId, toolContextId, '\n' + outputContent);
           }
         }
 
@@ -595,7 +596,7 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
         const durationStr = durationMs > 1000 ? `${(durationMs / 1000).toFixed(1)}s` : `${durationMs}ms`;
 
         //! Get tool name from existing buffer or tail
-        const buffer = get().taskStates[taskId]?.toolOutputBuffers[backgroundToolId];
+        const buffer = get().taskStates[taskId]?.toolOutputBuffers[toolContextId];
         const toolName = buffer?.toolName || event.tail?.algorithm?.algo_id || 'shell';
 
         //! Create status icon
@@ -604,14 +605,14 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
 
         //! Create message content
         const messageContent = event.head?.error
-          ? `${statusIcon} [${toolName}] ${backgroundToolId} ${statusText}: ${event.head.error} (${durationStr})\n${outputContent}`
-          : `${statusIcon} [${toolName}] ${backgroundToolId} ${statusText} (${durationStr})\n${outputContent}`;
+          ? `${statusIcon} [${toolName}] ${toolContextId} ${statusText}: ${event.head.error} (${durationStr})\n${outputContent}`
+          : `${statusIcon} [${toolName}] ${toolContextId} ${statusText} (${durationStr})\n${outputContent}`;
 
         //! Add message to run
         const runState = get().taskStates[taskId]?.runs[runId];
         if (runState) {
           const bgMessage: ChatMessage = {
-            id: `bg-${backgroundToolId}-${Date.now()}`,
+            id: `bg-${toolContextId}-${Date.now()}`,
             role: 'system',
             content: messageContent,
             timestamp: event.timestamp,
@@ -622,9 +623,9 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
         break;
       }
 
-      case 'background_tool_progress': {
-        const backgroundToolId = event.background_tool_id;
-        if (!backgroundToolId) break;
+      case 'tool_context_progress': {
+        const toolContextId = event.tool_context_id;
+        if (!toolContextId) break;
 
         // 更新进度信息（可以显示在 UI 上）
         // TODO: 如果需要显示进度，可以添加 progress 字段到 ToolOutputBuffer

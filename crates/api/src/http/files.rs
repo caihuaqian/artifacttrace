@@ -5,7 +5,8 @@
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use std::path::PathBuf;
 use crate::config::get_workspace_root;
-use artifacttrace_executor::runner::{BlobStore, CommitType, BlobInfo};
+use artifacttrace_workspace::BlobStore;
+use artifacttrace_core::{CommitType, BlobInfo};
 
 /// 文件大小限制 (100MB)
 const MAX_FILE_SIZE: usize = 100 * 1024 * 1024;

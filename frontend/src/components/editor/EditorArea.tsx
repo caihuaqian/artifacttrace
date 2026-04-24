@@ -98,7 +98,7 @@ export default function EditorArea({ onSave, onLoad, onSelectionChange, taskId }
   }
 
   //! BackgroundTool Output Tab
-  if (activeTab.isBackgroundToolTab && activeTab.backgroundToolInfo && taskId) {
+  if (activeTab.isBackgroundToolTab && activeTab.toolContextInfo && taskId) {
     return (
       <BackgroundToolTab
         tab={activeTab}

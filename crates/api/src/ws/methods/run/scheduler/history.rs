@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use artifacttrace_llm::ChatMessage;
 
 use crate::ws::message::RunsStartParams;
+use crate::history::{load_history_messages, load_agent_history_messages};
 
 use super::super::utils;
 
@@ -44,10 +45,10 @@ pub fn load_history(
 
     if utils::is_agent_mode(task_id) {
         let agent_run_dir = utils::get_agent_at_run_dir(workspace_root, agent_id);
-        utils::load_agent_history_messages(&agent_run_dir, agent_id, 10)
+        load_agent_history_messages(&agent_run_dir, agent_id, 10)
     } else {
         let at_run_dir = utils::get_task_at_run_dir(workspace_root, task_id);
-        utils::load_history_messages(&at_run_dir, task_id, agent_id, 10, filter_by_agent, after_run_id)
+        load_history_messages(&at_run_dir, task_id, agent_id, 10, filter_by_agent, after_run_id)
     }
 }
 

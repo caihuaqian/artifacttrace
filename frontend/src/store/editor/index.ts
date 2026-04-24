@@ -6,7 +6,7 @@ import { create } from 'zustand';
 import { createTabActions } from './actions/tab';
 import { createContentActions } from './actions/content';
 import { createVersionActions } from './actions/version';
-import { createBackgroundToolActions } from './actions/backgroundTool';
+import { createBackgroundToolActions } from './actions/toolContext';
 import type { EditorStore } from './types';
 
 //! Re-export types

@@ -114,7 +114,7 @@ export interface TraceEvent {
   head?: DpmlHead;
   tool_call_id?: string;
   model_call_id?: string;
-  background_tool_id?: string;
+  tool_context_id?: string;
 }
 
 export type TraceEventType =
@@ -138,11 +138,11 @@ export type TraceEventType =
   | 'tool_call_chunk'
   | 'tool_output_chunk'
   | 'file_changed'
-  | 'background_tool_started'
-  | 'background_tool_progress'
-  | 'background_tool_completed'
-  | 'background_tool_failed'
-  | 'background_tool_cancelled';
+  | 'tool_context_started'
+  | 'tool_context_progress'
+  | 'tool_context_completed'
+  | 'tool_context_failed'
+  | 'tool_context_cancelled';
 
 export interface ToolCallInfo {
   id: string;
@@ -192,10 +192,10 @@ export interface TraceSubscribeResult {
   message?: string;
 }
 
-export async function runsSubscribe(taskId: string, agentId: string): Promise<TraceSubscribeResult> {
-  const response: WsMessage = await getWsClient().send('runs.subscribe', {
-    task_id: taskId,
+export async function agentsSubscribe(agentId: string, taskId?: string): Promise<TraceSubscribeResult> {
+  const response: WsMessage = await getWsClient().send('agents.subscribe', {
     agent_id: agentId,
+    task_id: taskId,
   });
   if (response.payload && typeof response.payload === 'object') {
     return response.payload as TraceSubscribeResult;
@@ -203,10 +203,10 @@ export async function runsSubscribe(taskId: string, agentId: string): Promise<Tr
   throw new Error('Invalid response');
 }
 
-export async function runsUnsubscribe(taskId: string, agentId: string): Promise<void> {
-  await getWsClient().send('runs.unsubscribe', {
-    task_id: taskId,
+export async function agentsUnsubscribe(agentId: string, taskId?: string): Promise<void> {
+  await getWsClient().send('agents.unsubscribe', {
     agent_id: agentId,
+    task_id: taskId,
   });
 }
 
@@ -260,17 +260,39 @@ export async function runsCancelQueued(queueId: string): Promise<{ queue_id: str
   throw new Error('Invalid response');
 }
 
-export async function toolsCancel(toolCallId: string): Promise<{ cancelled: boolean; tool_call_id: string; run_id?: string }> {
-  const response: WsMessage = await getWsClient().send('tools.cancel', { tool_call_id: toolCallId });
+//! Cancel running tool (supports both tool_call_id and tool_context_id)
+export async function toolsCancel(id: string, isBackgroundTool = false): Promise<{ cancelled: boolean; tool_context_id?: string; tool_call_id?: string }> {
+  const payload = isBackgroundTool
+    ? { tool_context_id: id }
+    : { tool_call_id: id };
+  const response: WsMessage = await getWsClient().send('tools.cancel', payload);
   if (response.payload && typeof response.payload === 'object') {
-    return response.payload as { cancelled: boolean; tool_call_id: string; run_id?: string };
+    return response.payload as { cancelled: boolean; tool_context_id?: string; tool_call_id?: string };
+  }
+  throw new Error('Invalid response');
+}
+
+//! Switch tool to async execution mode
+export interface ToolsSwitchAsyncResult {
+  status: 'switched_to_background';
+  tool_context_id: string;
+  tool_call_id: string;
+  current_output: string;
+  duration_ms: number;
+  message: string;
+}
+
+export async function toolsSwitchAsync(toolCallId: string): Promise<ToolsSwitchAsyncResult> {
+  const response: WsMessage = await getWsClient().send('tools.switch_async', { tool_call_id: toolCallId });
+  if (response.payload && typeof response.payload === 'object') {
+    return response.payload as ToolsSwitchAsyncResult;
   }
   throw new Error('Invalid response');
 }
 
 //! BackgroundTool status info
 export interface BackgroundToolStatusInfo {
-  background_tool_id: string;
+  tool_context_id: string;
   tool_call_id: string;
   tool_name: string;
   run_id: string;
@@ -281,6 +303,7 @@ export interface BackgroundToolStatusInfo {
   error?: string;
   command?: string;
   output_buffer?: string;
+  arguments?: Record<string, unknown>;
 }
 
 //! List running background tools

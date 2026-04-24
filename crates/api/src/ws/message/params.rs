@@ -222,20 +222,22 @@ pub struct RunsHistoryParams {
     pub count: Option<usize>,
 }
 
-/// runs.subscribe params - subscribe to real-time events for specified runs directory
+/// agents.subscribe params - subscribe to real-time events for agent execution
 #[derive(Debug, Clone, Deserialize)]
-pub struct RunsSubscribeParams {
-    /// Task ID (or "agent:{agent_id}" for agent mode)
-    pub task_id: String,
+pub struct AgentsSubscribeParams {
     /// Agent ID
     pub agent_id: String,
+    /// Task ID (optional, for task mode; if not specified, uses "agent:{agent_id}")
+    #[serde(default)]
+    pub task_id: Option<String>,
 }
 
-/// runs.unsubscribe params
+/// agents.unsubscribe params
 #[derive(Debug, Clone, Deserialize)]
-pub struct RunsUnsubscribeParams {
-    pub task_id: String,
+pub struct AgentsUnsubscribeParams {
     pub agent_id: String,
+    #[serde(default)]
+    pub task_id: Option<String>,
 }
 
 // ============================================================================

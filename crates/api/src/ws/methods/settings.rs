@@ -234,7 +234,7 @@ fn settings_to_json(settings: &Settings) -> serde_json::Value {
 
 /// 获取 MCP servers 状态
 fn get_mcp_status() -> serde_json::Value {
-    use artifacttrace_executor::runner::mcp::manager::get_mcp_manager;
+    use artifacttrace_executor::mcp::manager::get_mcp_manager;
 
     // 使用 try_read 避免阻塞
     let _manager = get_mcp_manager();

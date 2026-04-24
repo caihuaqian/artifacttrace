@@ -5,7 +5,7 @@
 
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { runsHistory, runsStart, runsSubscribe, subscribeRunEvents, runsTokenStats } from '../services/api';
+import { runsHistory, runsStart, agentsSubscribe, subscribeRunEvents, runsTokenStats } from '../services/api';
 import type { Agent, TraceEvent } from '../services/api';
 import type { WsMessage } from '../services/ws';
 import { MessageList } from './MessageList';
@@ -191,7 +191,10 @@ export function AgentChatPanel({
           agentName: agent.name,
           agentAvatar: agent.avatar,
         });
-        await runsSubscribe(effectiveTaskId, agent.id);
+        // Only subscribe in agent mode (task mode already has task-level subscription)
+        if (mode === 'agent') {
+          await agentsSubscribe(agent.id);
+        }
       }
     } catch (e) {
       console.error('Failed to load agent history:', e);
@@ -310,7 +313,10 @@ export function AgentChatPanel({
       });
 
       setRunning(effectiveTaskId, agentId, true, result.run_id);
-      await runsSubscribe(effectiveTaskId, agent.id);
+      // Only subscribe in agent mode (task mode already has task-level subscription)
+      if (mode === 'agent') {
+        await agentsSubscribe(agent.id);
+      }
     } catch (e) {
       addMessage(effectiveTaskId, agentId, {
         id: `msg-${Date.now()}-error`,

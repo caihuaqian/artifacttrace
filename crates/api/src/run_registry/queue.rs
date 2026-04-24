@@ -289,7 +289,6 @@ impl RunRegistry {
             history: Vec::new(),
             cancelled: cancelled.clone(),
             tracer: tracer.clone(),
-            current_tool_call_id: None,
             pending_side_effects: HashMap::new(),
             streaming_content: String::new(),
             compact_state: None,  // Normal run

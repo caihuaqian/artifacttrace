@@ -1,7 +1,7 @@
 //! Event parsing from executor callbacks.
 
 use artifacttrace_core::{TraceEvent, DpmlHead, DpmlTail, DpmlDataRef, TraceEventType};
-use artifacttrace_executor::runner::EventCallback;
+use artifacttrace_executor::EventCallback;
 use tokio::sync::mpsc::Sender;
 
 /// Create event callback for forwarding events to a channel.
@@ -167,6 +167,10 @@ pub fn parse_executor_event(
             let tool_name = json.get("tool_name").and_then(|v| v.as_str()).unwrap_or_default();
             let duration_ms = json.get("duration_ms").and_then(|v| v.as_u64()).unwrap_or(0);
 
+            // Status: success, cancelled, switched_to_background
+            let status = json.get("status").and_then(|v| v.as_str()).unwrap_or("success");
+            let tool_context_id = json.get("tool_context_id").and_then(|v| v.as_str());
+
             // Tool 返回结果 (serde_json::Value，可能是字符串或对象)
             let result_value = json.get("result");
             let result_str = result_value.and_then(|v| {
@@ -196,11 +200,20 @@ pub fn parse_executor_event(
                 .map(|arr| arr.iter().filter_map(|i| i.as_str().map(|s| s.to_string())).collect())
                 .unwrap_or_default();
 
-            let mut head = DpmlHead::success().with_duration(duration_ms);
+            // Build head based on status
+            let mut head = match status {
+                "cancelled" => DpmlHead::cancelled().with_duration(duration_ms),
+                _ => DpmlHead::success().with_duration(duration_ms),
+            };
 
             // Tool output (返回内容)
             if !result_str.is_empty() {
                 head = head.add_output(DpmlDataRef::tool_output(tool_call_id.unwrap_or_default()).with_content(&result_str, 0));
+            }
+
+            // For background, add tool_context_id output
+            if let Some(bg_id) = tool_context_id {
+                head = head.add_output(DpmlDataRef::tool_output(bg_id));
             }
 
             // 读取的文件用 Read ref_type
@@ -227,6 +240,9 @@ pub fn parse_executor_event(
             }
             if let Some(id) = tool_call_id {
                 evt = evt.with_tool_call_id(id);
+            }
+            if let Some(bg_id) = tool_context_id {
+                evt = evt.with_tool_context_id(bg_id);
             }
             Some(evt)
         }
@@ -260,11 +276,12 @@ pub fn parse_executor_event(
         "tool_output_chunk" => {
             // Tool output streaming - not persisted, only pushed to frontend
             let tool_call_id = json.get("tool_call_id").and_then(|v| v.as_str()).unwrap_or_default();
+            let tool_context_id = json.get("tool_context_id").and_then(|v| v.as_str()).map(|s| s.to_string());
             let tool_name = json.get("tool_name").and_then(|v| v.as_str()).unwrap_or_default();
             let stream = json.get("stream").and_then(|v| v.as_str()).unwrap_or("stdout");
             let data = json.get("data").and_then(|v| v.as_str()).unwrap_or_default();
 
-            Some(TraceEvent::tool_output_chunk(run_id, agent_id, task_id, tool_call_id, tool_name, stream, data))
+            Some(TraceEvent::tool_output_chunk(run_id, agent_id, task_id, tool_call_id, tool_context_id, tool_name, stream, data))
         }
         _ => None,
     }

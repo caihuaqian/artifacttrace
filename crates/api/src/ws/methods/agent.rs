@@ -2,6 +2,8 @@
 
 use crate::ws::message::*;
 use crate::config::get_workspace_root;
+use crate::run_registry::get_run_registry;
+use crate::ws::handler::SubscriptionTracker;
 use artifacttrace_core::Agent;
 use std::path::PathBuf;
 use std::fs;
@@ -35,6 +37,87 @@ pub async fn handle_agents(msg: &ClientMessage) -> ServerMessage {
         MSG_AGENTS_DELETE => handle_agents_delete(msg),
         MSG_AGENTS_HISTORY => handle_agents_history(msg),
         _ => ServerMessage::error_str(&msg.msg_type, msg.id.clone(), ErrorCode::MethodNotFound.as_str(), "Unknown agent method"),
+    }
+}
+
+/// 处理 agents.xxx 方法（带订阅支持）
+pub async fn handle_agents_with_sub(
+    msg: &ClientMessage,
+    event_tx: &tokio::sync::mpsc::Sender<crate::run_registry::TaskMessage>,
+    subscription_tracker: &SubscriptionTracker,
+) -> ServerMessage {
+    match msg.msg_type.as_str() {
+        MSG_AGENTS_LIST => handle_agents_list(msg),
+        MSG_AGENTS_GET => handle_agents_get(msg),
+        MSG_AGENTS_CREATE => handle_agents_create(msg),
+        MSG_AGENTS_UPDATE => handle_agents_update(msg),
+        MSG_AGENTS_DELETE => handle_agents_delete(msg),
+        MSG_AGENTS_HISTORY => handle_agents_history(msg),
+        MSG_AGENTS_SUBSCRIBE => handle_agents_subscribe(msg, event_tx, subscription_tracker).await,
+        MSG_AGENTS_UNSUBSCRIBE => {
+            ServerMessage::success(&msg.msg_type, msg.id.clone(), serde_json::json!({
+                "unsubscribed": true
+            }))
+        },
+        _ => ServerMessage::error_str(&msg.msg_type, msg.id.clone(), ErrorCode::MethodNotFound.as_str(), "Unknown agent method"),
+    }
+}
+
+/// agents.subscribe - 订阅 Agent 的执行事件
+async fn handle_agents_subscribe(
+    msg: &ClientMessage,
+    event_tx: &tokio::sync::mpsc::Sender<crate::run_registry::TaskMessage>,
+    subscription_tracker: &SubscriptionTracker,
+) -> ServerMessage {
+    let params: Result<AgentsSubscribeParams, _> = msg.parse_payload();
+
+    match params {
+        Ok(p) => {
+            // task_id 格式：agent:{agent_id} 或真实 task_id
+            let task_id = match p.task_id {
+                Some(tid) if tid.starts_with("agent:") => tid,
+                Some(tid) => tid,  // task mode - use actual task_id
+                None => format!("agent:{}", p.agent_id),  // agent mode
+            };
+
+            let registry = get_run_registry();
+
+            // 检查是否已有 Task 级别订阅
+            if subscription_tracker.is_task_subscribed(&task_id).await {
+                return ServerMessage::success(&msg.msg_type, msg.id.clone(), serde_json::json!({
+                    "subscribed": true,
+                    "message": "Already subscribed at task level"
+                }));
+            }
+
+            // 尝试订阅特定 agent
+            if let Some(mut rx) = registry.subscribe(&task_id, &p.agent_id).await {
+                let tx = event_tx.clone();
+                let task_id_clone = task_id.clone();
+                let agent_id = p.agent_id.clone();
+
+                tokio::spawn(async move {
+                    tracing::info!("Started agent event subscription for ({}, {})", task_id_clone, agent_id);
+                    while let Ok(event) = rx.recv().await {
+                        if tx.send(crate::run_registry::TaskMessage::TraceEvent(event)).await.is_err() {
+                            break;
+                        }
+                    }
+                    tracing::info!("Stopped agent event subscription for ({}, {})", task_id_clone, agent_id);
+                });
+
+                ServerMessage::success(&msg.msg_type, msg.id.clone(), serde_json::json!({
+                    "subscribed": true
+                }))
+            } else {
+                // Run 不存在，但仍然返回成功（等待 run 启动）
+                ServerMessage::success(&msg.msg_type, msg.id.clone(), serde_json::json!({
+                    "subscribed": true,
+                    "message": "Subscription registered, waiting for run to start"
+                }))
+            }
+        }
+        Err(_) => ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::InvalidParams, "Invalid parameters. Required: agent_id"),
     }
 }
 

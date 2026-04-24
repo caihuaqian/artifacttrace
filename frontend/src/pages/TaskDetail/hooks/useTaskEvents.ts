@@ -95,6 +95,8 @@ export function useTaskEvents({
     const event = msg.payload as TraceEvent;
     if (!event) return;
 
+    console.log('[useTaskEvents] run.event received:', event.event_type, 'task_id:', event.task_id, 'run_id:', event.run_id, 'current task:', task?.id);
+
     // Handle compact events
     if (handleCompactEvent(event)) return;
 

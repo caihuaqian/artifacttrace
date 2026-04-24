@@ -160,7 +160,22 @@ export function buildFeedCardFromEvents(
 
       case 'tool_call_started':
         const toolName = event.tail?.algorithm?.algo_id || '工具';
+        const toolCallId = event.tool_call_id || '';
         card.currentAction = `调用 ${toolName}`;
+        // Set running tool call info (only for last tool_call_started in history)
+        if (toolCallId) {
+          card.runningToolCall = {
+            id: toolCallId,
+            name: toolName,
+            startedAt: event.timestamp,
+          };
+        }
+        break;
+
+      case 'tool_call_completed':
+      case 'tool_call_failed':
+        card.currentAction = undefined;
+        card.runningToolCall = undefined;  // Clear running tool call
         break;
 
       case 'model_call_completed':
@@ -236,14 +251,24 @@ export function updateFeedCardFromEvent(
       break;
 
     case 'tool_call_started':
-      const toolName = event.tail?.algorithm?.algo_id || '工具';
-      updated.currentAction = `调用 ${toolName}`;
-      break;
+        const toolName = event.tail?.algorithm?.algo_id || '工具';
+        const toolCallId = event.tool_call_id || '';
+        updated.currentAction = `调用 ${toolName}`;
+        // Set running tool call info
+        if (toolCallId) {
+          updated.runningToolCall = {
+            id: toolCallId,
+            name: toolName,
+            startedAt: event.timestamp,
+          };
+        }
+        break;
 
-    case 'tool_call_completed':
-    case 'tool_call_failed':
-      updated.currentAction = undefined;
-      break;
+      case 'tool_call_completed':
+      case 'tool_call_failed':
+        updated.currentAction = undefined;
+        updated.runningToolCall = undefined;  // Clear running tool call
+        break;
 
     case 'model_call_completed':
       updated.finalResponse = extractFinalResponse(event);

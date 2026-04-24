@@ -6,7 +6,7 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use artifacttrace_executor::runner::CallAgentHandler;
+use artifacttrace_executor::CallAgentHandler;
 use artifacttrace_core::RunStartContext;
 use crate::run_registry::get_run_registry;
 use crate::ws::message::RunsStartParams;
@@ -81,6 +81,6 @@ impl CallAgentHandler for ApiCallAgentHandler {
 /// Initialize the CallAgent handler
 pub fn init_call_agent_handler() {
     let handler = Arc::new(ApiCallAgentHandler);
-    artifacttrace_executor::runner::set_call_agent_handler(handler);
+    artifacttrace_executor::set_call_agent_handler(handler);
     tracing::info!("CallAgent handler initialized");
 }

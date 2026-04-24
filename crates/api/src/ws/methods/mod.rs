@@ -13,10 +13,10 @@ pub mod tools;
 pub mod history;
 
 pub use task::handle_tasks;
-pub use run::handle_runs;
+pub use run::{handle_runs, handle_runs_with_sub};
 pub use trace::handle_trace;
 pub use system::handle_system;
-pub use agent::handle_agents;
+pub use agent::{handle_agents, handle_agents_with_sub};
 pub use artifact::handle_artifacts;
 pub use settings::handle_settings;
 pub use tools::handle_tools;

@@ -19,13 +19,16 @@
 
 use std::path::PathBuf;
 
-use artifacttrace_executor::runner::{
+use artifacttrace_executor::{
     PromptBuilder, UiContext, TextSelection,
     TabAttentionSummary, LastFocusedFile, extract_related_files_with_attention,
 };
 use artifacttrace_llm::ChatMessage;
 
-use crate::history::{get_history_manager, estimate_text_tokens, estimate_messages_tokens};
+use crate::history::{
+    get_history_manager, estimate_text_tokens, estimate_messages_tokens,
+    load_history_messages, load_agent_history_messages,
+};
 use crate::ws::message::RunsStartParams;
 
 use super::super::utils;
@@ -210,11 +213,11 @@ pub async fn build_prompt_layers(
         if utils::is_agent_mode(task_id) {
             let agent_run_dir = utils::get_agent_at_run_dir(workspace_root, agent_id);
             tracing::debug!("build_prompt_layers: using agent mode, agent_run_dir={:?}", agent_run_dir);
-            utils::load_agent_history_messages(&agent_run_dir, agent_id, 10)
+            load_agent_history_messages(&agent_run_dir, agent_id, 10)
         } else {
             let at_run_dir = utils::get_task_at_run_dir(workspace_root, task_id);
             tracing::debug!("build_prompt_layers: using task mode, at_run_dir={:?}, filter_by_agent={}", at_run_dir, filter_by_agent);
-            utils::load_history_messages(&at_run_dir, task_id, agent_id, 10, filter_by_agent, after_run_id.as_deref())
+            load_history_messages(&at_run_dir, task_id, agent_id, 10, filter_by_agent, after_run_id.as_deref())
         }
     } else {
         vec![]

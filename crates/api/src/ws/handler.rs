@@ -16,6 +16,7 @@ use artifacttrace_core::TraceEventType;
 use crate::ws::message::*;
 use crate::ws::methods::*;
 use crate::ws::methods::run::handle_runs_with_sub;
+use crate::ws::methods::agent::handle_agents_with_sub;
 use crate::ws::methods::trace::handle_trace;
 use crate::run_registry::TaskMessage;
 
@@ -316,7 +317,7 @@ async fn dispatch_message(
     if msg_type.starts_with("tasks.") {
         handle_tasks(msg, event_tx, subscription_tracker).await
     } else if msg_type.starts_with("agents.") {
-        handle_agents(msg).await
+        handle_agents_with_sub(msg, event_tx, subscription_tracker).await
     } else if msg_type.starts_with("settings.") {
         handle_settings(msg).await
     } else if msg_type.starts_with("runs.") {
@@ -328,7 +329,7 @@ async fn dispatch_message(
     } else if msg_type.starts_with("trace.") {
         handle_trace(msg).await
     } else if msg_type.starts_with("tools.") {
-        handle_tools(msg).await
+        handle_tools(msg, event_tx).await
     } else if msg_type.starts_with("history.") {
         handle_history(msg, event_tx).await
     } else if msg_type == MSG_HELLO || msg_type == MSG_PING {

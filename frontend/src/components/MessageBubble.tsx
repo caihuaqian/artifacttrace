@@ -1,15 +1,22 @@
 //! Message bubble component
 //!
 //! Layout: User messages on the left, Agent/System messages on the right
+//! Supports tool call rendering with cancel/background buttons
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Copy, Check } from './Icons';
+import { App } from 'antd';
+import { Copy, Check, X, Download, Loader2 } from './Icons';
+import { toolsCancel, toolsSwitchAsync } from '../services/api';
 
 export interface ToolCall {
   id: string;
   name: string;
   arguments: any;
+  /// Tool call status: running, completed, failed, cancelled
+  status?: 'running' | 'completed' | 'failed' | 'cancelled';
+  /// Tool call start timestamp (for duration calculation)
+  startedAt?: number;
 }
 
 export interface ChatMessage {
@@ -127,10 +134,35 @@ function getAvatarBorderColor(message: ChatMessage): string {
 
 export function MessageBubble({ message, agents }: MessageBubbleProps) {
   const { t } = useTranslation();
+  const { message: antdMessage } = App.useApp();
   const isUser = message.role === 'user';
   const isSystem = message.role === 'system';
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  // Tool call control state
+  const [cancellingTools, setCancellingTools] = useState<Set<string>>(new Set());
+  const [backgroundingTools, setBackgroundingTools] = useState<Set<string>>(new Set());
+  const [toolDurations, setToolDurations] = useState<Map<string, number>>(new Map());
+
+  // Track running tool durations
+  useEffect(() => {
+    const runningTools = message.toolCalls?.filter(tc => tc.status === 'running') || [];
+    if (runningTools.length === 0) return;
+
+    const interval = setInterval(() => {
+      const now = Date.now();
+      const newDurations = new Map(toolDurations);
+      for (const tc of runningTools) {
+        if (tc.startedAt) {
+          newDurations.set(tc.id, now - tc.startedAt);
+        }
+      }
+      setToolDurations(newDurations);
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [message.toolCalls]);
 
   const isLongContent = message.content.length > MAX_PREVIEW_LENGTH;
   const displayContent = expanded || !isLongContent
@@ -141,6 +173,42 @@ export function MessageBubble({ message, agents }: MessageBubbleProps) {
     navigator.clipboard.writeText(message.content);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  // Handle cancel tool
+  const handleCancelTool = async (toolCallId: string) => {
+    if (cancellingTools.has(toolCallId)) return;
+    setCancellingTools(prev => new Set(prev).add(toolCallId));
+    try {
+      await toolsCancel(toolCallId);
+      antdMessage.success(t('runFeed.toolCancelled'));
+    } catch (err) {
+      antdMessage.error(t('runFeed.toolCancelFailed', { error: String(err) }));
+    } finally {
+      setCancellingTools(prev => {
+        const next = new Set(prev);
+        next.delete(toolCallId);
+        return next;
+      });
+    }
+  };
+
+  // Handle switch to background
+  const handleBackgroundTool = async (toolCallId: string) => {
+    if (backgroundingTools.has(toolCallId)) return;
+    setBackgroundingTools(prev => new Set(prev).add(toolCallId));
+    try {
+      const result = await toolsSwitchAsync(toolCallId);
+      antdMessage.success(t('runFeed.toolBackgrounded', { bgId: result.tool_context_id.slice(0, 8) }));
+    } catch (err) {
+      antdMessage.error(t('runFeed.toolBackgroundFailed', { error: String(err) }));
+    } finally {
+      setBackgroundingTools(prev => {
+        const next = new Set(prev);
+        next.delete(toolCallId);
+        return next;
+      });
+    }
   };
 
   const senderName = getSenderName(message, t);
@@ -267,16 +335,102 @@ export function MessageBubble({ message, agents }: MessageBubbleProps) {
             borderRadius: 'var(--radius-sm)',
             fontSize: 'var(--text-caption)',
           }}>
-            {message.toolCalls.map((tc, idx) => (
-              <div key={tc.id || idx} style={{ marginBottom: idx < message.toolCalls!.length - 1 ? 'var(--space-1)' : 0 }}>
-                🔧 <strong>{tc.name}</strong>
-                {tc.arguments && Object.keys(tc.arguments).length > 0 && (
-                  <span style={{ opacity: 0.7 }}>
-                    {' '}({JSON.stringify(tc.arguments)})
-                  </span>
-                )}
-              </div>
-            ))}
+            {message.toolCalls.map((tc, idx) => {
+              const isRunning = tc.status === 'running';
+              const durationMs = toolDurations.get(tc.id) || 0;
+              const showBackgroundButton = isRunning && durationMs >= 10000;
+              const isCancelling = cancellingTools.has(tc.id);
+              const isBackgrounding = backgroundingTools.has(tc.id);
+
+              return (
+                <div key={tc.id || idx} style={{
+                  marginBottom: idx < message.toolCalls!.length - 1 ? 'var(--space-2)' : 0,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 'var(--space-2)',
+                  flexWrap: 'wrap',
+                }}>
+                  {/* Status icon */}
+                  {isRunning ? (
+                    <span style={{ color: 'var(--system-blue)' }}><Loader2 size={12} className="animate-spin" /></span>
+                  ) : tc.status === 'completed' ? (
+                    <span style={{ color: 'var(--system-green)' }}><Check size={12} /></span>
+                  ) : tc.status === 'failed' ? (
+                    <span style={{ color: 'var(--system-red)' }}><X size={12} /></span>
+                  ) : (
+                    <span style={{ color: 'var(--text-tertiary)' }}>🔧</span>
+                  )}
+                  {/* Tool name */}
+                  <strong>{tc.name}</strong>
+                  {/* Arguments */}
+                  {tc.arguments && Object.keys(tc.arguments).length > 0 && (
+                    <span style={{ opacity: 0.7 }}>
+                      ({JSON.stringify(tc.arguments)})
+                    </span>
+                  )}
+                  {/* Duration */}
+                  {isRunning && (
+                    <span style={{
+                      fontSize: 'var(--text-caption2)',
+                      color: 'var(--text-tertiary)',
+                    }}>
+                      {Math.floor(durationMs / 1000)}s
+                    </span>
+                  )}
+                  {/* Control buttons - only for running tools */}
+                  {isRunning && (
+                    <>
+                      {/* Cancel button */}
+                      <button
+                        onClick={() => handleCancelTool(tc.id)}
+                        disabled={isCancelling}
+                        title={t('runFeed.cancelTool')}
+                        style={{
+                          padding: '1px 4px',
+                          fontSize: 'var(--text-caption2)',
+                          color: 'var(--system-red)',
+                          background: 'transparent',
+                          border: '1px solid var(--system-red)',
+                          borderRadius: 'var(--radius-sm)',
+                          cursor: isCancelling ? 'wait' : 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '2px',
+                          opacity: isCancelling ? 0.6 : 1,
+                        }}
+                      >
+                        <X size={8} />
+                        {isCancelling ? t('runFeed.cancelling') : t('runFeed.cancel')}
+                      </button>
+                      {/* Background button - show after 10 seconds */}
+                      {showBackgroundButton && (
+                        <button
+                          onClick={() => handleBackgroundTool(tc.id)}
+                          disabled={isBackgrounding}
+                          title={t('runFeed.toolContext')}
+                          style={{
+                            padding: '1px 4px',
+                            fontSize: 'var(--text-caption2)',
+                            color: 'var(--system-purple)',
+                            background: 'transparent',
+                            border: '1px solid var(--system-purple)',
+                            borderRadius: 'var(--radius-sm)',
+                            cursor: isBackgrounding ? 'wait' : 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '2px',
+                            opacity: isBackgrounding ? 0.6 : 1,
+                          }}
+                        >
+                          <Download size={8} />
+                          {isBackgrounding ? t('runFeed.backgrounding') : t('runFeed.background')}
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

@@ -42,15 +42,15 @@ pub enum TraceEventType {
 
     // BackgroundTool 事件（后台工具，独立生命周期）
     /// 后台工具启动（不持久化，实时推送）
-    BackgroundToolStarted,
+    ToolContextStarted,
     /// 后台工具进度更新（不持久化）
-    BackgroundToolProgress,
+    ToolContextProgress,
     /// 后台工具完成（不持久化）
-    BackgroundToolCompleted,
+    ToolContextCompleted,
     /// 后台工具失败（不持久化）
-    BackgroundToolFailed,
+    ToolContextFailed,
     /// 后台工具取消（不持久化）
-    BackgroundToolCancelled,
+    ToolContextCancelled,
 }
 
 impl TraceEventType {
@@ -60,26 +60,27 @@ impl TraceEventType {
             TraceEventType::ModelCallChunk |
             TraceEventType::ToolCallChunk |
             TraceEventType::ToolOutputChunk |  // Tool output 不持久化，实时推送
+            
             TraceEventType::FileChanged |
             TraceEventType::RunQueued |
             TraceEventType::RunDequeued |
             TraceEventType::CompactProgress |  // Progress 不持久化，只推送
             // BackgroundTool 事件不持久化到 trace.jsonl（但 Completed 写入 trace.background.jsonl）
-            TraceEventType::BackgroundToolStarted |
-            TraceEventType::BackgroundToolProgress |
-            TraceEventType::BackgroundToolCompleted |  // Completed 写入单独文件
-            TraceEventType::BackgroundToolFailed |
-            TraceEventType::BackgroundToolCancelled
+            TraceEventType::ToolContextStarted |
+            TraceEventType::ToolContextProgress |
+            TraceEventType::ToolContextCompleted |  // Completed 写入单独文件
+            TraceEventType::ToolContextFailed |
+            TraceEventType::ToolContextCancelled
         )
     }
 
     /// 判断是否应该持久化到 trace.background.jsonl
     pub fn should_persist_to_background(&self) -> bool {
         matches!(self,
-            TraceEventType::BackgroundToolStarted |
-            TraceEventType::BackgroundToolCompleted |
-            TraceEventType::BackgroundToolFailed |
-            TraceEventType::BackgroundToolCancelled
+            TraceEventType::ToolContextStarted |
+            TraceEventType::ToolContextCompleted |
+            TraceEventType::ToolContextFailed |
+            TraceEventType::ToolContextCancelled
         )
     }
 }

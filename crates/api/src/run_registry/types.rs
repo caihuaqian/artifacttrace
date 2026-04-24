@@ -94,8 +94,6 @@ pub struct RunningRun {
     pub cancelled: Arc<AtomicBool>,
     /// Tracer 用于写入 trace.jsonl
     pub tracer: Arc<FileTracer>,
-    /// 当前正在执行的 tool_call_id
-    pub current_tool_call_id: Option<String>,
     /// 累积的副作用：tool_call_id -> SideEffects
     pub pending_side_effects: HashMap<String, Vec<SideEffect>>,
     /// 累积的流式输出内容（model_call_chunk 内容合并）

@@ -22,7 +22,7 @@ impl TraceEvent {
             parent_event_id: None,
             tool_call_id: None,
             model_call_id: None,
-            background_tool_id: None,
+            tool_context_id: None,
         }
     }
 
@@ -75,8 +75,8 @@ impl TraceEvent {
     }
 
     /// 设置 BackgroundTool ID
-    pub fn with_background_tool_id(mut self, id: impl Into<String>) -> Self {
-        self.background_tool_id = Some(id.into());
+    pub fn with_tool_context_id(mut self, id: impl Into<String>) -> Self {
+        self.tool_context_id = Some(id.into());
         self
     }
 

@@ -1,9 +1,9 @@
 //! Token estimation for history messages.
 //!
-//! 复用 utils.rs 的消息加载逻辑，确保统计结果与实际运行时一致。
+//! 复用 loader.rs 的消息加载逻辑，确保统计结果与实际运行时一致。
 
-use super::{HistoryManager, TokenEstimate, HistoryStats};
-use crate::ws::methods::run::utils::{self, is_agent_mode};
+use super::{HistoryManager, TokenEstimate, HistoryStats, load_history_messages, load_agent_history_messages};
+use crate::ws::methods::run::utils::{is_agent_mode, get_agent_at_run_dir, get_task_at_run_dir};
 use artifacttrace_llm::ChatMessage;
 
 /// 简单 token 估算（字符数 / 4）
@@ -59,7 +59,7 @@ pub async fn get_history_stats(
         .map(|s| estimate_text_tokens(s))
         .unwrap_or(0);
 
-    // 2. 使用 utils.rs 的函数加载 Recent History（与 run.start 一致）
+    // 2. 使用 loader.rs 的函数加载 Recent History（与 run.start 一致）
     // 只加载 last_compacted_run_id 之后的消息（未压缩的消息）
     // 统计时不限制数量，max_runs = 0 表示加载所有未压缩的 run
     let max_runs = 0;
@@ -67,14 +67,14 @@ pub async fn get_history_stats(
 
     let messages = if is_agent_mode(task_id) {
         // Agent 模式：加载 agent 专属历史
-        let agent_run_dir = utils::get_agent_at_run_dir(&history_manager.workspace_root, task_id);
-        utils::load_agent_history_messages(&agent_run_dir, task_id, max_runs)
+        let agent_run_dir = get_agent_at_run_dir(&history_manager.workspace_root, task_id);
+        load_agent_history_messages(&agent_run_dir, task_id, max_runs)
     } else {
         // Task 模式：加载 task 历史
-        let at_run_dir = utils::get_task_at_run_dir(&history_manager.workspace_root, task_id);
+        let at_run_dir = get_task_at_run_dir(&history_manager.workspace_root, task_id);
         // history_mode 默认 "one_on_one"，所以 filter_by_agent = true
         // 但统计时我们想要所有消息，所以用 filter_by_agent = false (workgroup 模式)
-        utils::load_history_messages(&at_run_dir, task_id, "", max_runs, false, after_run_id.as_deref())
+        load_history_messages(&at_run_dir, task_id, "", max_runs, false, after_run_id.as_deref())
     };
 
     let history_tokens = estimate_messages_tokens(&messages);
@@ -118,17 +118,17 @@ pub async fn estimate_total_tokens(
         .map(|s| estimate_text_tokens(s))
         .unwrap_or(0);
 
-    // 3. 使用 utils.rs 的函数加载 Recent History
+    // 3. 使用 loader.rs 的函数加载 Recent History
     // 只加载 last_compacted_run_id 之后的消息
     let max_runs = state.keep_recent_count;
     let after_run_id = state.last_compacted_run_id;
 
     let messages = if is_agent_mode(task_id) {
-        let agent_run_dir = utils::get_agent_at_run_dir(&history_manager.workspace_root, agent_id);
-        utils::load_agent_history_messages(&agent_run_dir, agent_id, max_runs)
+        let agent_run_dir = get_agent_at_run_dir(&history_manager.workspace_root, agent_id);
+        load_agent_history_messages(&agent_run_dir, agent_id, max_runs)
     } else {
-        let at_run_dir = utils::get_task_at_run_dir(&history_manager.workspace_root, task_id);
-        utils::load_history_messages(&at_run_dir, task_id, agent_id, max_runs, true, after_run_id.as_deref())
+        let at_run_dir = get_task_at_run_dir(&history_manager.workspace_root, task_id);
+        load_history_messages(&at_run_dir, task_id, agent_id, max_runs, true, after_run_id.as_deref())
     };
 
     let history_tokens = estimate_messages_tokens(&messages);

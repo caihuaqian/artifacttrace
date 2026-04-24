@@ -217,16 +217,16 @@ export function parseTraceEventsToMessages(
       }
 
       //! Background tool events - render output from completed/cancelled/failed
-      case 'background_tool_started': {
+      case 'tool_context_started': {
         //! This event just marks that a tool went to background
-        //! The tool_call_completed already has the background_tool_id
+        //! The tool_call_completed already has the tool_context_id
         //! We don't render a separate message here to avoid duplication
         //! Just store the info for later matching
         break;
       }
 
-      case 'background_tool_completed': {
-        const bgToolId = event.background_tool_id || '';
+      case 'tool_context_completed': {
+        const toolContextId = event.tool_context_id || '';
         const outputs = event.head?.outputs;
         let outputContent = '';
         if (outputs && Array.isArray(outputs)) {
@@ -244,15 +244,15 @@ export function parseTraceEventsToMessages(
         messages.push({
           id: `${msgId}-bg-complete`,
           role: 'system',
-          content: `✓ [${toolName}] ${bgToolId} 后台完成 (${durationStr})\n${outputContent}`,
+          content: `✓ [${toolName}] ${toolContextId} 后台完成 (${durationStr})\n${outputContent}`,
           timestamp: event.timestamp,
           runId: event.run_id,
         });
         break;
       }
 
-      case 'background_tool_failed': {
-        const bgToolId = event.background_tool_id || '';
+      case 'tool_context_failed': {
+        const toolContextId = event.tool_context_id || '';
         const error = event.head?.error || '未知错误';
         const outputs = event.head?.outputs;
         let outputContent = '';
@@ -271,15 +271,15 @@ export function parseTraceEventsToMessages(
         messages.push({
           id: `${msgId}-bg-fail`,
           role: 'system',
-          content: `✗ [${toolName}] ${bgToolId} 后台失败: ${error} (${durationStr})\n${outputContent}`,
+          content: `✗ [${toolName}] ${toolContextId} 后台失败: ${error} (${durationStr})\n${outputContent}`,
           timestamp: event.timestamp,
           runId: event.run_id,
         });
         break;
       }
 
-      case 'background_tool_cancelled': {
-        const bgToolId = event.background_tool_id || '';
+      case 'tool_context_cancelled': {
+        const toolContextId = event.tool_context_id || '';
         const outputs = event.head?.outputs;
         let outputContent = '';
         if (outputs && Array.isArray(outputs)) {
@@ -297,7 +297,7 @@ export function parseTraceEventsToMessages(
         messages.push({
           id: `${msgId}-bg-cancel`,
           role: 'system',
-          content: `⏹ [${toolName}] ${bgToolId} 后台已取消 (${durationStr})\n${outputContent}`,
+          content: `⏹ [${toolName}] ${toolContextId} 后台已取消 (${durationStr})\n${outputContent}`,
           timestamp: event.timestamp,
           runId: event.run_id,
         });

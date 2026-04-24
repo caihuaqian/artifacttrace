@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use artifacttrace_core::{DataType, DpmlHead, SideEffectType, TraceEvent, TraceEventType, DpmlTail, DpmlDataRef};
-use artifacttrace_executor::runner::get_background_tool_registry;
+use artifacttrace_executor::get_tool_context_registry;
 use artifacttrace_indexer::{ArtifactStore, trace_parser};
 use artifacttrace_trace::{FileTracer, Tracer};
 use tokio::sync::{broadcast, mpsc, Notify};
@@ -152,7 +152,6 @@ impl RunRegistry {
                 history: Vec::new(),
                 cancelled: cancelled.clone(),
                 tracer,
-                current_tool_call_id: None,
                 pending_side_effects: HashMap::new(),
                 streaming_content: String::new(),
                 compact_state: None,  // Normal run, no compact state
@@ -199,7 +198,6 @@ impl RunRegistry {
             history: Vec::new(),
             cancelled: cancelled.clone(),
             tracer,
-            current_tool_call_id: None,
             pending_side_effects: HashMap::new(),
             streaming_content: String::new(),
             compact_state: None,  // Normal run, no compact state
@@ -306,18 +304,7 @@ impl RunRegistry {
         find_and_repair_trace_as_cancelled(&self.workspace_root, run_id)
     }
 
-    /// Cancel by tool_call_id - 查找正在执行该 tool 的 run 并取消
-    pub async fn cancel_by_tool_call_id(&self, tool_call_id: &str) -> Option<String> {
-        let runs = self.runs.read().await;
-        for ((task_id, agent_id), run) in runs.iter() {
-            if run.current_tool_call_id.as_deref() == Some(tool_call_id) {
-                run.cancelled.store(true, Ordering::SeqCst);
-                tracing::info!("Cancelled run {} for tool_call_id {} ({}, {})", run.run_id, tool_call_id, task_id, agent_id);
-                return Some(run.run_id.clone());
-            }
-        }
-        None
-    }
+    // Cancel 和 background switch 都通过 ToolContextRegistry 处理
 
     pub async fn get_cancelled_flag(&self, task_id: &str, agent_id: &str) -> Option<Arc<AtomicBool>> {
         self.runs.read().await.get(&(task_id.to_string(), agent_id.to_string())).map(|r| r.cancelled.clone())
@@ -407,37 +394,38 @@ impl RunRegistry {
 
         for (tid, aid) in to_remove { runs.remove(&(tid, aid)); }
 
-        // Send cached background tool output for this task
-        if let Some(bg_registry) = get_background_tool_registry() {
-            let bg_tools = bg_registry.list_running_status().await;
-            for bg_tool in bg_tools {
+        // Send cached tool context output for this task
+        if let Some(tool_context_registry) = get_tool_context_registry() {
+            let tool_contexts = tool_context_registry.list_running_status();
+            for tool_context in tool_contexts {
                 // Only send for tools in this task
-                if bg_tool.task_id == task_id && !bg_tool.output_buffer.is_empty() {
-                    // Send background_tool_started event first
+                if tool_context.task_id == Some(task_id.to_string()) && !tool_context.output_buffer.is_empty() {
+                    // Send tool_context_started event first
                     let started_event = TraceEvent::new(
-                        TraceEventType::BackgroundToolStarted,
-                        &bg_tool.run_id,
+                        TraceEventType::ToolContextStarted,
+                        &tool_context.run_id,
                         "", // agent_id not available here
                     )
                     .with_task_id(task_id)
-                    .with_background_tool_id(&bg_tool.background_tool_id)
-                    .with_tool_call_id(&bg_tool.tool_call_id)
-                    .with_tail(DpmlTail::tool(&bg_tool.tool_name)
+                    .with_tool_context_id(&tool_context.tool_context_id)
+                    .with_tool_call_id(&tool_context.tool_call_id)
+                    .with_tail(DpmlTail::tool(&tool_context.tool_name)
                         .add_config("arguments", serde_json::json!({
-                            "command": bg_tool.command.clone().unwrap_or_default(),
+                            "command": tool_context.command.clone().unwrap_or_default(),
                         })));
 
                     let _ = event_tx.try_send(TaskMessage::TraceEvent(started_event));
 
                     // Send tool_output_chunk event with cached output
                     let output_event = TraceEvent::tool_output_chunk(
-                        &bg_tool.run_id,
+                        &tool_context.run_id,
                         "", // agent_id
                         task_id,
-                        &bg_tool.background_tool_id,
-                        &bg_tool.tool_name,
+                        &tool_context.tool_context_id,
+                        Some(tool_context.tool_context_id.clone()),
+                        &tool_context.tool_name,
                         "stdout",
-                        &bg_tool.output_buffer,
+                        &tool_context.output_buffer,
                     );
                     let _ = event_tx.try_send(TaskMessage::TraceEvent(output_event));
                 }
@@ -481,14 +469,20 @@ impl RunRegistry {
     // ========================================================================
 
     pub async fn notify_file_changed(&self, task_id: &str, path: &str, change_type_str: &str) {
-        {
-            let mut runs = self.runs.write().await;
-            for ((tid, _), run) in runs.iter_mut() {
-                if tid == task_id {
-                    if let Some(tool_call_id) = &run.current_tool_call_id {
-                        let effects = run.pending_side_effects.entry(tool_call_id.clone()).or_default();
-                        merge_or_add_side_effect(effects, path, change_type_str);
-                        info!("Accumulated side_effect for tool_call {}: {}", tool_call_id, path);
+        // 从 ToolContextRegistry 获取当前运行的工具，记录 side_effects
+        if let Some(registry) = artifacttrace_executor::get_tool_context_registry() {
+            let running_tools = registry.list_running();
+            for tool in running_tools {
+                if tool.task_id.as_deref() == Some(task_id) {
+                    // 找到属于这个 task 的运行工具
+                    {
+                        let mut runs = self.runs.write().await;
+                        let key = (task_id.to_string(), tool.agent_id.clone());
+                        if let Some(run) = runs.get_mut(&key) {
+                            let effects = run.pending_side_effects.entry(tool.tool_call_id.clone()).or_default();
+                            merge_or_add_side_effect(effects, path, change_type_str);
+                            info!("Accumulated side_effect for tool_call {}: {}", tool.tool_call_id, path);
+                        }
                     }
                 }
             }
@@ -548,13 +542,12 @@ impl RunRegistry {
         if let Some(run) = runs.get_mut(&key) {
             match event.event_type {
                 TraceEventType::ToolCallStarted => {
+                    // Clear pending side effects for this tool call
                     if let Some(id) = &event.tool_call_id {
-                        run.current_tool_call_id = Some(id.clone());
                         run.pending_side_effects.remove(id);
                     }
                 }
                 TraceEventType::ToolCallCompleted => {
-                    run.current_tool_call_id = None;
                     if let Some(id) = &event.tool_call_id {
                         if let Some(pending) = run.pending_side_effects.remove(id) {
                             if !pending.is_empty() {
@@ -571,7 +564,12 @@ impl RunRegistry {
                         }
                     }
                 }
-                TraceEventType::ToolCallFailed => { run.current_tool_call_id = None; }
+                TraceEventType::ToolCallFailed => {
+                    // Just clear pending side effects if any
+                    if let Some(id) = &event.tool_call_id {
+                        run.pending_side_effects.remove(id);
+                    }
+                }
                 TraceEventType::ModelCallChunk => {
                     if let Some(c) = &event.content { run.streaming_content.push_str(c); }
                 }

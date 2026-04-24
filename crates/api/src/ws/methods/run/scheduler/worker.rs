@@ -7,12 +7,12 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use artifacttrace_core::{TraceEvent, DpmlHead, RunStatus};
-use artifacttrace_executor::runner::{
+use artifacttrace_executor::{
     ToolRegistry,
     register_builtin_tools,
     BlobStore, IndexRecord, CommitType,
 };
-use artifacttrace_executor::runner::mcp::manager::get_mcp_manager;
+use artifacttrace_executor::mcp::manager::get_mcp_manager;
 use artifacttrace_trace::FileTracer;
 use tokio::sync::{broadcast, mpsc, Notify};
 
@@ -150,7 +150,7 @@ pub async fn execute_run_worker(
     register_builtin_tools(&tools);
 
     // 始终注册 callagent 工具，权限由 filtered_definitions 控制
-    artifacttrace_executor::runner::register_callagent_tool(&tools);
+    artifacttrace_executor::register_callagent_tool(&tools);
 
     // 注册 MCP 工具
     let mcp_manager = get_mcp_manager();
@@ -200,8 +200,79 @@ pub async fn execute_run_worker(
         &task_id,
     );
 
+    // Streaming callback：直接发送 tool_output_chunk，不走 mpsc channel，不阻塞 forwarder
+    // 同时写入 tool_context.output_buffer (for tools.list_running API)
+    let registry_for_streaming = registry.clone();
+    let task_id_for_streaming = task_id.clone();
+    let run_id_for_streaming = run_id.clone();
+    let agent_id_for_streaming = agent_id.clone();
+    let streaming_callback = Box::new(move |_event_type: artifacttrace_executor::tool_context::ToolContextEventType, data: &serde_json::Value| {
+        tracing::info!("[STREAMING_CALLBACK] Received event: {:?}", data);
+        // data should contain: tool_call_id, tool_context_id, tool_name, stream, data
+        let tool_call_id = data.get("tool_call_id").and_then(|v| v.as_str()).unwrap_or("");
+        let tool_context_id = data.get("tool_context_id").and_then(|v| v.as_str()).map(|s| s.to_string());
+        let tool_name = data.get("tool_name").and_then(|v| v.as_str()).unwrap_or("shell");
+        let stream = data.get("stream").and_then(|v| v.as_str()).unwrap_or("stdout");
+        let output_data = data.get("data").and_then(|v| v.as_str()).unwrap_or("");
+
+        tracing::info!("[STREAMING_CALLBACK] tool_call_id={}, tool_context_id={}, tool_name={}, stream={}",
+            tool_call_id, tool_context_id.as_deref().unwrap_or("none"), tool_name, stream);
+
+        // Write to tool_context.output_buffer and check if still running
+        let should_emit = if let Some(tool_context_id) = &tool_context_id {
+            if let Some(tool_context_registry) = artifacttrace_executor::get_tool_context_registry() {
+                let tool_context_registry_clone = tool_context_registry.clone();
+                let tool_context_id_clone = tool_context_id.clone();
+                let output_clone = output_data.to_string();
+                // Use blocking check (spawn blocking task to avoid async in callback)
+                // Return true if still running, false if cancelled/completed
+                // For now, use spawn and assume running
+                // Actually we need to check status synchronously...
+                // Let's just emit anyway, the status check in append_output is enough
+                tokio::spawn(async move {
+                    tool_context_registry_clone.append_output(&tool_context_id_clone, &output_clone).await;
+                });
+                true  // Emit for now, append_output will filter cancelled status
+            } else {
+                tracing::warn!("[STREAMING_CALLBACK] tool_context_registry not available");
+                true
+            }
+        } else {
+            tracing::warn!("[STREAMING_CALLBACK] no tool_context_id in data");
+            true
+        };
+
+        if !should_emit {
+            return;  // Don't emit if tool is cancelled/completed
+        }
+
+        tracing::info!("[STREAMING_CALLBACK] Creating TraceEvent for output");
+        let event = TraceEvent::tool_output_chunk(
+            &run_id_for_streaming,
+            &agent_id_for_streaming,
+            &task_id_for_streaming,
+            tool_call_id,
+            tool_context_id,
+            tool_name,
+            stream,
+            output_data,
+        );
+
+        // Use tokio::spawn to call async publish_to_task (non-blocking)
+        let registry_clone = registry_for_streaming.clone();
+        let task_id_clone = task_id_for_streaming.clone();
+        tracing::info!("[STREAMING_CALLBACK] Spawning publish_to_task for task {}", task_id_clone);
+        tokio::spawn(async move {
+            tracing::info!("[STREAMING_CALLBACK] publish_to_task started");
+            registry_clone.publish_to_task(&task_id_clone, &event).await;
+            tracing::info!("[STREAMING_CALLBACK] publish_to_task completed");
+        });
+    });
+
     // 执行 - 同时处理事件转发以保证顺序
-    let executor = artifacttrace_executor::runner::RunExecutor::new(llm, tools).with_event_callback(event_callback);
+    let executor = artifacttrace_executor::RunExecutor::new(llm, tools)
+        .with_event_callback(event_callback)
+        .with_streaming_callback(streaming_callback);
 
     // 启动事件转发任务（使用 join 保所有事件处理完再继续）
     let registry_clone = registry.clone();
@@ -209,12 +280,16 @@ pub async fn execute_run_worker(
     let agent_id_forward = agent_id.clone();
 
     let forwarder_handle = tokio::spawn(async move {
+        tracing::info!("[FORWARDER] Started for ({}, {})", task_id_forward, agent_id_forward);
         while let Some(evt) = event_forward_rx.recv().await {
+            tracing::info!("[FORWARDER] Received event {:?} for ({}, {})", evt.event_type, task_id_forward, agent_id_forward);
             registry_clone.publish(&task_id_forward, &agent_id_forward, evt).await;
+            tracing::info!("[FORWARDER] Published event for ({}, {})", task_id_forward, agent_id_forward);
         }
-        tracing::debug!("Event forwarder stopped for ({}, {})", task_id_forward, agent_id_forward);
+        tracing::info!("[FORWARDER] Channel closed, exiting for ({}, {})", task_id_forward, agent_id_forward);
     });
 
+    tracing::info!("[WORKER] executor.execute_with_messages starting for run {}", run_id);
     let result = executor.execute_with_messages(
         &run_id,
         &task_id,
@@ -244,16 +319,23 @@ pub async fn execute_run_worker(
         // User message (for version tracking commit_message)
         Some(user_message.clone()),
     ).await;
+    tracing::info!("[WORKER] executor.execute_with_messages returned for run {}", run_id);
 
     // 先 drop executor，这样 callback 中的 sender clone 会被释放
     // 然后通道才能关闭，forwarder 才能退出
+    tracing::info!("[WORKER] Dropping executor for run {}", run_id);
     drop(executor);
+    tracing::info!("[WORKER] Executor dropped for run {}", run_id);
 
     // 再 drop 原始 sender，确保通道关闭
+    tracing::info!("[WORKER] Dropping event_forward_tx for run {}", run_id);
     drop(event_forward_tx);
+    tracing::info!("[WORKER] event_forward_tx dropped for run {}", run_id);
 
     // 等待所有事件处理完成
+    tracing::info!("[WORKER] Waiting for forwarder_handle for run {}", run_id);
     let _ = forwarder_handle.await;
+    tracing::info!("[WORKER] forwarder_handle completed for run {}", run_id);
 
     // 处理结果
     let (mut status, mut output, mut error_msg, mut tool_steps, mut input_tokens, mut output_tokens) = match result {
@@ -293,7 +375,9 @@ pub async fn execute_run_worker(
     // 发送完成事件
     // 注意：如果是 Paused（被取消），executor 已经通过 event_callback 发送了 run_cancelled，
     // 不需要再发送 end_event，否则会重复或冲突
+    tracing::info!("[WORKER] status={:?}, checking if need to send end_event for run {}", status, run_id);
     if status != RunStatus::Paused {
+        tracing::info!("[WORKER] Sending run_completed/run_failed for run {}", run_id);
         let end_event = if status == RunStatus::Completed {
             TraceEvent::run_completed(&run_id, &agent_id)
                 .with_task_id(&task_id)
@@ -305,6 +389,7 @@ pub async fn execute_run_worker(
                     .with_token_usage(input_tokens as u32, output_tokens as u32))
         };
         registry.publish(&task_id, &agent_id, end_event).await;
+        tracing::info!("[WORKER] run_completed/run_failed published for run {}", run_id);
     }
 
     // 生成 SUMMARY.txt

@@ -51,7 +51,7 @@ export interface Tab {
   //! Is this a BackgroundTool output tab
   isBackgroundToolTab?: boolean;
   //! BackgroundTool info (for BackgroundTool tabs)
-  backgroundToolInfo?: BackgroundToolInfo;
+  toolContextInfo?: BackgroundToolInfo;
 }
 
 //! Diff comparison info
@@ -83,7 +83,7 @@ export interface VersionHistoryInfo {
 //! BackgroundTool info for tab (display shell/http output)
 export interface BackgroundToolInfo {
   //! Background tool ID (bg_xxx)
-  backgroundToolId: string;
+  toolContextId: string;
   //! Tool name (shell, http, etc.)
   toolName: string;
   //! Command or arguments
@@ -183,7 +183,7 @@ export interface EditorActions {
   //! Get unsaved tabs
   getUnsavedTabs: () => Tab[];
   //! Open a BackgroundTool output tab
-  openBackgroundToolTab: (backgroundToolId: string, toolName: string, command: string, startTime: number, status: 'running' | 'completed' | 'failed' | 'cancelled', runId: string) => void;
+  openBackgroundToolTab: (toolContextId: string, toolName: string, command: string, startTime: number, status: 'running' | 'completed' | 'failed' | 'cancelled', runId: string) => void;
   //! Is loading state
   isLoading: boolean;
 }

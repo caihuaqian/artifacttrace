@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 use tracing::{info, warn, error};
 
-use super::event::{FileChangeEvent, FileChangeCategory};
+use artifacttrace_workspace::{FileChangeEvent, FileChangeCategory, FileChangeType};
 use crate::run_registry::get_run_registry;
 use crate::config::{reload_settings, get_workspace_root};
 use crate::agent_registry::{reload_agent, remove_agent};
@@ -92,7 +92,7 @@ impl EventDispatcher {
         let agent_id_clone = agent_id.to_string();
 
         match event.change_type {
-            super::event::FileChangeType::Created | super::event::FileChangeType::Modified => {
+            FileChangeType::Created | FileChangeType::Modified => {
                 // Reload agent cache
                 info!("Reloading agent {} due to file change: {}", agent_id, event.path);
                 tokio::spawn(async move {
@@ -101,7 +101,7 @@ impl EventDispatcher {
                     }
                 });
             }
-            super::event::FileChangeType::Deleted => {
+            FileChangeType::Deleted => {
                 // Remove agent from cache
                 info!("Removing agent {} due to file deletion", agent_id);
                 tokio::spawn(async move {
@@ -124,7 +124,7 @@ impl EventDispatcher {
 
             // Reload MCP manager with new settings
             if let Some(settings) = crate::config::get_settings() {
-                use artifacttrace_executor::runner::mcp::manager::get_mcp_manager;
+                use artifacttrace_executor::mcp::manager::get_mcp_manager;
 
                 info!("Reloading MCP servers after settings change");
                 let mcp_manager = get_mcp_manager();

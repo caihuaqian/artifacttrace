@@ -10,7 +10,7 @@
 
 use actix_web::{web, HttpResponse};
 use crate::config::get_workspace_root;
-use artifacttrace_executor::runner::blob_store::BlobStore;
+use artifacttrace_workspace::BlobStore;
 use artifacttrace_core::{IndexRecord, CommitType, FileVersion, FileVersionContent};
 
 // ============================================================================

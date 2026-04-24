@@ -1,8 +1,8 @@
 //! History Manager - 管理任务的历史消息状态
 //!
 //! 负责：
-//! - History Summary (Layer 3) 管理
-//! - Recent History (Layer 4) 加载
+//! - History Summary (Layer 2) 管理
+//! - Recent History (Layer 3) 加载
 //! - Compact 操作
 //! - Token 估算
 //!
@@ -10,10 +10,13 @@
 
 mod compact;
 mod estimate;
+mod loader;
+mod parser;
 mod types;
 
 pub use compact::*;
 pub use estimate::*;
+pub use loader::{load_history_messages, load_agent_history_messages};
 pub use types::*;
 
 use std::collections::HashMap;

@@ -9,7 +9,7 @@ use crate::ws::handler::SubscriptionTracker;
 use crate::ws::methods::run::utils;
 use crate::ws::methods::run::{build_export_prompt, PromptBuildResult};
 use artifacttrace_core::Task;
-use artifacttrace_executor::runner::infer_file_type;
+use artifacttrace_executor::infer_file_type;
 use artifacttrace_indexer::ArtifactStore;
 use artifacttrace_workspace::{get_task_status_manager, MarkedStatus};
 use std::sync::{Arc, Mutex};

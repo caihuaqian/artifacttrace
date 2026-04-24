@@ -5,6 +5,18 @@
 /// RUN 触发类型
 export type TriggerType = 'user_input' | 'agent_request' | 'agent_return';
 
+/// 正在执行的 ToolCall 信息
+export interface RunningToolCall {
+  /// Tool call ID
+  id: string;
+  /// Tool name
+  name: string;
+  /// 开始时间戳
+  startedAt: number;
+  /// 已执行时间（毫秒）
+  durationMs?: number;
+}
+
 /// RUN Feed 卡片数据
 export interface RunFeedCard {
   // 基本信息
@@ -26,6 +38,9 @@ export interface RunFeedCard {
   currentStep: number;     // 当前执行的 step 序号
   currentAction?: string;  // 当前动作描述（如 "调用工具 read_file"）
   totalSteps?: number;     // 已完成的总 step 数（completed 时使用）
+
+  /// 正在执行的 ToolCall（用于取消/切后台功能）
+  runningToolCall?: RunningToolCall;
 
   // 结果信息
   finalResponse?: string;  // 最终回复（truncate 到 ~200 字符）

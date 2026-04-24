@@ -7,11 +7,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use artifacttrace_core::{TraceEvent, DpmlHead, RunStatus};
-use artifacttrace_executor::runner::{
+use artifacttrace_executor::{
     RunExecutor, ToolRegistry,
     register_builtin_tools,
 };
-use artifacttrace_executor::runner::mcp::manager::get_mcp_manager;
+use artifacttrace_executor::mcp::manager::get_mcp_manager;
 use artifacttrace_llm::ChatMessage;
 use tokio::sync::mpsc;
 
@@ -98,7 +98,7 @@ pub async fn handle_retry_after_compact(
         let retry_llm = utils::create_llm_provider(workspace_root).ok()?;
         let retry_tools = Arc::new(ToolRegistry::new());
         register_builtin_tools(&retry_tools);
-        artifacttrace_executor::runner::register_callagent_tool(&retry_tools);
+        artifacttrace_executor::register_callagent_tool(&retry_tools);
         let mcp_manager = get_mcp_manager();
         let _ = mcp_manager.register_tools(&retry_tools).await;
 

@@ -2,13 +2,13 @@
 //!
 //! 展示 RUN 的触发信息、进度、结果等
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { App } from 'antd';
 import type { RunFeedCard } from '../types/runFeed';
 import { truncateText } from '../types/runFeed';
-import { runsStop, runsDelete } from '../services/api';
-import { Loader2, Check, XCircle, User, ArrowRightLeft, CornerDownLeft, ChevronDown, ChevronUp, Square, Trash2, Copy } from './Icons';
+import { runsStop, runsDelete, toolsCancel, toolsSwitchAsync } from '../services/api';
+import { Loader2, Check, XCircle, User, ArrowRightLeft, CornerDownLeft, ChevronDown, ChevronUp, Square, Trash2, Copy, Download, X } from './Icons';
 
 /// 状态图标组件
 function StatusIcon({ status }: { status: string }) {
@@ -87,7 +87,58 @@ export function RunFeedCardComponent({ card, onClick, onStop, onDelete }: RunFee
   const [expanded, setExpanded] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isCancellingTool, setIsCancellingTool] = useState(false);
+  const [isBackgroundingTool, setIsBackgroundingTool] = useState(false);
+  const [toolDurationMs, setToolDurationMs] = useState(0);
   const avatarBorderColor = getAvatarBorderColor(card.agentId);
+
+  // Track tool execution duration
+  useEffect(() => {
+    if (card.runningToolCall) {
+      const interval = setInterval(() => {
+        const elapsed = Date.now() - card.runningToolCall!.startedAt;
+        setToolDurationMs(elapsed);
+      }, 1000);
+      return () => clearInterval(interval);
+    } else {
+      setToolDurationMs(0);
+    }
+  }, [card.runningToolCall]);
+
+  // Show "background" button immediately when tool is running
+  const showBackgroundButton = card.runningToolCall != null;
+
+  // Handle cancel tool
+  const handleCancelTool = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!card.runningToolCall || isCancellingTool) return;
+
+    setIsCancellingTool(true);
+    try {
+      await toolsCancel(card.runningToolCall.id);
+      message.success(t('runFeed.toolCancelled'));
+    } catch (err) {
+      message.error(t('runFeed.toolCancelFailed', { error: err }));
+    } finally {
+      setIsCancellingTool(false);
+    }
+  };
+
+  // Handle switch to background
+  const handleBackgroundTool = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!card.runningToolCall || isBackgroundingTool) return;
+
+    setIsBackgroundingTool(true);
+    try {
+      const result = await toolsSwitchAsync(card.runningToolCall.id);
+      message.success(t('runFeed.toolBackgrounded', { bgId: result.tool_context_id.slice(0, 8) }));
+    } catch (err) {
+      message.error(t('runFeed.toolBackgroundFailed', { error: err }));
+    } finally {
+      setIsBackgroundingTool(false);
+    }
+  };
 
   // Handle stop run
   const handleStop = async (e: React.MouseEvent) => {
@@ -393,6 +444,69 @@ export function RunFeedCardComponent({ card, onClick, onStop, onDelete }: RunFee
               </span>
             )}
           </div>
+          {/* Tool control buttons */}
+          {card.runningToolCall && (
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 'var(--space-2)',
+              marginTop: 'var(--space-2)',
+            }}>
+              {/* Tool duration */}
+              <span style={{
+                fontSize: 'var(--text-caption2)',
+                color: 'var(--text-tertiary)',
+              }}>
+                {Math.floor(toolDurationMs / 1000)}s
+              </span>
+              {/* Cancel tool button */}
+              <button
+                onClick={handleCancelTool}
+                disabled={isCancellingTool}
+                title={t('runFeed.cancelTool')}
+                style={{
+                  padding: '2px 6px',
+                  fontSize: 'var(--text-caption2)',
+                  color: 'var(--system-red)',
+                  background: 'transparent',
+                  border: '1px solid var(--system-red)',
+                  borderRadius: 'var(--radius-sm)',
+                  cursor: isCancellingTool ? 'wait' : 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '2px',
+                  opacity: isCancellingTool ? 0.6 : 1,
+                }}
+              >
+                <X size={10} />
+                {isCancellingTool ? t('runFeed.cancelling') : t('runFeed.cancel')}
+              </button>
+              {/* Background tool button - show after 10 seconds */}
+              {showBackgroundButton && (
+                <button
+                  onClick={handleBackgroundTool}
+                  disabled={isBackgroundingTool}
+                  title={t('runFeed.toolContext')}
+                  style={{
+                    padding: '2px 6px',
+                    fontSize: 'var(--text-caption2)',
+                    color: 'var(--system-purple)',
+                    background: 'transparent',
+                    border: '1px solid var(--system-purple)',
+                    borderRadius: 'var(--radius-sm)',
+                    cursor: isBackgroundingTool ? 'wait' : 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '2px',
+                    opacity: isBackgroundingTool ? 0.6 : 1,
+                  }}
+                >
+                  <Download size={10} />
+                  {isBackgroundingTool ? t('runFeed.backgrounding') : t('runFeed.background')}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 

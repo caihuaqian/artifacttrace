@@ -44,7 +44,7 @@ impl TraceEvent {
             parent_event_id: None,
             tool_call_id: None,
             model_call_id: None,
-            background_tool_id: None,
+            tool_context_id: None,
         }
     }
 
@@ -72,7 +72,7 @@ impl TraceEvent {
             parent_event_id: None,
             tool_call_id: None,
             model_call_id: None,
-            background_tool_id: None,
+            tool_context_id: None,
         }
     }
 
@@ -100,7 +100,7 @@ impl TraceEvent {
             parent_event_id: None,
             tool_call_id: None,
             model_call_id: None,
-            background_tool_id: None,
+            tool_context_id: None,
         }
     }
 }

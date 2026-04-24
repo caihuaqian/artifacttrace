@@ -9,6 +9,7 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useTaskChannelStore } from '../store/taskChannel';
+import type { ToolOutputBuffer } from '../store/taskChannel/types';
 import { useEditorStore } from '../store/editorStore';
 import { toolsListRunning } from '../services/api';
 import { ChevronDown, ChevronUp } from './Icons';
@@ -47,40 +48,66 @@ export function ToolOutputStatusBar({ taskId }: ToolOutputStatusBarProps) {
     (state) => state.taskStates[taskId]?.toolOutputBuffers ?? EMPTY_TOOL_OUTPUT_BUFFERS
   );
   const openBackgroundToolTab = useEditorStore((state) => state.openBackgroundToolTab);
-  const updateToolOutputCommand = useTaskChannelStore((state) => state.updateToolOutputCommand);
-  const updateToolOutputRunId = useTaskChannelStore((state) => state.updateToolOutputRunId);
-  const updateToolOutputStartTime = useTaskChannelStore((state) => state.updateToolOutputStartTime);
-  const setToolOutputContent = useTaskChannelStore((state) => state.setToolOutputContent);
   const [expanded, setExpanded] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
   //! Fetch tools.list_running on mount to get full commands, runIds, startTimes, and output_buffers
+  //! Only runs once on mount, and when expanded (for periodic refresh)
   useEffect(() => {
     async function fetchRunningTools() {
       try {
         const result = await toolsListRunning();
+        console.log('[ToolOutputStatusBar] tools.list_running result:', result);
         //! Update command, runId, startTime, output_buffer for each running tool
         for (const tool of result.tools) {
+          console.log('[ToolOutputStatusBar] processing tool:', tool.tool_context_id, 'task_id:', tool.task_id, 'arguments:', tool.arguments);
           //! Only update for tools in current task
           if (tool.task_id === taskId) {
-            if (tool.command) {
-              updateToolOutputCommand(taskId, tool.background_tool_id, tool.command);
-            }
-            if (tool.run_id) {
-              updateToolOutputRunId(taskId, tool.background_tool_id, tool.run_id);
-            }
-            //! startTime is UTC timestamp in ms
-            if (tool.start_time_ms) {
-              updateToolOutputStartTime(taskId, tool.background_tool_id, tool.start_time_ms);
-            }
-            //! output_buffer contains cached output from backend
-            if (tool.output_buffer) {
-              setToolOutputContent(taskId, tool.background_tool_id, tool.output_buffer);
+            console.log('[ToolOutputStatusBar] tool belongs to current task, updating buffers');
+            //! Read current buffers from store directly (not from selector which may be stale)
+            const currentBuffers = useTaskChannelStore.getState().taskStates[taskId]?.toolOutputBuffers ?? {};
+            const existingBuffer = currentBuffers[tool.tool_context_id];
+            //! Get actual command from arguments.command (for shell tool)
+            const actualCommand = (tool.arguments as Record<string, unknown>)?.command as string || tool.command || '';
+            if (!existingBuffer) {
+              //! Buffer doesn't exist - probably missed tool_context_started event
+              //! Create buffer first
+              console.log('[ToolOutputStatusBar] buffer not found, creating new buffer for:', tool.tool_context_id);
+              const newBuffer: ToolOutputBuffer = {
+                toolName: tool.tool_name || 'shell',
+                startTime: tool.start_time_ms || Date.now(),
+                status: tool.status || 'running',
+                output: tool.output_buffer || '',
+                stream: 'stdout',
+                command: actualCommand,
+                runId: tool.run_id || '',
+              };
+              useTaskChannelStore.getState().addToolOutputBuffer(taskId, tool.tool_context_id, newBuffer);
+              //! Also create alias with tool_call_id if available
+              if (tool.tool_call_id) {
+                useTaskChannelStore.getState().addToolOutputBuffer(taskId, tool.tool_call_id, newBuffer);
+              }
+            } else {
+              //! Buffer exists - update individual fields if they are empty
+              console.log('[ToolOutputStatusBar] buffer exists for:', tool.tool_context_id, 'updating fields, actualCommand:', actualCommand);
+              const state = useTaskChannelStore.getState();
+              if (actualCommand) {
+                state.updateToolOutputCommand(taskId, tool.tool_context_id, actualCommand);
+              }
+              if (tool.run_id) {
+                state.updateToolOutputRunId(taskId, tool.tool_context_id, tool.run_id);
+              }
+              if (tool.start_time_ms) {
+                state.updateToolOutputStartTime(taskId, tool.tool_context_id, tool.start_time_ms);
+              }
+              if (tool.output_buffer) {
+                state.setToolOutputContent(taskId, tool.tool_context_id, tool.output_buffer);
+              }
             }
           }
         }
       } catch (e) {
-        console.error('Failed to list running background tools:', e);
+        console.error('[ToolOutputStatusBar] Failed to list running background tools:', e);
       }
     }
     fetchRunningTools();
@@ -89,7 +116,7 @@ export function ToolOutputStatusBar({ taskId }: ToolOutputStatusBarProps) {
       const interval = setInterval(fetchRunningTools, 5000);
       return () => clearInterval(interval);
     }
-  }, [taskId, expanded, updateToolOutputCommand, updateToolOutputRunId, updateToolOutputStartTime, setToolOutputContent]);
+  }, [taskId, expanded]); // Only depend on taskId and expanded, NOT toolOutputBuffers
 
   //! Close dropdown when clicking outside
   useEffect(() => {
@@ -105,16 +132,16 @@ export function ToolOutputStatusBar({ taskId }: ToolOutputStatusBarProps) {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [expanded]);
 
-  // Get all background tools (running or completed)
-  const backgroundTools = useMemo(() => {
+  // Get all running background tools (tc_ or bg_ prefix, tool_call_id is just alias)
+  const toolContexts = useMemo(() => {
     return Object.entries(toolOutputBuffers)
-      .filter(([id]) => id.startsWith('bg_'))
+      .filter(([id, buffer]) => (id.startsWith('tc_') || id.startsWith('bg_')) && buffer.status === 'running')
       .map(([toolCallId, buffer]) => ({ toolCallId, ...buffer }));
   }, [toolOutputBuffers]);
 
-  const runningCount = backgroundTools.filter(t => t.status === 'running').length;
+  const runningCount = toolContexts.filter(t => t.status === 'running').length;
 
-  if (runningCount === 0 && backgroundTools.length === 0) {
+  if (runningCount === 0 && toolContexts.length === 0) {
     return null;
   }
 
@@ -166,7 +193,7 @@ export function ToolOutputStatusBar({ taskId }: ToolOutputStatusBarProps) {
           border: '1px solid var(--separator)',
           boxShadow: '0 2px 8px rgba(0, 0, 0, 0.15)',
         }}>
-          {backgroundTools.map(({ toolCallId, toolName, startTime, command, status, runId }) => {
+          {toolContexts.map(({ toolCallId, toolName, startTime, command, status, runId }) => {
             // Short command display (first 30 chars)
             const shortCommand = command ? (command.length > 30 ? command.slice(0, 30) + '...' : command) : '';
 

@@ -24,8 +24,8 @@ interface Props {
 
 export default function BackgroundToolTab({ tab, taskId }: Props) {
   const { t } = useTranslation();
-  const info = tab.backgroundToolInfo!;
-  const bgId = info.backgroundToolId;
+  const info = tab.toolContextInfo!;
+  const bgId = info.toolContextId;
 
   //! Subscribe to tool output buffer
   const buffer = useTaskChannelStore(
@@ -84,7 +84,7 @@ export default function BackgroundToolTab({ tab, taskId }: Props) {
   //! Handle cancel
   const handleCancel = async () => {
     try {
-      await toolsCancel(bgId);
+      await toolsCancel(bgId, true);  // true = isBackgroundTool
     } catch (e) {
       console.error('Failed to cancel tool:', e);
     }

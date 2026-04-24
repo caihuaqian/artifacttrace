@@ -335,7 +335,17 @@
     "returnFrom": "来自 {{name}} 的返回",
     "collapse": "收起",
     "expand": "展开",
-    "fromAgent": "来自 {{name}}"
+    "fromAgent": "来自 {{name}}",
+    "cancelTool": "取消当前工具",
+    "cancel": "取消",
+    "cancelling": "取消中...",
+    "toolCancelled": "工具已取消",
+    "toolCancelFailed": "取消工具失败: {{error}}",
+    "backgroundTool": "切换到后台",
+    "background": "后台",
+    "backgrounding": "切换中...",
+    "toolBackgrounded": "已切换到后台: {{bgId}}",
+    "toolBackgroundFailed": "切换后台失败: {{error}}"
   },
   "agentStatus": {
     "working": "工作中...",

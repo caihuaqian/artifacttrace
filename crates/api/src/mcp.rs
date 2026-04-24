@@ -5,7 +5,7 @@
 use actix_web::{post, web, HttpResponse};
 use serde::Serialize;
 use artifacttrace_core::config::McpTransportConfig;
-use artifacttrace_executor::runner::mcp::manager::get_mcp_manager;
+use artifacttrace_executor::mcp::manager::get_mcp_manager;
 use crate::config::get_settings;
 
 // ==================== 响应类型 ====================

@@ -119,14 +119,13 @@ export const createToolOutputSlice: StateCreator<TaskChannelStore, [], [], ToolO
   },
 
   //! Update startTime (UTC timestamp in ms) from tools.list_running API
+  //! This overrides any existing startTime because API returns the real start time
   updateToolOutputStartTime: (taskId, toolCallId, startTime) => {
     set((state) => {
       const taskState = state.taskStates[taskId];
       if (!taskState || !taskState.toolOutputBuffers[toolCallId]) return state;
 
       const buffer = taskState.toolOutputBuffers[toolCallId];
-      //! Only update if buffer startTime is 0 or invalid
-      if (buffer.startTime > 0) return state;
 
       return {
         taskStates: {

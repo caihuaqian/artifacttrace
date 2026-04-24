@@ -26,6 +26,8 @@ pub const MSG_AGENTS_CREATE: &str = "agents.create";
 pub const MSG_AGENTS_UPDATE: &str = "agents.update";
 pub const MSG_AGENTS_DELETE: &str = "agents.delete";
 pub const MSG_AGENTS_HISTORY: &str = "agents.history";
+pub const MSG_AGENTS_SUBSCRIBE: &str = "agents.subscribe";
+pub const MSG_AGENTS_UNSUBSCRIBE: &str = "agents.unsubscribe";
 
 // ============================================================================
 // Settings methods
@@ -42,6 +44,7 @@ pub const MSG_SETTINGS_UPDATE: &str = "settings.update";
 /// Tools related methods
 pub const MSG_TOOLS_LIST: &str = "tools.list";
 pub const MSG_TOOLS_CANCEL: &str = "tools.cancel";
+pub const MSG_TOOLS_SWITCH_ASYNC: &str = "tools.switch_async";
 pub const MSG_TOOLS_STATUS: &str = "tools.status";
 pub const MSG_TOOLS_LIST_RUNNING: &str = "tools.list_running";
 
@@ -56,8 +59,6 @@ pub const MSG_RUNS_START: &str = "runs.start";
 pub const MSG_RUNS_STOP: &str = "runs.stop";
 pub const MSG_RUNS_DELETE: &str = "runs.delete";
 pub const MSG_RUNS_HISTORY: &str = "runs.history";
-pub const MSG_RUNS_SUBSCRIBE: &str = "runs.subscribe";
-pub const MSG_RUNS_UNSUBSCRIBE: &str = "runs.unsubscribe";
 pub const MSG_RUNS_TOKEN_STATS: &str = "runs.token_stats";
 pub const MSG_RUNS_ESTIMATE: &str = "runs.estimate";
 pub const MSG_RUNS_GET_QUEUE: &str = "runs.get_queue";

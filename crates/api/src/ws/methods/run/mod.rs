@@ -7,7 +7,7 @@ mod scheduler;
 pub mod utils;
 
 // Re-export public API
-pub use handlers::{handle_runs, handle_runs_with_sub, init_scheduler, handle_tools_cancel_by_tool_call_id};
+pub use handlers::{handle_runs, handle_runs_with_sub, init_scheduler};
 
 // Re-export unified prompt builders for other modules
 pub use scheduler::{

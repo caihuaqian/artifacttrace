@@ -14,11 +14,9 @@ use crate::run_registry::init_run_registry;
 use crate::ws::methods::init_scheduler;
 use crate::callagent_handler::init_call_agent_handler;
 use crate::history::init_history_manager;
-use artifacttrace_executor::runner::mcp::manager::get_mcp_manager;
-use artifacttrace_executor::runner::{init_background_tool_registry, BackgroundToolEventType};
-use artifacttrace_indexer::Indexer;
-use artifacttrace_core::TraceEvent;
-use artifacttrace_core::{DpmlTail, DpmlHead, DpmlDataRef};
+use artifacttrace_executor::mcp::manager::get_mcp_manager;
+use artifacttrace_executor::{init_tool_context_registry, get_tool_context_registry};
+use artifacttrace_core::{TraceEvent, DpmlTail, DpmlHead, DpmlDataRef};
 
 /// 前端静态文件目录（相对于可执行文件）
 const FRONTEND_DIST: &str = "frontend/dist";
@@ -145,131 +143,29 @@ pub async fn run_server(host: &str, port: u16) -> std::io::Result<()> {
     // Initialize RunRegistry with workspace_root
     init_run_registry(workspace_root.clone());
 
-    // Initialize BackgroundToolRegistry
-    let bg_registry = init_background_tool_registry();
+    // Initialize ToolContextRegistry (max 10 concurrent background tools)
+    init_tool_context_registry(10);
+    tracing::info!("ToolContextRegistry initialized");
 
-    // Set event callback to publish through RunRegistry
-    bg_registry.set_event_callback(Box::new(|event_type, data| {
-        // Get task_id from data
-        let task_id = data.get("task_id").and_then(|v| v.as_str()).unwrap_or("");
+    // Set background_event_callback for trace.background.jsonl
+    let registry = get_tool_context_registry();
+    if let Some(reg) = registry {
+        reg.set_background_event_callback(Box::new(|event: &TraceEvent| {
+            use crate::run_registry::get_run_registry;
 
-        if task_id.is_empty() {
-            return;
-        }
-
-        // Convert to TraceEvent based on event type
-        let trace_event = match event_type {
-            BackgroundToolEventType::Started => {
-                // Create background_tool_started event with tail (arguments)
-                let tool_name = data.get("tool_name").and_then(|v| v.as_str()).unwrap_or("shell");
-                let arguments = data.get("arguments").cloned().unwrap_or(serde_json::json!({}));
-
-                let tail = DpmlTail::tool(tool_name)
-                    .add_config("arguments", arguments);
-
-                TraceEvent::new(artifacttrace_core::TraceEventType::BackgroundToolStarted,
-                    data.get("run_id").and_then(|v| v.as_str()).unwrap_or(""),
-                    data.get("agent_id").and_then(|v| v.as_str()).unwrap_or(""))
-                    .with_task_id(task_id)
-                    .with_background_tool_id(data.get("background_tool_id").and_then(|v| v.as_str()).unwrap_or(""))
-                    .with_tool_call_id(data.get("tool_call_id").and_then(|v| v.as_str()).unwrap_or(""))
-                    .with_tail(tail)
+            // Extract task_id from event for publishing
+            if let Some(task_id) = &event.task_id {
+                let task_id = task_id.clone();
+                let event = event.clone();
+                // Spawn async task to write trace.background.jsonl
+                tokio::spawn(async move {
+                    let run_registry = get_run_registry();
+                    run_registry.publish_to_task(&task_id, &event).await;
+                });
             }
-            BackgroundToolEventType::OutputChunk => {
-                // Convert to tool_output_chunk
-                TraceEvent::tool_output_chunk(
-                    data.get("run_id").and_then(|v| v.as_str()).unwrap_or(""),
-                    data.get("agent_id").and_then(|v| v.as_str()).unwrap_or(""),
-                    task_id,
-                    data.get("background_tool_id").and_then(|v| v.as_str()).unwrap_or(""),
-                    data.get("tool_name").and_then(|v| v.as_str()).unwrap_or("shell"),
-                    data.get("stream").and_then(|v| v.as_str()).unwrap_or("stdout"),
-                    data.get("data").and_then(|v| v.as_str()).unwrap_or(""))
-            }
-            BackgroundToolEventType::Progress => {
-                // Create background_tool_progress event
-                TraceEvent::new(artifacttrace_core::TraceEventType::BackgroundToolProgress,
-                    data.get("run_id").and_then(|v| v.as_str()).unwrap_or(""),
-                    data.get("agent_id").and_then(|v| v.as_str()).unwrap_or(""))
-                    .with_task_id(task_id)
-                    .with_background_tool_id(data.get("background_tool_id").and_then(|v| v.as_str()).unwrap_or(""))
-            }
-            BackgroundToolEventType::Completed => {
-                // Create background_tool_completed event with head (output)
-                let background_tool_id = data.get("background_tool_id").and_then(|v| v.as_str()).unwrap_or("");
-                let duration_ms = data.get("duration_ms").and_then(|v| v.as_u64()).unwrap_or(0);
-                let result = data.get("result").cloned().unwrap_or(serde_json::json!({}));
-
-                // Extract output_buffer from result if available
-                let output_content = result.get("output_buffer")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-
-                let head = DpmlHead::success()
-                    .with_duration(duration_ms)
-                    .add_output(DpmlDataRef::tool_output(background_tool_id)
-                        .with_content(output_content, 64 * 1024));  // 64KB limit
-
-                TraceEvent::new(artifacttrace_core::TraceEventType::BackgroundToolCompleted,
-                    data.get("run_id").and_then(|v| v.as_str()).unwrap_or(""),
-                    data.get("agent_id").and_then(|v| v.as_str()).unwrap_or(""))
-                    .with_task_id(task_id)
-                    .with_background_tool_id(background_tool_id)
-                    .with_head(head)
-            }
-            BackgroundToolEventType::Failed => {
-                // Create background_tool_failed event with head (error + output)
-                let background_tool_id = data.get("background_tool_id").and_then(|v| v.as_str()).unwrap_or("");
-                let duration_ms = data.get("duration_ms").and_then(|v| v.as_u64()).unwrap_or(0);
-                let error = data.get("error").and_then(|v| v.as_str()).unwrap_or("Unknown error");
-                let output_content = data.get("output_buffer")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-
-                let head = DpmlHead::failed(error)
-                    .with_duration(duration_ms)
-                    .add_output(DpmlDataRef::tool_output(background_tool_id)
-                        .with_content(output_content, 64 * 1024));  // 64KB limit
-
-                TraceEvent::new(artifacttrace_core::TraceEventType::BackgroundToolFailed,
-                    data.get("run_id").and_then(|v| v.as_str()).unwrap_or(""),
-                    data.get("agent_id").and_then(|v| v.as_str()).unwrap_or(""))
-                    .with_task_id(task_id)
-                    .with_background_tool_id(background_tool_id)
-                    .with_head(head)
-            }
-            BackgroundToolEventType::Cancelled => {
-                // Create background_tool_cancelled event with head (output)
-                let background_tool_id = data.get("background_tool_id").and_then(|v| v.as_str()).unwrap_or("");
-                let duration_ms = data.get("duration_ms").and_then(|v| v.as_u64()).unwrap_or(0);
-                let output_content = data.get("output_buffer")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-
-                let head = DpmlHead::cancelled()
-                    .with_duration(duration_ms)
-                    .add_output(DpmlDataRef::tool_output(background_tool_id)
-                        .with_content(output_content, 64 * 1024));  // 64KB limit
-
-                TraceEvent::new(artifacttrace_core::TraceEventType::BackgroundToolCancelled,
-                    data.get("run_id").and_then(|v| v.as_str()).unwrap_or(""),
-                    data.get("agent_id").and_then(|v| v.as_str()).unwrap_or(""))
-                    .with_task_id(task_id)
-                    .with_background_tool_id(background_tool_id)
-                    .with_head(head)
-            }
-        };
-
-        // Publish through RunRegistry using tokio::spawn (not block_on)
-        // to avoid "Cannot start a runtime from within a runtime" error
-        let registry = crate::run_registry::get_run_registry();
-        let task_id = task_id.to_string();
-        tokio::spawn(async move {
-            registry.publish_to_task(&task_id, &trace_event).await;
-        });
-    })).await;
-
-    tracing::info!("BackgroundToolRegistry initialized");
+        }));
+        tracing::info!("ToolContextRegistry background_event_callback set");
+    }
 
     // Initialize HistoryManager for context optimization
     init_history_manager(workspace_root.clone());
@@ -280,26 +176,14 @@ pub async fn run_server(host: &str, port: u16) -> std::io::Result<()> {
     // Initialize CallAgent handler for multi-agent scheduling
     init_call_agent_handler();
 
-    // Initialize index by scanning all trace.jsonl files
-    tracing::info!("Initializing index by scanning trace.jsonl files...");
-    match Indexer::new(workspace_root.clone()) {
-        Ok(indexer) => {
-            match indexer.full_index().await {
-                Ok(result) => {
-                    tracing::info!(
-                        "Index initialized: {} runs, {} relations, took {}ms",
-                        result.stats.runs_count,
-                        result.stats.relations_count,
-                        result.duration_ms
-                    );
-                }
-                Err(e) => {
-                    tracing::warn!("Failed to initialize index: {:?}. Token stats may be incomplete.", e);
-                }
-            }
+    // Initialize ArtifactStore (database for relations) - no full scan
+    tracing::info!("Initializing ArtifactStore...");
+    match artifacttrace_indexer::ArtifactStore::get_or_create(&workspace_root) {
+        Ok(_store) => {
+            tracing::info!("ArtifactStore initialized successfully");
         }
         Err(e) => {
-            tracing::warn!("Failed to create indexer: {:?}. Token stats may be incomplete.", e);
+            tracing::warn!("Failed to initialize ArtifactStore: {:?}. Relation queries will fail.", e);
         }
     }
 
