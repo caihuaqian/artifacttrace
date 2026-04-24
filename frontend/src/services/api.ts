@@ -22,7 +22,7 @@ export {
 // Run API
 export {
   runsStart,
-  runsHistory,
+  runsList,
   subscribeRunEvents,
   runsStop,
   runsDelete,
@@ -38,8 +38,8 @@ export {
   type Run,
   type RunStartContext,
   type RunDetail,
-  type RunsHistoryParams,
-  type RunsHistoryResponse,
+  type RunsListParams,
+  type RunsListResponse,
   type TraceEvent,
   type TraceEventType,
   type ToolCallInfo,

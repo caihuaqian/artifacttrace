@@ -18,7 +18,7 @@ import type { Node, Edge } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 
 import type { RunRecord, TraceRelationsResponse } from '../services/api';
-import { traceGetRunRelations, traceGetRelations, runsHistory } from '../services/api';
+import { traceGetRunRelations, traceGetRelations, runsList } from '../services/api';
 import { traceNodeTypes } from './TraceNodeComponents';
 import type { NodeStatus, TraceNodeData } from './TraceNodeComponents';
 import { EDGE_COLORS, ROW_HEIGHT, HISTORY_EDGE_LABEL } from './TraceEdgeStyles';
@@ -271,7 +271,7 @@ export default function BipartiteTraceGraph({ data, onNodeClick }: BipartiteTrac
             status.runRelations ? Promise.resolve(status.runRelations) : traceGetRunRelations(runId),
             status.traceEvents && taskId
               ? Promise.resolve({ runs: [{ id: runId, events: status.traceEvents }] })
-              : taskId ? runsHistory({ task_id: taskId, count: 100 }) : Promise.resolve({ runs: [] })
+              : taskId ? runsList({ task_id: taskId, count: 100 }) : Promise.resolve({ runs: [] })
           ]);
 
           setNodesStatus(prev => {

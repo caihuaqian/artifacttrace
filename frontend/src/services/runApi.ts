@@ -67,24 +67,24 @@ export interface RunDetail {
   events?: TraceEvent[];
 }
 
-export interface RunsHistoryParams {
+export interface RunsListParams {
   task_id?: string;
   agent_id?: string;
   offset?: number;
   count?: number;
 }
 
-export interface RunsHistoryResponse {
+export interface RunsListResponse {
   runs: RunDetail[];
   total: number;
   offset: number;
   count: number;
 }
 
-export async function runsHistory(params: RunsHistoryParams): Promise<RunsHistoryResponse> {
-  const response: WsMessage = await getWsClient().send('runs.history', params);
+export async function runsList(params: RunsListParams): Promise<RunsListResponse> {
+  const response: WsMessage = await getWsClient().send('runs.list', params);
   if (response.payload && typeof response.payload === 'object') {
-    return response.payload as RunsHistoryResponse;
+    return response.payload as RunsListResponse;
   }
   return { runs: [], total: 0, offset: 0, count: 20 };
 }

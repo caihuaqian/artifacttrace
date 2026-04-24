@@ -10,7 +10,7 @@ import { useTaskChannelStore } from '../store/taskChannelStore';
 import type { RunFeedCard } from '../types/runFeed';
 import type { Agent } from '../services/api';
 import type { RunState } from '../store/taskChannelStore';
-import { runsHistory, runsTokenStats } from '../services/api';
+import { runsList, runsTokenStats } from '../services/api';
 import { TargetedInputBox } from './TargetedInputBox';
 import { WorkspaceChatView } from './WorkspaceChatView';
 import { AgentChatPanel } from './AgentChatPanel';
@@ -105,9 +105,9 @@ export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, sel
   useEffect(() => {
     if (taskId && !taskState.historyLoaded && !loadingHistory) {
       setLoadingHistory(true);
-      runsHistory({ task_id: taskId, count: 20 })
+      runsList({ task_id: taskId, count: 20 })
         .then((result) => {
-          console.log('[TaskChannel] runsHistory result:', result);
+          console.log('[TaskChannel] runsList result:', result);
           loadHistoryRuns(taskId, result.runs, agents);
         })
         .catch((e) => {

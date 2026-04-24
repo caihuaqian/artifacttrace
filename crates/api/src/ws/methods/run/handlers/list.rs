@@ -1,4 +1,4 @@
-//! runs.history handler and related utilities.
+//! runs.list handler and related utilities.
 
 use std::path::PathBuf;
 
@@ -7,9 +7,9 @@ use crate::ws::message::*;
 
 use super::super::utils;
 
-/// runs.history - 获取历史 runs 列表
-pub fn handle_runs_history(msg: &ClientMessage) -> ServerMessage {
-    let params: Result<RunsHistoryParams, _> = msg.parse_payload();
+/// runs.list - 获取 runs 列表（带 events 详情）
+pub fn handle_runs_list(msg: &ClientMessage) -> ServerMessage {
+    let params: Result<RunsListParams, _> = msg.parse_payload();
 
     match params {
         Ok(p) => {

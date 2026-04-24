@@ -5,7 +5,7 @@
 
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { runsHistory, runsStart, agentsSubscribe, subscribeRunEvents, runsTokenStats } from '../services/api';
+import { runsList, runsStart, agentsSubscribe, subscribeRunEvents, runsTokenStats } from '../services/api';
 import type { Agent, TraceEvent } from '../services/api';
 import type { WsMessage } from '../services/ws';
 import { MessageList } from './MessageList';
@@ -157,7 +157,7 @@ export function AgentChatPanel({
   // Load all history runs for agent mode
   async function loadAgentModeHistory() {
     try {
-      const result = await runsHistory({ agent_id: agent.id, count: 20 });
+      const result = await runsList({ agent_id: agent.id, count: 20 });
       const allMessages: ChatMessage[] = [];
       let runningRunId: string | null = null;
 
@@ -204,7 +204,7 @@ export function AgentChatPanel({
   // Load history for task mode
   async function loadTaskModeHistory() {
     try {
-      const result = await runsHistory({ task_id: effectiveTaskId, agent_id: agent.id, count: 50 });
+      const result = await runsList({ task_id: effectiveTaskId, agent_id: agent.id, count: 50 });
       loadHistoryRuns(effectiveTaskId, result.runs, [agent]);
       setTaskHistoryLoaded(effectiveTaskId, true);
     } catch (e) {

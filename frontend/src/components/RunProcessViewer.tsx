@@ -6,7 +6,7 @@
 //! 2. 传入单独属性 (向后兼容): <RunProcessViewer runId={...} taskId={...} ... />
 
 import { useEffect, useState } from 'react';
-import { runsHistory } from '../services/api';
+import { runsList } from '../services/api';
 import type { TraceEvent } from '../services/api';
 import type { RunState } from '../store/taskChannelStore';
 import { parseTraceEventsToMessages } from '../utils/traceEventParser';
@@ -171,7 +171,7 @@ export function RunProcessViewer(props: RunProcessViewerProps) {
     if (!taskId || !runId) return;
 
     setLoading(true);
-    runsHistory({ task_id: taskId, count: 100 })
+    runsList({ task_id: taskId, count: 100 })
       .then((result) => {
         const run = result.runs.find(r => r.id === runId);
         if (run) {

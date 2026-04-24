@@ -198,9 +198,9 @@ impl Default for RunsStartParams {
     }
 }
 
-/// runs.history params - get history runs list (detail mode)
+/// runs.list params - get runs list with events (detail mode)
 #[derive(Debug, Clone, Deserialize)]
-pub struct RunsHistoryParams {
+pub struct RunsListParams {
     /// Task ID (with agent_id to identify a set of runs)
     #[serde(default)]
     pub task_id: Option<String>,

@@ -6,7 +6,7 @@ mod get;
 mod start;
 mod stop;
 mod delete;
-mod history;
+mod list;
 mod token_stats;
 mod estimate;
 mod queue;
@@ -17,7 +17,7 @@ pub use get::handle_runs_get;
 pub use start::handle_runs_start;
 pub use stop::handle_runs_stop;
 pub use delete::handle_runs_delete;
-pub use history::handle_runs_history;
+pub use list::handle_runs_list;
 pub use token_stats::handle_runs_token_stats;
 pub use estimate::handle_runs_estimate;
 pub use queue::{handle_runs_get_queue, handle_runs_cancel_queued, handle_runs_clear_queue};
@@ -40,7 +40,7 @@ pub async fn handle_runs(msg: &ClientMessage) -> ServerMessage {
         MSG_RUNS_START => handle_runs_start(msg, None).await,
         MSG_RUNS_STOP => handle_runs_stop(msg).await,
         MSG_RUNS_DELETE => handle_runs_delete(msg).await,
-        MSG_RUNS_HISTORY => handle_runs_history(msg),
+        MSG_RUNS_LIST => handle_runs_list(msg),
         MSG_RUNS_TOKEN_STATS => handle_runs_token_stats(msg),
         MSG_RUNS_ESTIMATE => handle_runs_estimate(msg).await,
         MSG_RUNS_GET_QUEUE => handle_runs_get_queue(msg).await,
@@ -61,7 +61,7 @@ pub async fn handle_runs_with_sub(
         MSG_RUNS_START => handle_runs_start(msg, Some(event_tx)).await,
         MSG_RUNS_STOP => handle_runs_stop(msg).await,
         MSG_RUNS_DELETE => handle_runs_delete(msg).await,
-        MSG_RUNS_HISTORY => handle_runs_history(msg),
+        MSG_RUNS_LIST => handle_runs_list(msg),
         MSG_RUNS_TOKEN_STATS => handle_runs_token_stats(msg),
         MSG_RUNS_ESTIMATE => handle_runs_estimate(msg).await,
         MSG_RUNS_GET_QUEUE => handle_runs_get_queue(msg).await,
