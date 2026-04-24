@@ -24,6 +24,7 @@ export interface HistorySlice {
 //! Create history slice
 export const createHistorySlice: StateCreator<TaskChannelStore, [], [], HistorySlice> = (set) => ({
   loadHistoryRuns: (taskId, runs, agents) => {
+    console.log('[loadHistoryRuns] taskId:', taskId, 'runs count:', runs?.length, 'agents:', agents);
     set((state) => {
       const taskState = state.taskStates[taskId] || { ...DEFAULT_TASK_STATE };
 

@@ -101,9 +101,10 @@ export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, sel
     console.log('[TaskChannel] removeFeedCard done');
   };
 
-  // Load history runs on mount
+  // Load history runs on mount - wait for agents to be loaded first
   useEffect(() => {
-    if (taskId && !taskState.historyLoaded && !loadingHistory) {
+    // Wait for agents to be available before loading history
+    if (taskId && agents && agents.length > 0 && !taskState.historyLoaded && !loadingHistory) {
       setLoadingHistory(true);
       runsList({ task_id: taskId, count: 20 })
         .then((result) => {
@@ -118,7 +119,7 @@ export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, sel
           setLoadingHistory(false);
         });
     }
-  }, [taskId, taskState.historyLoaded, loadingHistory]);
+  }, [taskId, agents, taskState.historyLoaded, loadingHistory]);
 
   // Fetch task-level token stats on mount
   useEffect(() => {

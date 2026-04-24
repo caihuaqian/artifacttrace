@@ -235,7 +235,7 @@ export function RunFeedCardComponent({ card, onClick, onStop, onDelete }: RunFee
           fontSize: 14,
           flexShrink: 0,
         }}>
-          {card.agentAvatar || card.agentName.charAt(0)}
+          {card.agentAvatar || ''}
         </div>
         {/* Agent name */}
         <span style={{

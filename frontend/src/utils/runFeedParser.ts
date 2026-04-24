@@ -124,6 +124,7 @@ export function buildFeedCardFromEvents(
   const firstEvent = events[0];
   const agentId = firstEvent.agent_id || '';
   const agentInfo = agentMap.get(agentId);
+  console.log('[buildFeedCardFromEvents] runId:', runId, 'agent_id:', agentId, 'agentInfo:', agentInfo);
 
   const card: RunFeedCard = {
     runId,
@@ -136,6 +137,7 @@ export function buildFeedCardFromEvents(
     currentStep: 0,
     startedAt: firstEvent.timestamp,
   };
+  console.log('[buildFeedCardFromEvents] card.agentAvatar:', card.agentAvatar);
 
   // 遍历 events 填充信息
   let stepCount = 0;
@@ -305,10 +307,15 @@ export function buildFeedCardsFromHistory(
   runs: Array<{ id: string; events?: TraceEvent[]; status: string }>,
   agents: AgentInfo[]
 ): RunFeedCard[] {
+  console.log('[buildFeedCardsFromHistory] agents:', agents);
+  // Build agent map with both id and name as keys (agent_id could be name or id)
   const agentMap = new Map<string, AgentInfo>();
   for (const agent of agents) {
+    console.log('[buildFeedCardsFromHistory] adding agent to map:', agent.id, agent.name, agent.avatar);
     agentMap.set(agent.id, agent);
+    agentMap.set(agent.name, agent);  // Also allow lookup by name
   }
+  console.log('[buildFeedCardsFromHistory] agentMap keys:', Array.from(agentMap.keys()));
 
   const cards: RunFeedCard[] = [];
   for (const run of runs) {

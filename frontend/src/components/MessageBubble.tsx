@@ -2,6 +2,7 @@
 //!
 //! Layout: User messages on the left, Agent/System messages on the right
 //! Supports tool call rendering with cancel/background buttons
+//! Tool call messages: merged started/completed into single bubble
 
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -20,6 +21,159 @@ export interface ToolCall {
   startedAt?: number;
 }
 
+/// Tool call context for merged tool call messages (started + completed/failed)
+export interface ToolCallContext {
+  /// Tool call ID
+  toolCallId: string;
+  /// Status: running, completed, failed, background
+  status: 'running' | 'completed' | 'failed' | 'background';
+  /// Tool name
+  name: string;
+  /// Tool arguments (formatted for display)
+  args?: string;
+  /// Tool result (completed)
+  result?: string;
+  /// Tool error (failed)
+  error?: string;
+  /// Tool execution duration (ms)
+  duration?: number;
+  /// Tool context ID (for background tools)
+  toolContextId?: string;
+  /// Started timestamp
+  startedAt: number;
+}
+
+/// Maximum characters before showing expand/collapse for tool result
+const MAX_TOOL_RESULT_LENGTH = 500;
+
+/// Tool call content renderer
+function ToolCallContent({
+  toolCallContext,
+  taskId,
+  runId,
+  durationMs,
+  expanded,
+  setExpanded,
+}: {
+  toolCallContext: ToolCallContext;
+  taskId?: string;
+  runId?: string;
+  durationMs: number;
+  expanded: boolean;
+  setExpanded: (v: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const { name, args, status, result, error, toolCallId } = toolCallContext;
+
+  // Status icon
+  const statusIcon = status === 'running'
+    ? <Loader2 size={12} className="animate-spin" style={{ color: 'var(--system-blue)' }} />
+    : status === 'completed'
+      ? <Check size={12} style={{ color: 'var(--system-green)' }} />
+      : status === 'failed'
+        ? <span style={{ color: 'var(--system-red)' }}><X size={12} /></span>
+        : <span style={{ color: 'var(--system-purple)' }}><Download size={12} /></span>;
+
+  // Result/error truncation
+  const resultContent = result || error || '';
+  const isLongResult = resultContent.length > MAX_TOOL_RESULT_LENGTH;
+  const displayResult = expanded || !isLongResult
+    ? resultContent
+    : resultContent.substring(0, MAX_TOOL_RESULT_LENGTH) + '...';
+
+  return (
+    <div style={{
+      display: 'flex',
+      flexDirection: 'column',
+      gap: 'var(--space-2)',
+    }}>
+      {/* Header: 🔧 + tool name + args + status */}
+      <div style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 'var(--space-2)',
+        flexWrap: 'wrap',
+      }}>
+        {/* Tool icon */}
+        <span style={{ fontSize: 12 }}>🔧</span>
+        {/* Status icon */}
+        {statusIcon}
+        {/* Tool name */}
+        <strong style={{ fontSize: 'var(--text-footnote)' }}>{name}</strong>
+        {/* Arguments */}
+        {args && (
+          <span style={{
+            fontSize: 'var(--text-caption1)',
+            color: 'var(--text-secondary)',
+            opacity: 0.8,
+          }}>
+            ({args})
+          </span>
+        )}
+        {/* Duration */}
+        {(status === 'running' || durationMs > 0) && (
+          <span style={{
+            fontSize: 'var(--text-caption2)',
+            color: 'var(--text-tertiary)',
+          }}>
+            {Math.floor(durationMs / 1000)}s
+          </span>
+        )}
+        {/* ToolCallControl for running status */}
+        {status === 'running' && taskId && runId && (
+          <ToolCallControl
+            toolCallId={toolCallId}
+            taskId={taskId}
+            runId={runId}
+            startedAt={toolCallContext.startedAt}
+          />
+        )}
+      </div>
+
+      {/* Result/Error section */}
+      {(result || error) && (
+        <div style={{
+          padding: 'var(--space-2)',
+          background: status === 'failed'
+            ? 'rgba(255,0,0,0.1)'
+            : 'rgba(0,0,0,0.05)',
+          borderRadius: 'var(--radius-sm)',
+          fontSize: 'var(--text-caption1)',
+          maxHeight: expanded ? '300px' : 'none',
+          overflowY: expanded ? 'auto' : 'visible',
+        }}>
+          {status === 'background' && (
+            <div style={{
+              color: 'var(--system-purple)',
+              marginBottom: 'var(--space-1)',
+            }}>
+              {t('runFeed.toolBackgrounded', { bgId: toolCallContext.toolContextId?.slice(0, 8) || '' })}
+            </div>
+          )}
+          {displayResult}
+          {isLongResult && (
+            <button
+              onClick={() => setExpanded(!expanded)}
+              style={{
+                marginTop: 'var(--space-1)',
+                padding: '2px 8px',
+                fontSize: 'var(--text-caption2)',
+                color: 'var(--text-secondary)',
+                background: 'transparent',
+                border: 'none',
+                cursor: 'pointer',
+                textDecoration: 'underline',
+              }}
+            >
+              {expanded ? t('message.collapse') : t('message.expandFull', { count: resultContent.length })}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
@@ -27,8 +181,10 @@ export interface ChatMessage {
   timestamp: number;
   runId?: string;
   toolCalls?: ToolCall[];
-  /// Tool call ID (for system messages about tool execution)
+  /// Tool call ID (for system messages about tool execution - legacy)
   toolCallId?: string;
+  /// Tool call context (for merged tool call messages)
+  toolCallContext?: ToolCallContext;
   /// Agent ID (for assistant messages in workspace view)
   agentId?: string;
   /// Agent name (for assistant messages in workspace view)
@@ -58,6 +214,10 @@ const MAX_PREVIEW_LENGTH = 500;
 
 /// Get display name for message sender
 function getSenderName(message: ChatMessage, t: (key: string) => string): string {
+  // For toolCallContext messages, use agent name
+  if (message.toolCallContext) {
+    return message.agentName || message.agentId || 'Agent';
+  }
   if (message.role === 'user') {
     // If there's a source agent, this message is from another agent
     if (message.sourceAgentName) {
@@ -71,6 +231,18 @@ function getSenderName(message: ChatMessage, t: (key: string) => string): string
 
 /// Get avatar character for message sender
 function getAvatarChar(message: ChatMessage, agents?: { id: string; name: string; avatar?: string }[]): string {
+  // For toolCallContext messages, use agent avatar
+  if (message.toolCallContext) {
+    if (message.agentAvatar) return message.agentAvatar;
+    if (message.agentId || message.agentName) {
+      const agent = agents?.find(
+        a => a.id === message.agentId || a.name === message.agentName
+      );
+      if (agent?.avatar) return agent.avatar;
+    }
+    if (message.agentName) return message.agentName.charAt(0).toUpperCase();
+    return '🤖';
+  }
   if (message.role === 'user') {
     // If there's a source agent, use their avatar
     if (message.sourceAgentAvatar) return message.sourceAgentAvatar;
@@ -100,6 +272,22 @@ function getAvatarChar(message: ChatMessage, agents?: { id: string; name: string
 
 /// Get avatar border color based on agent
 function getAvatarBorderColor(message: ChatMessage): string {
+  // For toolCallContext messages, use agent color
+  if (message.toolCallContext && message.agentId) {
+    const colors = [
+      'var(--system-purple)',
+      'var(--system-orange)',
+      'var(--system-green)',
+      'var(--system-pink)',
+      'var(--system-teal)',
+      'var(--system-blue)',
+    ];
+    let hash = 0;
+    for (let i = 0; i < message.agentId.length; i++) {
+      hash = message.agentId.charCodeAt(i) + ((hash << 5) - hash);
+    }
+    return colors[Math.abs(hash) % colors.length];
+  }
   // For user messages with source agent, use the source agent's color
   if (message.role === 'user' && message.sourceAgentId) {
     const colors = [
@@ -145,8 +333,11 @@ export function MessageBubble({ message, agents, taskId }: MessageBubbleProps) {
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  // Extract tool call info from system message (e.g., "🔧 执行工具: shell(command=xxx)")
-  // Format: "🔧 执行工具: toolName(args)" or "🔧 正在构造 toolName..."
+  // Check if this is a tool call message with toolCallContext
+  const isToolCallMessage = message.toolCallContext !== undefined;
+  const toolCallContext = message.toolCallContext;
+
+  // Legacy: Extract tool call info from system message content
   const isToolMessage = isSystem && message.content.startsWith('🔧');
   const toolCallIdFromMessage = message.toolCallId;
 
@@ -155,7 +346,24 @@ export function MessageBubble({ message, agents, taskId }: MessageBubbleProps) {
   const [backgroundingTools, setBackgroundingTools] = useState<Set<string>>(new Set());
   const [toolDurations, setToolDurations] = useState<Map<string, number>>(new Map());
 
-  // Track running tool durations
+  // Track running tool durations for toolCallContext
+  useEffect(() => {
+    if (!isToolCallMessage || toolCallContext?.status !== 'running') return;
+    if (!toolCallContext.startedAt) return;
+
+    const interval = setInterval(() => {
+      const now = Date.now();
+      setToolDurations(prev => {
+        const next = new Map(prev);
+        next.set(toolCallContext.toolCallId, now - toolCallContext.startedAt);
+        return next;
+      });
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [isToolCallMessage, toolCallContext?.status, toolCallContext?.startedAt, toolCallContext?.toolCallId]);
+
+  // Track running tool durations for legacy toolCalls
   useEffect(() => {
     const runningTools = message.toolCalls?.filter(tc => tc.status === 'running') || [];
     if (runningTools.length === 0) return;
@@ -174,13 +382,22 @@ export function MessageBubble({ message, agents, taskId }: MessageBubbleProps) {
     return () => clearInterval(interval);
   }, [message.toolCalls]);
 
-  const isLongContent = message.content.length > MAX_PREVIEW_LENGTH;
+  // For toolCallContext messages, compute display content from context
+  const effectiveContent = isToolCallMessage
+    ? ''  // Will render from toolCallContext separately
+    : message.content;
+
+  const isLongContent = effectiveContent.length > MAX_PREVIEW_LENGTH;
   const displayContent = expanded || !isLongContent
-    ? message.content
-    : message.content.substring(0, MAX_PREVIEW_LENGTH) + '...';
+    ? effectiveContent
+    : effectiveContent.substring(0, MAX_PREVIEW_LENGTH) + '...';
 
   const handleCopy = () => {
-    navigator.clipboard.writeText(message.content);
+    // For toolCallContext, copy the result or args
+    const copyContent = isToolCallMessage
+      ? (toolCallContext?.result || toolCallContext?.error || `${toolCallContext?.name}(${toolCallContext?.args || ''})`)
+      : message.content;
+    navigator.clipboard.writeText(copyContent);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -286,9 +503,21 @@ export function MessageBubble({ message, agents, taskId }: MessageBubbleProps) {
           maxHeight: expanded ? '400px' : 'none',
           overflowY: expanded ? 'auto' : 'visible',
         }}>
-          {displayContent}
-          {/* Tool call control - show for running tool messages */}
-          {isToolMessage && message.runId && taskId && toolCallIdFromMessage && (
+          {/* Tool call context rendering */}
+          {isToolCallMessage && toolCallContext && (
+            <ToolCallContent
+              toolCallContext={toolCallContext}
+              taskId={taskId}
+              runId={message.runId}
+              durationMs={toolDurations.get(toolCallContext.toolCallId) || toolCallContext.duration || 0}
+              expanded={expanded}
+              setExpanded={setExpanded}
+            />
+          )}
+          {/* Legacy: regular content */}
+          {!isToolCallMessage && displayContent}
+          {/* Legacy: Tool call control for old-style tool messages */}
+          {!isToolCallMessage && isToolMessage && message.runId && taskId && toolCallIdFromMessage && (
             <ToolCallControl
               toolCallId={toolCallIdFromMessage || ''}
               taskId={taskId}

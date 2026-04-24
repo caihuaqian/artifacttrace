@@ -169,52 +169,160 @@ export function parseTraceEventsToMessages(
               .map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`)
               .join(', ')
           : '';
+
+        // 使用 toolCallId 作为消息 ID，方便后续 completed/failed 更新
+        const toolMessageId = `tool-${toolCallId}`;
+
+        // 检查是否已存在相同 ID 的消息（避免重复）
+        if (messages.some(m => m.id === toolMessageId)) {
+          break;
+        }
+
+        // 从 event.agent_id 获取对应的 agent 信息
+        const eventAgentInfo = event.agent_id ? agentMap.get(event.agent_id) : agentInfo;
+
         messages.push({
-          id: `${msgId}-tool-start`,
+          id: toolMessageId,
           role: 'system',
-          content: `🔧 ${toolName}${argsDisplay ? `(${argsDisplay})` : ''}`,
+          content: '',  // 不使用 content，使用 toolCallContext
           timestamp: event.timestamp,
           runId: event.run_id,
-          toolCallId,  // Store tool_call_id for control lookup
+          agentId: eventAgentInfo?.id || event.agent_id,
+          agentName: eventAgentInfo?.name || event.agent_id,
+          agentAvatar: eventAgentInfo?.avatar,
+          toolCallContext: {
+            toolCallId,
+            status: 'running',
+            name: toolName,
+            args: argsDisplay,
+            startedAt: event.timestamp,
+          },
         });
         break;
       }
 
       case 'tool_call_completed': {
-        const toolName = event.tail?.algorithm?.algo_id || 'tool';
-        // Try to get result from head.outputs
+        const toolCallId = event.tool_call_id || '';
+        const toolMessageId = `tool-${toolCallId}`;
+
+        // 查找已有的 started 消息并更新
+        const existingIdx = messages.findIndex(m => m.id === toolMessageId);
         const outputs = event.head?.outputs;
         let result = '';
+        let status: 'completed' | 'background' = 'completed';
+        let toolContextId: string | undefined;
+
         if (outputs && Array.isArray(outputs)) {
-          const toolOutput = outputs.find((out) => out.data_type === 'tool_output');
+          const toolOutput = outputs.find((out: any) => out.data_type === 'tool_output');
           if (toolOutput?.content) {
-            result = toolOutput.content;
+            try {
+              const parsed = JSON.parse(toolOutput.content);
+              if (parsed.status === 'switched_to_background') {
+                status = 'background';
+                toolContextId = parsed.tool_context_id;
+                result = parsed.message || '已切换到后台运行';
+              } else {
+                result = toolOutput.content;
+              }
+            } catch {
+              result = toolOutput.content;
+            }
           }
         }
-        // Fallback to content field
         if (!result && event.content) {
           result = event.content;
         }
-        messages.push({
-          id: `${msgId}-tool-end`,
-          role: 'system',
-          content: `✓ ${toolName}: ${result}`,
-          timestamp: event.timestamp,
-          runId: event.run_id,
-        });
+
+        if (existingIdx >= 0) {
+          const existing = messages[existingIdx];
+          const duration = existing.toolCallContext
+            ? event.timestamp - existing.toolCallContext.startedAt
+            : event.head?.duration_ms || 0;
+
+          messages[existingIdx] = {
+            ...existing,
+            toolCallContext: {
+              ...existing.toolCallContext!,
+              status,
+              result,
+              duration,
+              toolContextId,
+            },
+          };
+        } else {
+          // 没找到 started 消息，创建新的
+          const toolName = event.tail?.algorithm?.algo_id || 'tool';
+          // 从 event.agent_id 获取对应的 agent 信息
+          const eventAgentInfo = event.agent_id ? agentMap.get(event.agent_id) : agentInfo;
+          messages.push({
+            id: toolMessageId,
+            role: 'system',
+            content: '',
+            timestamp: event.timestamp,
+            runId: event.run_id,
+            agentId: eventAgentInfo?.id || event.agent_id,
+            agentName: eventAgentInfo?.name || event.agent_id,
+            agentAvatar: eventAgentInfo?.avatar,
+            toolCallContext: {
+              toolCallId,
+              status,
+              name: toolName,
+              result,
+              startedAt: event.timestamp,
+              duration: event.head?.duration_ms || 0,
+              toolContextId,
+            },
+          });
+        }
         break;
       }
 
       case 'tool_call_failed': {
-        const toolName = event.tail?.algorithm?.algo_id || 'tool';
+        const toolCallId = event.tool_call_id || '';
+        const toolMessageId = `tool-${toolCallId}`;
         const error = event.head?.error || '未知错误';
-        messages.push({
-          id: `${msgId}-tool-err`,
-          role: 'system',
-          content: `✗ ${toolName} 失败: ${error}`,
-          timestamp: event.timestamp,
-          runId: event.run_id,
-        });
+
+        // 查找已有的 started 消息并更新
+        const existingIdx = messages.findIndex(m => m.id === toolMessageId);
+
+        if (existingIdx >= 0) {
+          const existing = messages[existingIdx];
+          const duration = existing.toolCallContext
+            ? event.timestamp - existing.toolCallContext.startedAt
+            : event.head?.duration_ms || 0;
+
+          messages[existingIdx] = {
+            ...existing,
+            toolCallContext: {
+              ...existing.toolCallContext!,
+              status: 'failed',
+              error,
+              duration,
+            },
+          };
+        } else {
+          // 没找到 started 消息，创建新的
+          const toolName = event.tail?.algorithm?.algo_id || 'tool';
+          // 从 event.agent_id 获取对应的 agent 信息
+          const eventAgentInfo = event.agent_id ? agentMap.get(event.agent_id) : agentInfo;
+          messages.push({
+            id: toolMessageId,
+            role: 'system',
+            content: '',
+            timestamp: event.timestamp,
+            runId: event.run_id,
+            agentId: eventAgentInfo?.id || event.agent_id,
+            agentName: eventAgentInfo?.name || event.agent_id,
+            agentAvatar: eventAgentInfo?.avatar,
+            toolCallContext: {
+              toolCallId,
+              status: 'failed',
+              name: toolName,
+              error,
+              startedAt: event.timestamp,
+            },
+          });
+        }
         break;
       }
 
@@ -489,25 +597,36 @@ export function handleRealtimeTraceEvent(
             .map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`)
             .join(', ')
         : '';
+
+      // 使用 toolCallId 作为消息 ID，方便后续 completed/failed 更新
+      const toolMessageId = `tool-${toolCallId}`;
       const placeholderId = `stream-${event.run_id}`;
       const placeholderIdx = messages.findIndex(m => m.id === placeholderId);
 
       // 占位符内容列表
       const placeholderTexts = ['...', '正在处理...', '正在思考...'];
 
+      const toolMessage: ChatMessage = {
+        id: toolMessageId,
+        role: 'system',
+        content: '',  // 不使用 content，使用 toolCallContext
+        timestamp: event.timestamp,
+        runId: event.run_id,
+        agentId: agentInfo?.id || event.agent_id,
+        agentName: agentInfo?.name || event.agent_id,
+        agentAvatar: agentInfo?.avatar,
+        toolCallContext: {
+          toolCallId,
+          status: 'running',
+          name: toolName,
+          args: argsDisplay,
+          startedAt: event.timestamp,
+        },
+      };
+
       if (placeholderIdx >= 0) {
         // Found placeholder - insert tool message before it
         const placeholder = messages[placeholderIdx];
-        const toolMessage: ChatMessage = {
-          id: `tool-${Date.now()}`,
-          role: 'system',
-          content: `🔧 执行工具: ${toolName}${argsDisplay ? `(${argsDisplay})` : ''}`,
-          timestamp: event.timestamp,
-          runId: event.run_id,
-          toolCallId,  // Store tool_call_id for control lookup
-        };
-
-        // If placeholder has content (besides placeholder texts), convert it to a regular message
         const placeholderContent = placeholder.content || '';
         const isPlaceholder = placeholderTexts.includes(placeholderContent);
 
@@ -532,26 +651,86 @@ export function handleRealtimeTraceEvent(
       }
 
       // No placeholder found, just append
-      return [
-        ...messages,
-        {
-          id: `tool-${Date.now()}`,
-          role: 'system' as const,
-          content: `🔧 执行工具: ${toolName}${argsDisplay ? `(${argsDisplay})` : ''}`,
-          timestamp: event.timestamp,
-          runId: event.run_id,
-        },
-      ];
+      return [...messages, toolMessage];
     }
 
     case 'tool_call_completed': {
+      const toolCallId = event.tool_call_id || '';
+      const toolMessageId = `tool-${toolCallId}`;
+
+      // 查找已有的 started 消息并更新
+      const existingIdx = messages.findIndex(m => m.id === toolMessageId);
+      if (existingIdx >= 0) {
+        const existing = messages[existingIdx];
+        const outputs = event.head?.outputs;
+        let result = '';
+        let status: 'completed' | 'background' = 'completed';
+        let toolContextId: string | undefined;
+
+        if (outputs && Array.isArray(outputs)) {
+          // 优先找 tool_output
+          const toolOutput = outputs.find((out: any) => out.data_type === 'tool_output');
+          if (toolOutput?.content) {
+            // 尝试解析 JSON，检查是否是 background 状态
+            try {
+              const parsed = JSON.parse(toolOutput.content);
+              if (parsed.status === 'switched_to_background') {
+                status = 'background';
+                toolContextId = parsed.tool_context_id;
+                result = parsed.message || '已切换到后台运行';
+              } else {
+                result = toolOutput.content;
+              }
+            } catch {
+              // 不是 JSON，直接使用 content
+              result = toolOutput.content;
+            }
+          }
+        }
+        if (!result && event.content) {
+          result = event.content;
+        }
+
+        const duration = existing.toolCallContext
+          ? event.timestamp - existing.toolCallContext.startedAt
+          : event.head?.duration_ms || 0;
+
+        const updated = [...messages];
+        updated[existingIdx] = {
+          ...existing,
+          toolCallContext: {
+            ...existing.toolCallContext!,
+            status,
+            result,
+            duration,
+            toolContextId,
+          },
+        };
+        return updated;
+      }
+
+      // 没找到 started 消息（兼容旧数据），创建新的 completed 消息
       const toolName = event.tail?.algorithm?.algo_id || 'tool';
       const outputs = event.head?.outputs;
       let result = '';
+      let status: 'completed' | 'background' = 'completed';
+      let toolContextId: string | undefined;
+
       if (outputs && Array.isArray(outputs)) {
-        const toolOutput = outputs.find((out) => out.data_type === 'tool_output');
+        const toolOutput = outputs.find((out: any) => out.data_type === 'tool_output');
         if (toolOutput?.content) {
-          result = toolOutput.content;
+          try {
+            const parsed = JSON.parse(toolOutput.content);
+            if (parsed.status === 'switched_to_background') {
+              status = 'background';
+              toolContextId = parsed.tool_context_id;
+              result = parsed.message || '已切换到后台运行';
+            } else {
+              result = toolOutput.content;
+            }
+          } catch {
+            result = toolOutput.content;
+          }
         }
       }
       if (!result && event.content) {
@@ -562,15 +741,26 @@ export function handleRealtimeTraceEvent(
       const placeholderIdx = messages.findIndex(m => m.id === placeholderId);
 
       const resultMessage: ChatMessage = {
-        id: `tool-result-${Date.now()}`,
+        id: `tool-${toolCallId}`,
         role: 'system',
-        content: `✓ ${toolName}: ${result}`,
+        content: '',
         timestamp: event.timestamp,
         runId: event.run_id,
+        agentId: agentInfo?.id || event.agent_id,
+        agentName: agentInfo?.name || event.agent_id,
+        agentAvatar: agentInfo?.avatar,
+        toolCallContext: {
+          toolCallId,
+          status,
+          name: toolName,
+          result,
+          startedAt: event.timestamp,
+          duration: event.head?.duration_ms || 0,
+          toolContextId,
+        },
       };
 
       if (placeholderIdx >= 0) {
-        // Insert result before placeholder
         const updated = [...messages];
         updated.splice(placeholderIdx, 0, resultMessage);
         return updated;
@@ -580,22 +770,55 @@ export function handleRealtimeTraceEvent(
     }
 
     case 'tool_call_failed': {
-      const toolName = event.tail?.algorithm?.algo_id || 'tool';
+      const toolCallId = event.tool_call_id || '';
+      const toolMessageId = `tool-${toolCallId}`;
       const error = event.head?.error || '未知错误';
 
+      // 查找已有的 started 消息并更新
+      const existingIdx = messages.findIndex(m => m.id === toolMessageId);
+      if (existingIdx >= 0) {
+        const existing = messages[existingIdx];
+        const duration = existing.toolCallContext
+          ? event.timestamp - existing.toolCallContext.startedAt
+          : 0;
+
+        const updated = [...messages];
+        updated[existingIdx] = {
+          ...existing,
+          toolCallContext: {
+            ...existing.toolCallContext!,
+            status: 'failed',
+            error,
+            duration,
+          },
+        };
+        return updated;
+      }
+
+      // 没找到 started 消息（兼容旧数据），创建新的 failed 消息
+      const toolName = event.tail?.algorithm?.algo_id || 'tool';
       const placeholderId = `stream-${event.run_id}`;
       const placeholderIdx = messages.findIndex(m => m.id === placeholderId);
 
       const errorMessage: ChatMessage = {
-        id: `tool-error-${Date.now()}`,
+        id: `tool-${toolCallId}`,
         role: 'system',
-        content: `✗ ${toolName} 失败: ${error}`,
+        content: '',
         timestamp: event.timestamp,
         runId: event.run_id,
+        agentId: agentInfo?.id || event.agent_id,
+        agentName: agentInfo?.name || event.agent_id,
+        agentAvatar: agentInfo?.avatar,
+        toolCallContext: {
+          toolCallId,
+          status: 'failed',
+          name: toolName,
+          error,
+          startedAt: event.timestamp,
+        },
       };
 
       if (placeholderIdx >= 0) {
-        // Insert error before placeholder
         const updated = [...messages];
         updated.splice(placeholderIdx, 0, errorMessage);
         return updated;

@@ -116,16 +116,26 @@ export const createFeedSlice: StateCreator<TaskChannelStore, [], [], FeedSlice> 
 
   handleFeedCardEvent: (taskId, event, agents) => {
     const runId = event.run_id;
-    const agentMap = new Map(agents.map(a => [a.id, a]));
+    // Build agent map with both id and name as keys (agent_id could be name or id)
+    const agentMap = new Map<string, { id: string; name: string; avatar?: string }>();
+    for (const a of agents) {
+      agentMap.set(a.id, a);
+      agentMap.set(a.name, a);  // Also allow lookup by name
+    }
+
+    console.log('[handleFeedCardEvent] agents:', agents);
+    console.log('[handleFeedCardEvent] agentMap keys:', Array.from(agentMap.keys()));
+    console.log('[handleFeedCardEvent] event.agent_id:', event.agent_id);
 
     switch (event.event_type) {
       case 'run_started': {
         // Create new feed card
         const agentId = event.agent_id || '';
         const agent = agentMap.get(agentId);
+        console.log('[handleFeedCardEvent] run_started - agentId:', agentId, 'agent:', agent);
         const card: RunFeedCard = {
           runId,
-          agentId,
+          agentId: agent?.id || agentId,
           agentName: agent?.name || agentId,
           agentAvatar: agent?.avatar,
           status: 'running',
@@ -134,6 +144,7 @@ export const createFeedSlice: StateCreator<TaskChannelStore, [], [], FeedSlice> 
           currentStep: 0,
           startedAt: event.timestamp,
         };
+        console.log('[handleFeedCardEvent] run_started - card.agentAvatar:', card.agentAvatar);
         get().addFeedCard(taskId, card);
         break;
       }
