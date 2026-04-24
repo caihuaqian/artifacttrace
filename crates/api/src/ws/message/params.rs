@@ -92,13 +92,6 @@ fn default_history_limit() -> usize { 20 }
 // Run request params
 // ============================================================================
 
-/// runs.list params
-#[derive(Debug, Clone, Deserialize)]
-pub struct RunsListParams {
-    #[serde(default)]
-    pub task_id: Option<String>,
-}
-
 /// runs.get params
 #[derive(Debug, Clone, Deserialize)]
 pub struct RunsGetParams {

@@ -2,7 +2,6 @@
 //!
 //! Dispatches runs.xxx methods to appropriate handlers.
 
-mod list;
 mod get;
 mod start;
 mod stop;
@@ -14,7 +13,6 @@ mod queue;
 mod utils;
 
 // Re-export handlers
-pub use list::handle_runs_list;
 pub use get::handle_runs_get;
 pub use start::handle_runs_start;
 pub use stop::handle_runs_stop;
@@ -38,7 +36,6 @@ pub fn init_scheduler(workspace_root: PathBuf) {
 /// 处理 runs.xxx 方法（无订阅）
 pub async fn handle_runs(msg: &ClientMessage) -> ServerMessage {
     match msg.msg_type.as_str() {
-        MSG_RUNS_LIST => handle_runs_list(msg),
         MSG_RUNS_GET => handle_runs_get(msg),
         MSG_RUNS_START => handle_runs_start(msg, None).await,
         MSG_RUNS_STOP => handle_runs_stop(msg).await,
@@ -60,7 +57,6 @@ pub async fn handle_runs_with_sub(
     _subscription_tracker: &crate::ws::handler::SubscriptionTracker,
 ) -> ServerMessage {
     match msg.msg_type.as_str() {
-        MSG_RUNS_LIST => handle_runs_list(msg),
         MSG_RUNS_GET => handle_runs_get(msg),
         MSG_RUNS_START => handle_runs_start(msg, Some(event_tx)).await,
         MSG_RUNS_STOP => handle_runs_stop(msg).await,

@@ -21,7 +21,6 @@ export {
 
 // Run API
 export {
-  runsList,
   runsStart,
   runsHistory,
   subscribeRunEvents,

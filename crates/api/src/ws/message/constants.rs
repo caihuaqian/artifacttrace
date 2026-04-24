@@ -53,7 +53,6 @@ pub const MSG_TOOLS_LIST_RUNNING: &str = "tools.list_running";
 // ============================================================================
 
 /// Run related methods
-pub const MSG_RUNS_LIST: &str = "runs.list";
 pub const MSG_RUNS_GET: &str = "runs.get";
 pub const MSG_RUNS_START: &str = "runs.start";
 pub const MSG_RUNS_STOP: &str = "runs.stop";

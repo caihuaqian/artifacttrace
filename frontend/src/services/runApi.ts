@@ -42,16 +42,6 @@ export interface RunStartContext {
   };
 }
 
-export async function runsList(taskId?: string): Promise<Run[]> {
-  const payload = taskId ? { task_id: taskId } : {};
-  const response: WsMessage = await getWsClient().send('runs.list', payload);
-  if (response.payload && typeof response.payload === 'object') {
-    const p = response.payload as { runs: Run[] };
-    return p.runs || [];
-  }
-  return [];
-}
-
 export async function runsStart(params: {
   run_id?: string;
   task_id?: string;
