@@ -342,6 +342,8 @@
     "toolCancelled": "工具已取消",
     "toolCancelFailed": "取消工具失败: {{error}}",
     "backgroundTool": "切换到后台",
+    "openTerminal": "打开终端",
+    "terminal": "终端",
     "background": "后台",
     "backgrounding": "切换中...",
     "toolBackgrounded": "已切换到后台: {{bgId}}",

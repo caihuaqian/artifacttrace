@@ -107,7 +107,9 @@ pub fn create_app(frontend_path: Option<PathBuf>) -> App<impl actix_web::dev::Se
         // Templates API - 模板列表
         .route("/api/templates", web::get().to(crate::http::list_templates))
         // WebSocket 入口
-        .route("/ws", actix_web::web::get().to(ws::ws_index));
+        .route("/ws", actix_web::web::get().to(ws::ws_index))
+        // Terminal WebSocket 入口 (PTY streaming)
+        .route("/ws/terminal/{tool_context_id}", actix_web::web::get().to(ws::terminal_ws_index));
 
     tracing::info!("Chrome and MCP API services registered");
 
@@ -241,6 +243,14 @@ pub async fn run_server(host: &str, port: u16) -> std::io::Result<()> {
     let ctrl_c = async {
         tokio::signal::ctrl_c().await.expect("Failed to install Ctrl+C handler");
         tracing::info!("Received Ctrl+C signal, shutting down gracefully...");
+
+        // First: shutdown all PTY processes
+        if let Some(reg) = get_tool_context_registry() {
+            reg.shutdown_all();
+        }
+
+        // Then: stop HTTP server
+        handle.stop(true).await;
     };
 
     // macOS/Linux 监听 SIGTERM
@@ -251,6 +261,14 @@ pub async fn run_server(host: &str, port: u16) -> std::io::Result<()> {
             .recv()
             .await;
         tracing::info!("Received SIGTERM signal, shutting down gracefully...");
+
+        // First: shutdown all PTY processes
+        if let Some(reg) = get_tool_context_registry() {
+            reg.shutdown_all();
+        }
+
+        // Then: stop HTTP server
+        handle.stop(true).await;
     };
 
     #[cfg(not(unix))]

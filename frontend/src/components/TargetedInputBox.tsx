@@ -110,6 +110,7 @@ export function TargetedInputBox({
   const [tokenEstimate, setTokenEstimate] = useState<TokenEstimate | null>(null);
   const [isEstimating, setIsEstimating] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [textareaRows, setTextareaRows] = useState(1);  // Fixed rows, updated via useEffect
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const highlightItemRef = useRef<HTMLButtonElement>(null);
 
@@ -138,12 +139,24 @@ export function TargetedInputBox({
     a.id.toLowerCase().includes(mentionFilter.toLowerCase())
   );
 
-  // Reset highlight when filtered list changes
+  // Track previous filtered length for highlight reset
   const prevFilteredLengthRef = useRef(filteredAgents.length);
-  if (filteredAgents.length !== prevFilteredLengthRef.current) {
-    prevFilteredLengthRef.current = filteredAgents.length;
-    setMentionHighlightIndex(0);
-  }
+
+  // Update textarea rows via useEffect (not during render)
+  useEffect(() => {
+    const newRows = Math.min(5, Math.max(1, inputText.split('\n').length));
+    if (newRows !== textareaRows) {
+      setTextareaRows(newRows);
+    }
+  }, [inputText, textareaRows]);
+
+  // Update mention highlight index via useEffect (not during render)
+  useEffect(() => {
+    if (filteredAgents.length !== prevFilteredLengthRef.current) {
+      prevFilteredLengthRef.current = filteredAgents.length;
+      setMentionHighlightIndex(0);
+    }
+  }, [filteredAgents.length]);
 
   // Get stored default agent ID
   const storedDefaultAgentId = useDefaultAgentStore((state) => state.defaultAgentId);
@@ -647,7 +660,7 @@ export function TargetedInputBox({
           }}
           placeholder={placeholderText}
           className="focus-ring"
-          rows={Math.min(5, Math.max(1, inputText.split('\n').length))}
+          rows={textareaRows}
           style={{
             flex: 1,
             padding: 'var(--space-2) var(--space-3)',

@@ -163,6 +163,7 @@ export function parseTraceEventsToMessages(
         const toolName = event.tail?.algorithm?.algo_id || 'tool';
         const args = event.tail?.configuration?.arguments || {};
         const toolCallId = event.tool_call_id || '';
+        const toolContextId = event.tool_context_id || '';  // Get tool_context_id from event
         // 格式化参数显示
         const argsDisplay = Object.keys(args).length > 0
           ? Object.entries(args)
@@ -196,6 +197,7 @@ export function parseTraceEventsToMessages(
             name: toolName,
             args: argsDisplay,
             startedAt: event.timestamp,
+            toolContextId,  // Include tool_context_id for Terminal button
           },
         });
         break;
@@ -591,6 +593,7 @@ export function handleRealtimeTraceEvent(
       const toolName = event.tail?.algorithm?.algo_id || 'tool';
       const args = event.tail?.configuration?.arguments || {};
       const toolCallId = event.tool_call_id || '';
+      const toolContextId = event.tool_context_id || '';  // Get tool_context_id from event
       // 格式化参数显示
       const argsDisplay = Object.keys(args).length > 0
         ? Object.entries(args)
@@ -621,6 +624,7 @@ export function handleRealtimeTraceEvent(
           name: toolName,
           args: argsDisplay,
           startedAt: event.timestamp,
+          toolContextId,  // Include tool_context_id for Terminal button
         },
       };
 

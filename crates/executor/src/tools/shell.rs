@@ -1,18 +1,105 @@
-//! Shell command execution tool.
+//! Shell command execution tool with PTY support.
+//!
+//! Uses portable-pty for cross-platform pseudo terminal support:
+//! - Unix: PTY/PTY multiplexer
+//! - Windows: ConPTY
+//!
+//! Benefits:
+//! - Supports interactive commands (vim, python REPL, gdb)
+//! - Preserves ANSI escape codes (colors, progress bars)
+//! - Real-time output streaming to WebSocket/web terminal
+//! - Supports stdin input and terminal resize
 
 use std::time::Instant;
 use std::sync::Arc;
+use std::io::{Read, Write};
 
 use async_trait::async_trait;
-use tokio::io::{AsyncBufReadExt, BufReader as AsyncBufReader};
+use portable_pty::{PtySize, CommandBuilder, native_pty_system, Child, ExitStatus};
 
 use crate::tool::{Tool, ToolError, ToolOutput, require_str, optional_str};
 use crate::tool_context::ToolContext;
 use crate::tool_context_registry::get_tool_context_registry;
 
+/// Maximum output buffer size (64KB total)
 const MAX_OUTPUT_SIZE: usize = 64 * 1024;
+/// History buffer size: first 32KB + latest 32KB (for WebSocket reconnect)
+const HISTORY_HEAD_SIZE: usize = 32 * 1024;
+const HISTORY_TAIL_SIZE: usize = 32 * 1024;
+/// Maximum background timeout (24 hours)
 const MAX_BACKGROUND_TIMEOUT_SECS: u64 = 24 * 3600;
+/// Default foreground timeout (60 seconds)
 const DEFAULT_FOREGROUND_TIMEOUT_SECS: u64 = 60;
+
+/// History buffer for PTY output (head + tail)
+/// Used when WebSocket reconnects to restore terminal state
+pub struct PtyHistoryBuffer {
+    /// First 32KB of output (terminal initialization, early output)
+    head: Vec<u8>,
+    /// Latest 32KB of output (current state)
+    tail: Vec<u8>,
+    /// Total bytes seen (for knowing if output fits in buffer)
+    total_seen: usize,
+}
+
+impl PtyHistoryBuffer {
+    pub fn new() -> Self {
+        Self {
+            head: Vec::with_capacity(HISTORY_HEAD_SIZE),
+            tail: Vec::with_capacity(HISTORY_TAIL_SIZE),
+            total_seen: 0,
+        }
+    }
+
+    /// Add output data to buffer
+    pub fn append(&mut self, data: &[u8]) {
+        self.total_seen += data.len();
+
+        // Fill head buffer first (up to 32KB)
+        if self.head.len() < HISTORY_HEAD_SIZE {
+            let remaining_head = HISTORY_HEAD_SIZE - self.head.len();
+            let to_add = data.len().min(remaining_head);
+            self.head.extend_from_slice(&data[..to_add]);
+        }
+
+        // Always update tail buffer (latest 32KB)
+        // If data fits entirely, append
+        // If data exceeds tail capacity, keep only latest tail_size
+        if data.len() <= HISTORY_TAIL_SIZE {
+            self.tail.extend_from_slice(data);
+            // Trim to tail_size if exceeded
+            if self.tail.len() > HISTORY_TAIL_SIZE {
+                let excess = self.tail.len() - HISTORY_TAIL_SIZE;
+                self.tail.drain(0..excess);
+            }
+        } else {
+            // Data larger than tail buffer - keep only latest portion
+            let start = data.len() - HISTORY_TAIL_SIZE;
+            self.tail.clear();
+            self.tail.extend_from_slice(&data[start..]);
+        }
+    }
+
+    /// Get combined history for WebSocket reconnect
+    /// Returns head + tail (may overlap if total < 64KB)
+    pub fn get_history(&self) -> Vec<u8> {
+        // If total seen fits in buffer, return all we have
+        if self.total_seen <= MAX_OUTPUT_SIZE {
+            // head contains everything (or everything fits in head+tail)
+            return self.head.clone();
+        }
+
+        // Otherwise, return head + tail
+        let mut result = self.head.clone();
+        result.extend_from_slice(&self.tail);
+        result
+    }
+
+    /// Get total bytes seen
+    pub fn total_seen(&self) -> usize {
+        self.total_seen
+    }
+}
 
 pub struct ShellTool;
 
@@ -22,6 +109,19 @@ impl ShellTool {
     fn is_background_command(command: &str) -> bool {
         let trimmed = command.trim();
         trimmed.ends_with('&') && !trimmed.ends_with("&&")
+    }
+
+    /// 去掉命令末尾的 &（用于后台执行）
+    /// PTY 需要进程在前台运行才能追踪 stdout/stderr
+    fn strip_background_marker(command: &str) -> &str {
+        let trimmed = command.trim();
+        if trimmed.ends_with('&') && !trimmed.ends_with("&&") {
+            // 去掉末尾的 &，保留前面的内容
+            let without_marker = trimmed.trim_end_matches('&').trim_end();
+            without_marker
+        } else {
+            command
+        }
     }
 }
 
@@ -34,7 +134,7 @@ impl Tool for ShellTool {
     fn name(&self) -> &str { "shell" }
 
     fn description(&self) -> &str {
-        "Execute a shell command. Long-running commands are supported. If a command should keep running (for example `tail -f`, `pnpm run dev`, servers, watchers, or training jobs), it can be run as a managed background tool by adding `&` at the end, or by moving the running tool execution to background from the UI. Background tools do not block the agent loop, and their output continues to be captured by the framework. Do not avoid commands like `tail -f` or `pnpm run dev` just because they are long-running."
+        "Execute a shell command in a PTY (pseudo terminal). Supports interactive commands like vim, python REPL, and gdb. Preserves terminal colors and formatting. Long-running commands can be run as background tools by adding `&` at the end, or by moving to background from UI."
     }
 
     fn parameters_schema(&self) -> serde_json::Value {
@@ -96,7 +196,7 @@ impl Tool for ShellTool {
     }
 
     async fn execute(&self, params: serde_json::Value, ctx: Arc<ToolContext>) {
-        tracing::info!("ShellTool.execute() called");
+        tracing::info!("ShellTool (PTY).execute() called");
         let start = Instant::now();
 
         let command = match require_str(&params, "command") {
@@ -128,307 +228,369 @@ impl Tool for ShellTool {
 
         tracing::info!("ShellTool: working_dir={}, is_background={}", working_dir.display(), is_background);
 
-        if is_background {
-            tracing::info!("ShellTool: executing as background");
-            self.execute_background(command, &working_dir, timeout_secs, ctx, start).await;
-        } else {
-            tracing::info!("ShellTool: executing as foreground");
-            self.execute_foreground(command, &working_dir, timeout_secs, ctx, start).await;
-        }
+        // Execute with PTY
+        self.execute_pty(command, &working_dir, timeout_secs, ctx, start, is_background).await;
         tracing::info!("ShellTool.execute() finished");
     }
 }
 
 impl ShellTool {
-    async fn execute_background(&self, command: &str, working_dir: &std::path::Path, _timeout_secs: u64, ctx: Arc<ToolContext>, start: Instant) {
-        // Call registry.switch_async_mode() to:
-        // 1. Set switch_to_background_flag = true (so registry.is_async() returns true)
-        // 2. Emit tool_context_started event to trace.background.jsonl
-        let registry = get_tool_context_registry();
-        if let Some(reg) = registry {
-            reg.switch_async_mode(&ctx.id);
-        }
+    /// Execute command with PTY
+    async fn execute_pty(
+        &self,
+        command: &str,
+        working_dir: &std::path::Path,
+        timeout_secs: u64,
+        ctx: Arc<ToolContext>,
+        start: Instant,
+        is_background: bool,
+    ) {
+        // Create PTY system
+        let pty_system = native_pty_system();
 
-        #[cfg(unix)]
-        let mut child = tokio::process::Command::new("sh")
-            .arg("-c")
-            .arg(command)
-            .current_dir(working_dir)
-            .process_group(0)
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn();
-
-        #[cfg(windows)]
-        let mut child = tokio::process::Command::new("cmd")
-            .args(["/C", command])
-            .current_dir(working_dir)
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn();
-
-        let mut child = match child {
-            Ok(c) => c,
+        // Create PTY pair with default size (will be resized when WebSocket connects)
+        let pair = match pty_system.openpty(PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        }) {
+            Ok(p) => p,
             Err(e) => {
-                ctx.fail(format!("Failed to spawn: {}", e));
+                tracing::error!("ShellTool: failed to openpty: {}", e);
+                ctx.fail(format!("Failed to create PTY: {}", e));
                 return;
             }
         };
 
-        let pid = child.id();
+        tracing::info!("ShellTool: PTY created");
+
+        // For background commands, strip & so PTY can track stdout/stderr
+        // The shell would put the process in background if &, breaking PTY output tracking
+        let actual_command = if is_background {
+            Self::strip_background_marker(command)
+        } else {
+            command
+        };
+        tracing::info!("ShellTool: actual_command='{}' (is_background={})", actual_command, is_background);
+
+        // Build command
+        #[cfg(unix)]
+        let mut cmd = CommandBuilder::new("sh");
+        #[cfg(unix)]
+        {
+            cmd.arg("-c");
+            cmd.arg(actual_command);
+            cmd.cwd(working_dir);
+        }
+
+        #[cfg(windows)]
+        let mut cmd = CommandBuilder::new("cmd");
+        #[cfg(windows)]
+        {
+            cmd.args(["/C", actual_command]);
+            cmd.cwd(working_dir);
+        }
+
+        // Spawn command in PTY slave - this gives us the Child handle
+        let mut child = match pair.slave.spawn_command(cmd) {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::error!("ShellTool: failed to spawn command: {}", e);
+                ctx.fail(format!("Failed to spawn command: {}", e));
+                return;
+            }
+        };
+
+        // Get PID
+        let pid = child.process_id();
         if let Some(p) = pid {
+            tracing::info!("ShellTool: child spawned with pid={}", p);
             ctx.update_pid(p);
         }
 
-        // Clone Arc for the background task
-        let ctx_arc = Arc::clone(&ctx);
-        let cancel_flag = ctx.cancel_flag.clone();
-        let command_str = command.to_string();
-
-        // Spawn streaming tasks
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-
-        if let Some(s) = stdout {
-            tokio::spawn(crate::tool_context::stream_output(s, ctx_arc.clone(), "stdout"));
-        }
-        if let Some(s) = stderr {
-            tokio::spawn(crate::tool_context::stream_output(s, ctx_arc.clone(), "stderr"));
-        }
-
-        // Spawn background wait task (独立运行，不阻塞)
-        tokio::spawn(async move {
-            loop {
-                if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
-                    // Cancelled, kill the process
-                    let _ = child.kill().await;
-                    ctx_arc.fail("Cancelled".to_string());
-                    return;
-                }
-                match tokio::time::timeout(std::time::Duration::from_millis(100), child.wait()).await {
-                    Ok(Ok(status)) => {
-                        // Process completed, now mark as Completed
-                        ctx_arc.complete(serde_json::json!({
-                            "command": command_str,
-                            "exit_code": status.code().unwrap_or(-1),
-                            "success": status.success(),
-                        }));
-                        return;
-                    }
-                    Ok(Err(e)) => {
-                        ctx_arc.fail(format!("Process error: {}", e));
-                        return;
-                    }
-                    Err(_) => continue,  // timeout, keep waiting
-                }
-            }
-        });
-
-        // 立即返回，告诉 LLM 工具已在后台启动（但 status 保持 Running）
-        tracing::info!("ShellTool: background command spawned, returning immediately");
-        ctx.running_in_background(serde_json::json!({
-            "command": command,
-            "status": "running_in_background",
-            "tool_context_id": ctx.id,
-            "pid": pid,
-            "message": "Command is running in background. Use tools.status to check progress.",
-        }));
-    }
-
-    async fn execute_foreground(&self, command: &str, working_dir: &std::path::Path, timeout_secs: u64, ctx: Arc<ToolContext>, start: Instant) {
-        tracing::info!("ShellTool.execute_foreground: spawning command='{}' in dir='{}'", command, working_dir.display());
-
-        #[cfg(unix)]
-        let mut child = tokio::process::Command::new("sh")
-            .arg("-c")
-            .arg(command)
-            .current_dir(working_dir)
-            .process_group(0)
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn();
-
-        #[cfg(windows)]
-        let mut child = tokio::process::Command::new("cmd")
-            .args(["/C", command])
-            .current_dir(working_dir)
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn();
-
-        let mut child = match child {
-            Ok(c) => {
-                tracing::info!("ShellTool: child spawned successfully, pid={:?}", c.id());
-                c
-            }
+        // Get PTY reader (for output) and writer (for stdin)
+        let mut reader = match pair.master.try_clone_reader() {
+            Ok(r) => r,
             Err(e) => {
-                tracing::error!("ShellTool: failed to spawn: {}", e);
-                ctx.fail(format!("Failed to spawn: {}", e));
+                tracing::error!("ShellTool: failed to clone reader: {}", e);
+                ctx.fail(format!("Failed to clone PTY reader: {}", e));
                 return;
             }
         };
 
-        if let Some(pid) = child.id() {
-            ctx.update_pid(pid);
+        let writer = match pair.master.take_writer() {
+            Ok(w) => w,
+            Err(e) => {
+                tracing::error!("ShellTool: failed to take writer: {}", e);
+                ctx.fail(format!("Failed to take PTY writer: {}", e));
+                return;
+            }
+        };
+
+        tracing::info!("ShellTool: PTY reader/writer ready");
+
+        // Store PTY handles in ToolContext registry for WebSocket access
+        // The registry will hold the writer and master for stdin/resize
+        let registry = get_tool_context_registry();
+        if let Some(reg) = registry {
+            reg.set_pty_handles(&ctx.id, writer, pair.master);
         }
 
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
+        // If background, switch to async mode
+        if is_background {
+            let registry = get_tool_context_registry();
+            if let Some(reg) = registry {
+                reg.switch_async_mode(&ctx.id);
+            }
+        }
 
-        tracing::info!("ShellTool: stdout/stderr taken, spawning stream tasks");
+        // Create completion channel (signal from blocking read task)
+        let (completion_tx, completion_rx) = tokio::sync::oneshot::channel::<Option<portable_pty::ExitStatus>>();
 
-        // Clone Arc (not ToolContext) to share the same instance across tasks
+        // Spawn output reader task (blocking -> async)
         let ctx_clone = Arc::clone(&ctx);
+        let history_buffer = Arc::new(std::sync::Mutex::new(PtyHistoryBuffer::new()));
+        let cancel_flag = ctx.cancel_flag.clone();
+        let command_str = command.to_string();
+        let tx = completion_tx;
 
-        // Spawn stream tasks (output goes to ctx.output_buffer via emit_output)
-        if let Some(s) = stdout {
-            tokio::spawn(Self::stream_foreground(s, ctx_clone.clone(), "stdout"));
-        }
-        if let Some(s) = stderr {
-            tokio::spawn(Self::stream_foreground(s, ctx_clone.clone(), "stderr"));
-        }
+        // Move child into a Mutex for try_wait access from blocking task
+        let child_mutex = Arc::new(std::sync::Mutex::new(child));
+        // Clone for spawn_blocking (child_mutex is used by wait_for_completion)
+        let child_mutex_for_blocking = Arc::clone(&child_mutex);
 
-        tracing::info!("ShellTool: waiting for child process with timeout {}s", timeout_secs);
+        tokio::spawn(async move {
+            tracing::info!("[ShellTool-ASYNC] tokio::spawn STARTED");
+            // Use spawn_blocking for PTY read (portable-pty is sync)
+            let ctx_for_blocking = Arc::clone(&ctx_clone);
+            let hb_for_blocking = Arc::clone(&history_buffer);
+            let cancel_for_blocking = cancel_flag.clone();
+            let tx_for_blocking = tx;
+
+            tokio::task::spawn_blocking(move || {
+                tracing::info!("[ShellTool-PTY] spawn_blocking STARTED");
+                let mut buf = [0u8; 4096];
+                let mut last_read_time = std::time::Instant::now();
+                const NO_OUTPUT_TIMEOUT_MS: u64 = 100; // Check child status if no output for 100ms
+
+                loop {
+                    // Check cancel
+                    if cancel_for_blocking.load(std::sync::atomic::Ordering::SeqCst) {
+                        tracing::info!("ShellTool: PTY reader cancelled");
+                        // Try to kill the child
+                        if let Ok(mut c) = child_mutex_for_blocking.lock() {
+                            use portable_pty::ChildKiller;
+                            c.kill();
+                        }
+                        tx_for_blocking.send(None).ok();
+                        return;
+                    }
+
+                    // Read from PTY with timeout check
+                    // Use a small timeout on read so we can check child status periodically
+                    match reader.read(&mut buf) {
+                        Ok(0) => {
+                            tracing::info!("ShellTool: PTY EOF");
+                            // Process exited, get exit status
+                            let status = if let Ok(mut c) = child_mutex_for_blocking.lock() {
+                                c.try_wait().ok().flatten()
+                            } else {
+                                None
+                            };
+                            tx_for_blocking.send(status).ok();
+                            return;
+                        }
+                        Ok(n) => {
+                            last_read_time = std::time::Instant::now();
+                            let data = &buf[..n];
+                            tracing::debug!("[ShellTool-PTY] read {} bytes", n);
+
+                            // Update history buffer
+                            {
+                                let mut hb = hb_for_blocking.lock().unwrap_or_else(|e| e.into_inner());
+                                hb.append(data);
+                            }
+
+                            // Emit output (ANSI data)
+                            // Try to convert to UTF-8, if not valid, emit as raw bytes
+                            if let Ok(s) = std::str::from_utf8(data) {
+                                ctx_for_blocking.emit_output("pty", s);
+                            } else {
+                                // Emit as base64 for raw ANSI bytes
+                                ctx_for_blocking.emit_output_raw("pty", data);
+                            }
+                        }
+                        Err(e) => {
+                            // Check if it's a timeout/error that indicates process ended
+                            if e.kind() == std::io::ErrorKind::WouldBlock {
+                                // No data available right now, check if process has exited
+                                if last_read_time.elapsed().as_millis() > NO_OUTPUT_TIMEOUT_MS as u128 {
+                                    let status = if let Ok(mut c) = child_mutex_for_blocking.lock() {
+                                        c.try_wait().ok().flatten()
+                                    } else {
+                                        None
+                                    };
+                                    if status.is_some() {
+                                        tracing::info!("ShellTool: child exited (detected via try_wait)");
+                                        tx_for_blocking.send(status).ok();
+                                        return;
+                                    }
+                                }
+                                // Sleep briefly and continue
+                                std::thread::sleep(std::time::Duration::from_millis(10));
+                                continue;
+                            }
+                            tracing::warn!("ShellTool: PTY read error: {}", e);
+                            tx_for_blocking.send(None).ok();
+                            return;
+                        }
+                    }
+                }
+                tracing::info!("[ShellTool-PTY] spawn_blocking ENDING");
+            }).await;
+            tracing::info!("[ShellTool-ASYNC] tokio::spawn ENDING");
+        });
+
+        // Wait for process completion
+        if is_background {
+            // Background: spawn a task to wait for completion and update ToolContext
+            tracing::info!("ShellTool: background PTY spawned, spawning completion watcher");
+            let ctx_bg = Arc::clone(&ctx);
+            let command_bg = command.to_string();
+            let start_bg = start;
+            tokio::spawn(async move {
+                // Wait for completion signal (no timeout for background)
+                match completion_rx.await {
+                    Ok(status) => {
+                        tracing::info!("ShellTool (background): process exited with status={:?}", status);
+                        let output = ctx_bg.get_output();
+                        let exit_code = status.as_ref().map(|s| s.exit_code() as i32).unwrap_or(-1);
+                        let success = status.as_ref().map(|s| s.success()).unwrap_or(false);
+                        // Call complete() - this will emit tool_context_completed to trace.background.jsonl
+                        ctx_bg.complete(serde_json::json!({
+                            "command": command_bg,
+                            "exit_code": exit_code,
+                            "output_buffer": output,
+                            "success": success,
+                            "duration_ms": start_bg.elapsed().as_millis(),
+                            "background": true,
+                        }));
+                    }
+                    Err(_) => {
+                        tracing::info!("ShellTool (background): completion channel closed");
+                        let output = ctx_bg.get_output();
+                        ctx_bg.complete(serde_json::json!({
+                            "command": command_bg,
+                            "exit_code": -1,
+                            "output_buffer": output,
+                            "success": false,
+                            "duration_ms": start_bg.elapsed().as_millis(),
+                            "background": true,
+                            "error": "channel_closed",
+                        }));
+                    }
+                }
+            });
+            ctx.running_in_background(serde_json::json!({
+                "command": command,
+                "status": "running_in_background",
+                "tool_context_id": ctx.id,
+                "pty": true,
+                "pid": pid,
+                "message": "Command is running in background PTY. Terminal Tab available.",
+            }));
+        } else {
+            // Foreground: wait for completion with timeout
+            self.wait_for_completion(ctx, timeout_secs, start, command, completion_rx, child_mutex).await;
+        }
+    }
+
+    /// Wait for foreground process completion
+    async fn wait_for_completion(
+        &self,
+        ctx: Arc<ToolContext>,
+        timeout_secs: u64,
+        start: Instant,
+        command: &str,
+        mut completion_rx: tokio::sync::oneshot::Receiver<Option<portable_pty::ExitStatus>>,
+        child_mutex: Arc<std::sync::Mutex<Box<dyn Child + Send + Sync>>>,
+    ) {
         let timeout_dur = std::time::Duration::from_secs(timeout_secs);
         let start_wait = Instant::now();
 
-        // Polling loop: check for completion, timeout, cancel, and switch_to_background
         loop {
             // Check cancellation
-            if ctx_clone.cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
-                tracing::info!("ShellTool: cancelled, killing child");
-                let _ = child.kill().await;
-                ctx_clone.fail("Cancelled".to_string());
+            if ctx.cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                tracing::info!("ShellTool: cancelled");
+                // Kill the child
+                if let Ok(mut c) = child_mutex.lock() {
+                    use portable_pty::ChildKiller;
+                    c.kill();
+                }
+                ctx.fail("Cancelled".to_string());
                 return;
             }
 
             // Check switch to background
-            if ctx_clone.switch_to_background_flag.load(std::sync::atomic::Ordering::SeqCst) {
-                tracing::info!("ShellTool: switch_to_background requested");
-                // Get pid before spawning (child will be moved)
-                let pid = child.id();
-                // Spawn background wait task
-                let ctx_bg = Arc::clone(&ctx_clone);
-                let command_str = command.to_string();
-                tokio::spawn(async move {
-                    loop {
-                        if ctx_bg.cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
-                            let _ = child.kill().await;
-                            ctx_bg.fail("Cancelled".to_string());
-                            return;
-                        }
-                        match tokio::time::timeout(std::time::Duration::from_millis(100), child.wait()).await {
-                            Ok(Ok(status)) => {
-                                ctx_bg.complete(serde_json::json!({
-                                    "command": command_str,
-                                    "exit_code": status.code().unwrap_or(-1),
-                                    "success": status.success(),
-                                }));
-                                return;
-                            }
-                            Ok(Err(e)) => {
-                                ctx_bg.fail(format!("Process error: {}", e));
-                                return;
-                            }
-                            Err(_) => continue,
-                        }
-                    }
-                });
-                // Return immediately - tell LLM tool is now running in background
-                ctx_clone.running_in_background(serde_json::json!({
+            if ctx.switch_to_background_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                tracing::info!("[ShellTool-WFC] switch_to_background requested - RETURNING");
+                ctx.running_in_background(serde_json::json!({
                     "command": command,
                     "status": "switched_to_background",
-                    "tool_context_id": ctx_clone.id,
-                    "pid": pid,
-                    "message": "Command switched to background mode.",
+                    "tool_context_id": ctx.id,
+                    "pty": true,
+                    "message": "Command switched to background PTY mode.",
                 }));
-                tracing::info!("ShellTool: switched to background, returning immediately");
                 return;
             }
 
             // Check timeout
             if start_wait.elapsed() >= timeout_dur {
-                tracing::warn!("ShellTool: timeout, killing child");
-                let _ = child.kill().await;
-                ctx_clone.fail(format!("Timeout after {}s", timeout_secs));
+                tracing::warn!("ShellTool: timeout after {}s", timeout_secs);
+                // Kill the child
+                if let Ok(mut c) = child_mutex.lock() {
+                    use portable_pty::ChildKiller;
+                    c.kill();
+                }
+                ctx.fail(format!("Timeout after {}s", timeout_secs));
                 return;
             }
 
-            // Try wait with short timeout
-            match tokio::time::timeout(std::time::Duration::from_millis(100), child.wait()).await {
+            // Wait for completion signal or timeout
+            match tokio::time::timeout(std::time::Duration::from_millis(100), &mut completion_rx).await {
                 Ok(Ok(status)) => {
-                    // Process completed normally
+                    // Process completed
                     tracing::info!("ShellTool: process exited with status={:?}", status);
-                    // Output is already collected in ToolContext via emit_output()
-                    let output = ctx_clone.get_output();
-                    let stdout_truncated = truncate_output(&output);
-                    ctx_clone.complete(serde_json::json!({
+                    let output = ctx.get_output();
+                    let exit_code = status.as_ref().map(|s| s.exit_code() as i32).unwrap_or(-1);
+                    let success = status.as_ref().map(|s| s.success()).unwrap_or(false);
+                    ctx.complete(serde_json::json!({
                         "command": command,
-                        "exit_code": status.code().unwrap_or(-1),
-                        "output_buffer": stdout_truncated,
-                        "success": status.success(),
+                        "exit_code": exit_code,
+                        "output_buffer": output,
+                        "success": success,
                         "duration_ms": start.elapsed().as_millis(),
                     }));
-                    tracing::info!("ShellTool: ctx.complete() called");
                     return;
                 }
-                Ok(Err(e)) => {
-                    tracing::error!("ShellTool: failed to wait: {}", e);
-                    ctx_clone.fail(format!("Failed to wait: {}", e));
+                Ok(Err(_)) => {
+                    // Channel closed without status (error/cancel)
+                    tracing::info!("ShellTool: channel closed");
+                    let output = ctx.get_output();
+                    ctx.complete(serde_json::json!({
+                        "command": command,
+                        "exit_code": -1,
+                        "output_buffer": output,
+                        "success": false,
+                        "duration_ms": start.elapsed().as_millis(),
+                    }));
                     return;
                 }
                 Err(_) => {
-                    // Timeout on wait - continue polling
-                    // Sleep a bit to avoid busy loop
-                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    // Timeout on channel - continue polling
                 }
             }
         }
-        tracing::info!("ShellTool.execute_foreground: finished");
     }
-
-    async fn stream_foreground<S: tokio::io::AsyncRead + Unpin + Send>(stream: S, ctx: Arc<ToolContext>, stream_name: &'static str) -> String {
-        tracing::info!("stream_foreground: started for {}", stream_name);
-        let mut reader = AsyncBufReader::new(stream);
-        let mut buf = String::new();
-        let mut output = String::new();
-
-        loop {
-            buf.clear();
-            match reader.read_line(&mut buf).await {
-                Ok(0) => {
-                    tracing::info!("stream_foreground: EOF for {}", stream_name);
-                    break;
-                }
-                Ok(_) => {
-                    tracing::info!("stream_foreground: read {} bytes from {}", buf.len(), stream_name);
-                    output.push_str(&buf);
-                    ctx.emit_output(stream_name, &buf);
-                }
-                Err(e) => {
-                    tracing::warn!("stream_foreground: error reading {}: {}", stream_name, e);
-                    break;
-                }
-            }
-        }
-        tracing::info!("stream_foreground: finished for {}, total output {} bytes", stream_name, output.len());
-        output
-    }
-}
-
-fn truncate_output(s: &str) -> String {
-    if s.len() <= MAX_OUTPUT_SIZE {
-        s.to_string()
-    } else {
-        let half = MAX_OUTPUT_SIZE / 2;
-        let head_end = find_boundary(s, half);
-        let tail_start = find_boundary(s, s.len() - half);
-        format!("{}\n\n... [truncated] ...\n\n{}", &s[..head_end], &s[tail_start..])
-    }
-}
-
-fn find_boundary(s: &str, target: usize) -> usize {
-    let mut pos = target.min(s.len());
-    while pos > 0 && !s.is_char_boundary(pos) { pos -= 1; }
-    pos
 }

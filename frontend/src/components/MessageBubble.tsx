@@ -7,9 +7,10 @@
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { App } from 'antd';
-import { Copy, Check, X, Download, Loader2 } from './Icons';
+import { Copy, Check, X, Download, Loader2, Terminal } from './Icons';
 import { toolsCancel, toolsSwitchAsync } from '../services/api';
 import { ToolCallControl } from './ToolCallControl';
+import { useEditorStore } from '../store/editor';
 
 export interface ToolCall {
   id: string;
@@ -63,7 +64,8 @@ function ToolCallContent({
   setExpanded: (v: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const { name, args, status, result, error, toolCallId } = toolCallContext;
+  const openTerminalTab = useEditorStore((state) => state.openTerminalTab);
+  const { name, args, status, result, error, toolCallId, toolContextId, startedAt } = toolCallContext;
 
   // Status icon
   const statusIcon = status === 'running'
@@ -127,6 +129,43 @@ function ToolCallContent({
             runId={runId}
             startedAt={toolCallContext.startedAt}
           />
+        )}
+        {/* Terminal button for shell tools */}
+        {status === 'running' && name === 'shell' && toolContextId && taskId && runId && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              // Extract command from args (e.g., "command=ls -la")
+              const commandMatch = args?.match(/command=(.+)/);
+              const command = commandMatch ? commandMatch[1] : 'shell';
+              openTerminalTab(
+                toolContextId,
+                toolCallId,
+                name,
+                command,
+                startedAt,
+                'running',
+                runId,
+                taskId
+              );
+            }}
+            title={t('runFeed.openTerminal')}
+            style={{
+              padding: '1px 4px',
+              fontSize: 'var(--text-caption2)',
+              color: 'var(--system-blue)',
+              background: 'transparent',
+              border: '1px solid var(--system-blue)',
+              borderRadius: 'var(--radius-sm)',
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '2px',
+            }}
+          >
+            <Terminal size={8} />
+            {t('runFeed.terminal')}
+          </button>
         )}
       </div>
 

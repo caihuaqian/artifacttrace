@@ -10,11 +10,15 @@ export interface WsMessage {
 }
 
 export type MessageHandler = (message: WsMessage) => void;
+export type ReconnectHandler = () => void;
+export type ConnectHandler = () => void;
 
 class WebSocketClient {
   private ws: WebSocket | null = null;
   private url: string;
   private handlers: Map<string, MessageHandler[]> = new Map();
+  private reconnectHandlers: Set<ReconnectHandler> = new Set();
+  private connectHandlers: Set<ConnectHandler> = new Set();
   private pendingRequests: Map<string, {
     resolve: (value: WsMessage) => void;
     reject: (error: Error) => void;
@@ -22,10 +26,31 @@ class WebSocketClient {
   }> = new Map();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private isConnected = false;
+  private wasConnected = false;  // 标记是否曾经连接过（用于区分首次连接和重连）
   private connectingPromise: Promise<void> | null = null;
+  private connectingResolve: (() => void) | null = null;
+  private connectingReject: ((error: Error) => void) | null = null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private intentionalDisconnect = false;  // Flag to prevent reconnect after intentional disconnect
 
   constructor(url: string) {
     this.url = url;
+  }
+
+  /// 注册重连回调 - 重连成功后会被调用，用于重新初始化状态
+  onReconnect(handler: ReconnectHandler): () => void {
+    this.reconnectHandlers.add(handler);
+    return () => {
+      this.reconnectHandlers.delete(handler);
+    };
+  }
+
+  /// 注册首次连接回调 - 首次收到 connected 消息时调用
+  onConnect(handler: ConnectHandler): () => void {
+    this.connectHandlers.add(handler);
+    return () => {
+      this.connectHandlers.delete(handler);
+    };
   }
 
   connect(): Promise<void> {
@@ -40,27 +65,42 @@ class WebSocketClient {
     }
 
     this.connectingPromise = new Promise((resolve, reject) => {
+      this.connectingResolve = resolve;
+      this.connectingReject = reject;
       this.ws = new WebSocket(this.url);
 
       this.ws.onopen = () => {
-        this.isConnected = true;
-        this.connectingPromise = null;
-        console.log('[WS] Connected');
-        resolve();
+        console.log('[WS] Socket opened, waiting for connected message...');
+        // Don't resolve yet - wait for server's "connected" message
+        // Start heartbeat to keep connection alive
+        this.startHeartbeat();
       };
 
       this.ws.onerror = (error) => {
         console.error('[WS] Error:', error);
+        this.stopHeartbeat();
+        const reject = this.connectingReject;
         this.connectingPromise = null;
-        reject(new Error('WebSocket connection failed'));
+        this.connectingResolve = null;
+        this.connectingReject = null;
+        if (reject) {
+          reject(new Error('WebSocket connection failed'));
+        }
       };
 
       this.ws.onclose = () => {
+        this.ws = null;  // Clear ws reference immediately
         this.isConnected = false;
-        this.connectingPromise = null;
         console.log('[WS] Disconnected');
+        this.stopHeartbeat();
         this.cleanupPendingRequests();
-        this.scheduleReconnect();
+        this.connectingPromise = null;
+        this.connectingResolve = null;
+        this.connectingReject = null;
+        // Only schedule reconnect if this wasn't an intentional disconnect
+        if (!this.intentionalDisconnect) {
+          this.scheduleReconnect();
+        }
       };
 
       this.ws.onmessage = (event) => {
@@ -71,7 +111,6 @@ class WebSocketClient {
         } catch (e) {
           console.error('[WS] JSON parse failed:', e);
           console.error('[WS] Raw message:', event.data);
-          console.error('[WS] Message length:', event.data?.length);
           return;
         }
 
@@ -89,6 +128,38 @@ class WebSocketClient {
   }
 
   private handleMessage(message: WsMessage) {
+    // Handle "connected" message from server - this is the real connection success
+    if (message.type === 'connected') {
+      const isReconnect = this.wasConnected;
+      this.isConnected = true;
+      this.wasConnected = true;
+      this.intentionalDisconnect = false;  // Reset flag - allow reconnect if disconnected later
+      this.connectingPromise = null;
+      console.log('[WS] Server connected', isReconnect ? '(reconnect)' : '(first connect)',
+        'sessionId:', (message.payload as any)?.sessionId);
+
+      // Resolve the connect promise
+      if (this.connectingResolve) {
+        this.connectingResolve();
+        this.connectingResolve = null;
+        this.connectingReject = null;
+      }
+
+      // Call appropriate handlers
+      if (isReconnect) {
+        this.invokeReconnectHandlers();
+      } else {
+        this.invokeConnectHandlers();
+      }
+      return;
+    }
+
+    // 收到 pong 响应，连接活跃（心跳成功）
+    if (message.type === 'ping' && message.success) {
+      console.log('[WS] Heartbeat pong received');
+      return;
+    }
+
     // 处理 pending 请求
     if (message.id) {
       const pending = this.pendingRequests.get(message.id);
@@ -119,12 +190,15 @@ class WebSocketClient {
 
   private scheduleReconnect() {
     if (this.reconnectTimer) return;
+    console.log('[WS] Scheduling reconnect in 30 seconds...');
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      this.connect().catch(() => {
-        // 重新连接失败，下次 onclose 会再次触发
+      console.log('[WS] Attempting reconnect...');
+      this.connect().catch((e) => {
+        console.error('[WS] Reconnect failed:', e);
+        // 重新连接失败，下次 onclose 会再次触发 scheduleReconnect
       });
-    }, 3000);
+    }, 30000);  // 30 seconds - longer delay to avoid rapid reconnect loop
   }
 
   /// Send a message and wait for response
@@ -132,8 +206,13 @@ class WebSocketClient {
   /// @param payload - Message payload
   /// @param timeoutMs - Optional timeout in milliseconds (default: 30000)
   async send(type: string, payload: unknown = {}, timeoutMs?: number): Promise<WsMessage> {
-    // Auto-connect if not connected
-    if (!this.isConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+    // If WebSocket is explicitly disconnected (not just reconnecting), don't try to send
+    if (this.ws === null) {
+      throw new Error('WebSocket not initialized');
+    }
+
+    // Auto-connect if not connected (but only if ws exists)
+    if (!this.isConnected || this.ws.readyState !== WebSocket.OPEN) {
       await this.connect();
     }
 
@@ -180,7 +259,52 @@ class WebSocketClient {
     return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
   }
 
+  /// 调用所有重连回调
+  private invokeReconnectHandlers() {
+    console.log('[WS] Invoking reconnect handlers');
+    this.reconnectHandlers.forEach(handler => {
+      try {
+        handler();
+      } catch (e) {
+        console.error('[WS] Reconnect handler failed:', e);
+      }
+    });
+  }
+
+  /// 调用所有首次连接回调
+  private invokeConnectHandlers() {
+    console.log('[WS] Invoking connect handlers');
+    this.connectHandlers.forEach(handler => {
+      try {
+        handler();
+      } catch (e) {
+        console.error('[WS] Connect handler failed:', e);
+      }
+    });
+  }
+
+  /// Start heartbeat timer - send ping every 25 seconds
+  private startHeartbeat() {
+    if (this.heartbeatTimer) return;
+    this.heartbeatTimer = setInterval(() => {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        // Send ping to keep connection alive
+        this.ws.send(JSON.stringify({ type: 'ping' }));
+        console.log('[WS] Sent heartbeat ping');
+      }
+    }, 25000); // 25 seconds (backend timeout is 120s, interval 30s)
+  }
+
+  private stopHeartbeat() {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+
   disconnect() {
+    this.intentionalDisconnect = true;  // Prevent auto reconnect
+    this.stopHeartbeat();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -189,6 +313,10 @@ class WebSocketClient {
       this.ws.close();
       this.ws = null;
     }
+    this.isConnected = false;
+    this.connectingPromise = null;
+    this.connectingResolve = null;
+    this.connectingReject = null;
   }
 
   getConnectionStatus(): boolean {
@@ -239,4 +367,9 @@ export function connectWs(): Promise<void> {
 
 export function disconnectWs(): void {
   getWsClient().disconnect();
+}
+
+/// 注册 WebSocket 重连回调 - 重连成功后调用，用于重新初始化状态
+export function onWsReconnect(handler: ReconnectHandler): () => void {
+  return getWsClient().onReconnect(handler);
 }

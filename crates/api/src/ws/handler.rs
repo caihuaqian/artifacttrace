@@ -20,10 +20,10 @@ use crate::ws::methods::agent::handle_agents_with_sub;
 use crate::ws::methods::trace::handle_trace;
 use crate::run_registry::TaskMessage;
 
-/// 心跳超时时间（秒）
-const HEARTBEAT_TIMEOUT_SECS: u64 = 120;
-/// 心跳间隔（秒）
-const HEARTBEAT_INTERVAL_SECS: u64 = 30;
+/// 心跳超时时间（秒）- 后端兜底，正常情况由前端主动心跳
+const HEARTBEAT_TIMEOUT_SECS: u64 = 180;
+/// 心跳间隔（秒）- 后端发送 ping 的间隔（用于兜底检测）
+const HEARTBEAT_INTERVAL_SECS: u64 = 60;
 
 /// 订阅追踪器 - 防止同一 WebSocket 连接重复订阅
 #[derive(Clone)]
@@ -158,7 +158,7 @@ async fn ws_handler(
         tokio::select! {
             biased;
 
-            // 优先发送心跳（确保心跳不被饿死）
+            // 优先检测心跳超时（兜底机制）
             _ = heartbeat.tick() => {
                 let elapsed = last_pong.elapsed();
                 if elapsed > Duration::from_secs(HEARTBEAT_TIMEOUT_SECS) {
@@ -170,12 +170,7 @@ async fn ws_handler(
                     );
                     break;
                 }
-
-                if session.ping(b"").await.is_err() {
-                    tracing::error!("Failed to send ping");
-                    break;
-                }
-                tracing::trace!("Sent heartbeat ping for session {}", session_id);
+                // 后端不再主动发 ping，由前端负责心跳
             }
 
             // 处理客户端消息
@@ -250,6 +245,9 @@ async fn handle_message(
     match msg {
         Message::Text(text) => {
             tracing::debug!("Received text: {}", text);
+
+            // 收到任何消息都更新活跃时间（前端心跳或普通请求都算）
+            *last_pong = Instant::now();
 
             // 解析消息
             match serde_json::from_str::<ClientMessage>(&text) {

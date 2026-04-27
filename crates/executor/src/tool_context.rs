@@ -4,6 +4,7 @@
 //! - Foreground: created, executed, then dropped
 //! - Background: created, registered to Registry, long-running
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,8 +12,13 @@ use std::time::Instant;
 
 use artifacttrace_core::{ToolCallStatus, ToolCallInfo};
 
-/// Maximum output buffer size (64KB)
-pub const MAX_OUTPUT_BUFFER_SIZE: usize = 64 * 1024;
+/// Head buffer size (first 32KB preserved)
+const OUTPUT_HEAD_SIZE: usize = 32 * 1024;
+/// Tail buffer size (latest 256KB, circular)
+const OUTPUT_TAIL_SIZE: usize = 256 * 1024;
+
+/// Maximum output buffer size (8KB for debugging)
+pub const MAX_OUTPUT_BUFFER_SIZE: usize = 8 * 1024;
 
 /// Tool context event callback type.
 pub type ToolContextEventCallback = Box<dyn Fn(ToolContextEventType, &serde_json::Value) + Send + Sync>;
@@ -43,7 +49,12 @@ pub struct ToolContext {
     pub switch_to_background_flag: Arc<AtomicBool>,
     pub cancel_callback: Option<Arc<dyn Fn(u32) + Send + Sync>>,
     pub pid: Mutex<Option<u32>>,
-    pub output_buffer: Mutex<String>,
+    /// 输出缓冲：最开始的 4KB（固定，不更新）
+    pub output_head: Mutex<String>,
+    /// 输出缓冲：最新的 4KB（循环队列，存储原始字节）
+    pub output_tail: Mutex<VecDeque<u8>>,
+    /// 累计输出字节数（永不减少，用于判断截断和定位）
+    pub total_output_bytes: Mutex<usize>,
     pub error: Mutex<Option<String>>,
     pub result: Mutex<Option<serde_json::Value>>,
     pub command: Option<String>,
@@ -85,7 +96,9 @@ impl Clone for ToolContext {
             switch_to_background_flag: Arc::clone(&self.switch_to_background_flag),
             cancel_callback: self.cancel_callback.clone(),
             pid: Mutex::new(*self.pid.lock().unwrap()),
-            output_buffer: Mutex::new(self.output_buffer.lock().unwrap().clone()),
+            output_head: Mutex::new(self.output_head.lock().unwrap().clone()),
+            output_tail: Mutex::new(self.output_tail.lock().unwrap().clone()),
+            total_output_bytes: Mutex::new(*self.total_output_bytes.lock().unwrap()),
             error: Mutex::new(self.error.lock().unwrap().clone()),
             result: Mutex::new(self.result.lock().unwrap().clone()),
             command: self.command.clone(),
@@ -117,14 +130,36 @@ impl ToolContext {
     }
 
     pub fn emit_output(&self, stream: &str, data: &str) {
-        tracing::info!("emit_output: stream={}, data_len={}, has_callback={}", stream, data.len(), self.event_callback.is_some());
+        tracing::debug!("[emit_output] stream={}, data_len={}", stream, data.len());
+
+        // 累加总输出字节数
         {
-            let mut buf = self.output_buffer.lock().unwrap();
-            append_with_limit(&mut buf, data);
+            let mut total = self.total_output_bytes.lock().unwrap_or_else(|e| e.into_inner());
+            *total += data.len();
+        }
+
+        // 写入 head（如果还没满）
+        {
+            let mut head = self.output_head.lock().unwrap_or_else(|e| e.into_inner());
+            if head.len() < OUTPUT_HEAD_SIZE {
+                let remaining = OUTPUT_HEAD_SIZE - head.len();
+                let to_write = data.len().min(remaining);
+                head.push_str(&data[..to_write]);
+            }
+        }
+
+        // 写入 tail（循环队列，始终写入字节）
+        {
+            let mut tail = self.output_tail.lock().unwrap_or_else(|e| e.into_inner());
+            for b in data.bytes() {
+                if tail.len() >= OUTPUT_TAIL_SIZE {
+                    tail.pop_front();  // 移除最老的字节
+                }
+                tail.push_back(b);
+            }
         }
 
         if let Some(callback) = &self.event_callback {
-            tracing::info!("emit_output: calling callback with tool_context_id={}", self.id);
             callback(ToolContextEventType::OutputChunk, &serde_json::json!({
                 "tool_context_id": self.id,
                 "tool_call_id": self.tool_call_id,
@@ -136,12 +171,123 @@ impl ToolContext {
                 "data": data,
             }));
         } else {
-            tracing::warn!("emit_output: no callback set!");
+            tracing::warn!("[emit_output] no callback set!");
         }
     }
 
+    /// Emit raw bytes output (for PTY ANSI data)
+    /// Stores raw ANSI data in output buffers (lossy UTF-8 conversion for ANSI escape codes)
+    pub fn emit_output_raw(&self, stream: &str, data: &[u8]) {
+        tracing::debug!("emit_output_raw: stream={}, data_len={}", stream, data.len());
+
+        // 累加总输出字节数
+        {
+            let mut total = self.total_output_bytes.lock().unwrap_or_else(|e| e.into_inner());
+            *total += data.len();
+        }
+
+        // Convert bytes to string using lossy UTF-8 (ANSI escape codes are ASCII-compatible)
+        let ansi_string = String::from_utf8_lossy(data).to_string();
+
+        // 写入 head（如果还没满）
+        {
+            let mut head = self.output_head.lock().unwrap_or_else(|e| e.into_inner());
+            if head.len() < OUTPUT_HEAD_SIZE {
+                let remaining = OUTPUT_HEAD_SIZE - head.len();
+                let to_write = ansi_string.len().min(remaining);
+                head.push_str(&ansi_string[..to_write]);
+            }
+        }
+
+        // 写入 tail（循环队列，直接存字节）
+        {
+            let mut tail = self.output_tail.lock().unwrap_or_else(|e| e.into_inner());
+            for b in data.iter() {
+                if tail.len() >= OUTPUT_TAIL_SIZE {
+                    tail.pop_front();
+                }
+                tail.push_back(*b);
+            }
+        }
+
+        if let Some(callback) = &self.event_callback {
+            callback(ToolContextEventType::OutputChunk, &serde_json::json!({
+                "tool_context_id": self.id,
+                "tool_call_id": self.tool_call_id,
+                "run_id": self.run_id,
+                "task_id": self.task_id,
+                "agent_id": self.agent_id,
+                "tool_name": self.tool_name,
+                "stream": stream,
+                "data": ansi_string,
+            }));
+        }
+    }
+
+    /// 获取输出（返回 tail 内容，用于 pty_history）
     pub fn get_output(&self) -> String {
-        self.output_buffer.lock().unwrap().clone()
+        let bytes: Vec<u8> = self.output_tail.lock().unwrap().iter().copied().collect();
+        String::from_utf8_lossy(&bytes).to_string()
+    }
+
+    /// 获取输出（返回 tail 内容）
+    pub fn get_output_tail(&self) -> String {
+        let bytes: Vec<u8> = self.output_tail.lock().unwrap().iter().copied().collect();
+        String::from_utf8_lossy(&bytes).to_string()
+    }
+
+    /// 从指定 offset 获取增量输出
+    /// - offset < OUTPUT_HEAD_SIZE: 从 head 取增量
+    /// - offset >= OUTPUT_HEAD_SIZE: 从 tail 取（tail 存的是 [total - OUTPUT_TAIL_SIZE, total] 范围）
+    pub fn get_output_from(&self, offset: usize) -> Option<String> {
+        let total = *self.total_output_bytes.lock().unwrap();
+
+        if offset >= total {
+            return None;  // 没有新内容
+        }
+
+        if offset < OUTPUT_HEAD_SIZE {
+            // 从 head 取
+            let head = self.output_head.lock().unwrap();
+            if offset < head.len() {
+                return Some(head[offset..].to_string());
+            }
+            // head 已满，继续从 tail 取剩余部分
+        }
+
+        // 从 tail 取
+        // tail 存的是 [total - OUTPUT_TAIL_SIZE, total] 范围的数据
+        let tail = self.output_tail.lock().unwrap();
+        let tail_start = if total > OUTPUT_TAIL_SIZE {
+            total - OUTPUT_TAIL_SIZE
+        } else {
+            0
+        };
+
+        if offset < tail_start {
+            // offset 在 tail 之前（数据已被覆盖），返回全部 tail
+            let bytes: Vec<u8> = tail.iter().copied().collect();
+            return Some(String::from_utf8_lossy(&bytes).to_string());
+        }
+
+        // offset 在 tail 范围内
+        let tail_offset = offset - tail_start;
+        if tail_offset >= tail.len() {
+            return None;
+        }
+
+        let bytes: Vec<u8> = tail.iter().skip(tail_offset).copied().collect();
+        Some(String::from_utf8_lossy(&bytes).to_string())
+    }
+
+    /// 获取 head 长度
+    pub fn get_head_len(&self) -> usize {
+        self.output_head.lock().unwrap().len()
+    }
+
+    /// 获取 tail 长度
+    pub fn get_tail_len(&self) -> usize {
+        self.output_tail.lock().unwrap().len()
     }
 
     pub fn emit_progress(&self, message: &str, percent: Option<u8>) {
@@ -379,6 +525,12 @@ impl ToolContext {
             self.command.clone(),
         )
     }
+}
+
+/// Base64 encode raw bytes (for PTY output)
+fn base64_encode(data: &[u8]) -> String {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    STANDARD.encode(data)
 }
 
 fn append_with_limit(buffer: &mut String, data: &str) {

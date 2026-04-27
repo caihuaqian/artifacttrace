@@ -10,6 +10,7 @@ export interface ToolOutputSlice {
   updateToolOutputCommand: (taskId: string, toolCallId: string, command: string) => void;
   updateToolOutputRunId: (taskId: string, toolCallId: string, runId: string) => void;
   updateToolOutputStartTime: (taskId: string, toolCallId: string, startTime: number) => void;
+  updateToolOutputPid: (taskId: string, toolCallId: string, pid: number) => void;
   setToolOutputContent: (taskId: string, toolCallId: string, output: string) => void;
   setToolOutputStatus: (taskId: string, toolCallId: string, status: 'running' | 'completed' | 'failed' | 'cancelled') => void;
   clearToolOutputBuffer: (taskId: string, toolCallId: string) => void;
@@ -63,15 +64,35 @@ export const createToolOutputSlice: StateCreator<TaskChannelStore, [], [], ToolO
   },
 
   //! Update command for existing buffer (called from tools.list_running API)
+  //! This will override if buffer.command is just the tool name (like "shell")
   updateToolOutputCommand: (taskId, toolCallId, command) => {
+    console.log('[updateToolOutputCommand] called:', taskId, toolCallId, 'new command:', command);
     set((state) => {
       const taskState = state.taskStates[taskId];
-      if (!taskState || !taskState.toolOutputBuffers[toolCallId]) return state;
+      if (!taskState || !taskState.toolOutputBuffers[toolCallId]) {
+        console.log('[updateToolOutputCommand] buffer not found');
+        return state;
+      }
 
       const buffer = taskState.toolOutputBuffers[toolCallId];
-      //! Only update if buffer doesn't have command or command is empty
-      if (buffer.command && buffer.command.length > 0) return state;
+      console.log('[updateToolOutputCommand] existing buffer.command:', buffer.command);
+      console.log('[updateToolOutputCommand] existing buffer.toolName:', buffer.toolName);
 
+      //! Update if:
+      //! 1. Buffer doesn't have command
+      //! 2. OR buffer.command equals toolName (like "shell" - just placeholder)
+      //! 3. OR new command is more detailed (longer than existing)
+      const shouldUpdate = !buffer.command
+        || buffer.command === buffer.toolName
+        || buffer.command === 'shell'
+        || (command && command.length > buffer.command.length);
+
+      if (!shouldUpdate) {
+        console.log('[updateToolOutputCommand] skipping update (buffer has valid command)');
+        return state;
+      }
+
+      console.log('[updateToolOutputCommand] updating command to:', command);
       return {
         taskStates: {
           ...state.taskStates,
@@ -137,6 +158,34 @@ export const createToolOutputSlice: StateCreator<TaskChannelStore, [], [], ToolO
               [toolCallId]: {
                 ...buffer,
                 startTime,
+              },
+            },
+          },
+        },
+      };
+    });
+  },
+
+  //! Update pid for existing buffer (called from tools.list_running API)
+  updateToolOutputPid: (taskId, toolCallId, pid) => {
+    set((state) => {
+      const taskState = state.taskStates[taskId];
+      if (!taskState || !taskState.toolOutputBuffers[toolCallId]) return state;
+
+      const buffer = taskState.toolOutputBuffers[toolCallId];
+      //! Only update if buffer doesn't have pid
+      if (buffer.pid) return state;
+
+      return {
+        taskStates: {
+          ...state.taskStates,
+          [taskId]: {
+            ...taskState,
+            toolOutputBuffers: {
+              ...taskState.toolOutputBuffers,
+              [toolCallId]: {
+                ...buffer,
+                pid,
               },
             },
           },

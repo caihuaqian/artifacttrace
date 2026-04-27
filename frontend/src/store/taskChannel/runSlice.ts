@@ -375,7 +375,11 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
               const agentRequest = inputs.find((inp) => inp.data_type === 'agent_request' && inp.content);
               const agentResult = inputs.find((inp) => inp.data_type === 'agent_result' && inp.content);
 
+              //! Also set userPrompt on run state for ToolOutputStatusBar display
+              let extractedPrompt: string | undefined;
+
               if (userInput?.content) {
+                extractedPrompt = userInput.content;
                 const userMsg: ChatMessage = {
                   id: `user-${runId}`,
                   role: 'user',
@@ -385,6 +389,7 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
                 };
                 get().setRunMessages(taskId, runId, [...run.messages, userMsg]);
               } else if (agentRequest?.content) {
+                extractedPrompt = agentRequest.content;
                 const sourceAgentId = agentRequest.data_id || '';
                 const sourceAgent = agents.find(a => a.id === sourceAgentId || a.name === sourceAgentId);
                 const userMsg: ChatMessage = {
@@ -399,6 +404,7 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
                 };
                 get().setRunMessages(taskId, runId, [...run.messages, userMsg]);
               } else if (agentResult?.content) {
+                extractedPrompt = agentResult.content;
                 const sourceAgentId = agentResult.data_id || '';
                 const sourceAgent = agents.find(a => a.id === sourceAgentId || a.name === sourceAgentId);
                 const userMsg: ChatMessage = {
@@ -412,6 +418,17 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
                   sourceAgentAvatar: sourceAgent?.avatar,
                 };
                 get().setRunMessages(taskId, runId, [...run.messages, userMsg]);
+              }
+
+              //! Update userPrompt on run state if extracted
+              if (extractedPrompt && !run.userPrompt) {
+                get().upsertRun(taskId, {
+                  runId,
+                  agentId: run.agentId,
+                  agentName: run.agentName,
+                  agentAvatar: run.agentAvatar,
+                  userPrompt: extractedPrompt,
+                });
               }
             }
           }
@@ -483,36 +500,8 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
         break;
       }
 
-      case 'tool_output_chunk': {
-        // 解析 content（JSON 字符串）
-        const toolCallId = event.tool_call_id;
-        const toolContextId = event.tool_context_id;
-        if (!toolCallId && !toolContextId) break;
-
-        let chunkData: { tool_name?: string; stream?: string; data?: string } = {};
-        if (event.content) {
-          try {
-            chunkData = JSON.parse(event.content);
-          } catch {
-            // 如果解析失败，直接使用 content 作为 data
-            chunkData = { data: event.content };
-          }
-        }
-
-        const data = chunkData.data || '';
-
-        // 使用 tool_context_id 或 tool_call_id 作为 buffer key
-        const bufferId = toolContextId || toolCallId!;
-
-        // 只更新已存在的 buffer（已通过 tool_context_started 创建）
-        // 如果 buffer 不存在，忽略输出（前台工具的输出不需要单独渲染）
-        const existingBuffer = get().taskStates[taskId]?.toolOutputBuffers[bufferId];
-        if (existingBuffer) {
-          get().updateToolOutputBuffer(taskId, bufferId, data);
-        }
-        // 不创建新 buffer - 前台工具的输出流会被忽略
-        break;
-      }
+      // tool_output_chunk 已删除 - PTY 输出通过 Terminal WebSocket 专用通道推送
+      // tools.list_running API 提供 output_buffer 缓存供 ToolOutputStatusBar 使用
 
       case 'tool_context_started': {
         const toolContextId = event.tool_context_id;

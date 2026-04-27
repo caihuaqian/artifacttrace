@@ -7,6 +7,7 @@ import { createTabActions } from './actions/tab';
 import { createContentActions } from './actions/content';
 import { createVersionActions } from './actions/version';
 import { createBackgroundToolActions } from './actions/toolContext';
+import { createTerminalActions } from './actions/terminal';
 import type { EditorStore } from './types';
 
 //! Re-export types
@@ -19,6 +20,7 @@ export {
   type SavedTab,
   type FileInfo,
   type BackgroundToolInfo,
+  type TerminalTabInfo,
   type EditorActions,
   type EditorStore,
 } from './types';
@@ -50,4 +52,5 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
   ...createContentActions(set, get),
   ...createVersionActions(set, get),
   ...createBackgroundToolActions(set, get),
+  ...createTerminalActions(set, get),
 }));

@@ -399,7 +399,7 @@ impl RunRegistry {
             let tool_contexts = tool_context_registry.list_running_status();
             for tool_context in tool_contexts {
                 // Only send for tools in this task
-                if tool_context.task_id == Some(task_id.to_string()) && !tool_context.output_buffer.is_empty() {
+                if tool_context.task_id == Some(task_id.to_string()) && !tool_context.output_tail.is_empty() {
                     // Send tool_context_started event first
                     let started_event = TraceEvent::new(
                         TraceEventType::ToolContextStarted,
@@ -416,18 +416,7 @@ impl RunRegistry {
 
                     let _ = event_tx.try_send(TaskMessage::TraceEvent(started_event));
 
-                    // Send tool_output_chunk event with cached output
-                    let output_event = TraceEvent::tool_output_chunk(
-                        &tool_context.run_id,
-                        "", // agent_id
-                        task_id,
-                        &tool_context.tool_context_id,
-                        Some(tool_context.tool_context_id.clone()),
-                        &tool_context.tool_name,
-                        "stdout",
-                        &tool_context.output_buffer,
-                    );
-                    let _ = event_tx.try_send(TaskMessage::TraceEvent(output_event));
+                    // tool_output_chunk 已删除 - output_tail 通过 tools.list_running API 获取
                 }
             }
         }

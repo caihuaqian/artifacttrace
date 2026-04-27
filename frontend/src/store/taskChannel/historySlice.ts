@@ -166,6 +166,9 @@ export const createHistorySlice: StateCreator<TaskChannelStore, [], [], HistoryS
             agentAvatar = agent?.avatar;
           }
 
+          //! Get userPrompt for this run
+          const runUserInput = runUserInputs.get(runDetail.id);
+
           const messages = parseTraceEventsToMessages(
             events,
             runDetail.id,
@@ -188,6 +191,8 @@ export const createHistorySlice: StateCreator<TaskChannelStore, [], [], HistoryS
             messages,
             startedAt: runDetail.created_at ? new Date(runDetail.created_at).getTime() : Date.now(),
             completedAt: runDetail.completed_at ? new Date(runDetail.completed_at).getTime() : undefined,
+            //! Store userPrompt for ToolOutputStatusBar display
+            userPrompt: runUserInput?.content,
           };
           newRunIds.push(runDetail.id);
         }

@@ -111,6 +111,10 @@ export interface ToolOutputBuffer {
   command?: string;
   //! Run ID（用于查找触发消息）
   runId?: string;
+  //! Tool call ID (UUID format, for terminal tab)
+  toolCallId?: string;
+  //! PID（用于显示区分）
+  pid?: number;
 }
 
 //! 队列中等待发送的消息
@@ -309,6 +313,9 @@ export interface TaskChannelStore {
 
   //! 更新 Tool Output StartTime（从 tools.list_running 获取 UTC 时间戳）
   updateToolOutputStartTime: (taskId: string, toolCallId: string, startTime: number) => void;
+
+  //! 更新 Tool Output PID（从 tools.list_running 获取）
+  updateToolOutputPid: (taskId: string, toolCallId: string, pid: number) => void;
 
   //! 设置 Tool Output 的 output 内容（从 tools.list_running API 获取缓存）
   setToolOutputContent: (taskId: string, toolCallId: string, output: string) => void;

@@ -345,7 +345,9 @@
     "background": "Background",
     "backgrounding": "Switching...",
     "toolBackgrounded": "Switched to background: {{bgId}}",
-    "toolBackgroundFailed": "Switch to background failed: {{error}}"
+    "toolBackgroundFailed": "Switch to background failed: {{error}}",
+    "openTerminal": "Open terminal",
+    "terminal": "Terminal"
   },
   "agentStatus": {
     "working": "Working...",

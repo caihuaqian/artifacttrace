@@ -7,8 +7,9 @@ import { useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Spin, message, Modal } from 'antd';
 import { EditOutlined, EyeOutlined, SaveOutlined, ExclamationCircleOutlined, HistoryOutlined, BranchesOutlined } from '@ant-design/icons';
-import { useEditorStore, FileType } from '../../store/editorStore';
+import { useEditorStore, FileType } from '../../store/editor';
 import { TabBar, EditorArea, MarkdownPreview, EditorStatusBar, EmptyState } from './index';
+import { TerminalTab } from '../TerminalTab';
 import { fileRead, fileWrite } from '../../services/api';
 import './MultiTabEditor.css';
 
@@ -56,6 +57,9 @@ export default function MultiTabEditor({
 
   //! Get active tab
   const activeTab = getActiveTab();
+
+  // Debug log for TerminalTab rendering
+  console.log('[MultiTabEditor] Render - activeTab:', activeTab?.fileId, 'isTerminalTab:', activeTab?.isTerminalTab, 'toolContextId:', activeTab?.terminalInfo?.toolContextId?.slice(0, 12));
 
   //! Handle tab close - notify parent to sync selectedFilePath
   const handleTabClose = useCallback((closedFileId: string) => {
@@ -194,7 +198,7 @@ export default function MultiTabEditor({
       <TabBar onReload={handleReload} onSave={handleSaveFile} onTabClose={handleTabClose} />
 
       {/* Toolbar */}
-      {activeTab && !activeTab.isBackgroundToolTab && (
+      {activeTab && !activeTab.isBackgroundToolTab && !activeTab.isTerminalTab && (
         <div className="editor-toolbar">
           {/* Left: File info */}
           <div className="toolbar-left">
@@ -263,24 +267,37 @@ export default function MultiTabEditor({
 
       {/* Editor Area */}
       <div className="editor-content">
-        {previewMode === 'preview' && activeTab?.fileType === FileType.Markdown ? (
-          <MarkdownPreview content={displayContent} />
-        ) : previewMode === 'split' && activeTab?.fileType === FileType.Markdown ? (
-          <div className="split-view">
-            <div className="split-editor">
-              <EditorArea onSave={handleSaveFile} onLoad={handleLoadContent} onSelectionChange={onSelectionChange} taskId={taskId} />
-            </div>
-            <div className="split-preview">
-              <MarkdownPreview content={displayContent} />
-            </div>
+        {/* Terminal Tabs - render all, show only active (keep WebSocket alive) */}
+        {tabs.filter(t => t.isTerminalTab).map(t => (
+          <div
+            key={t.terminalInfo?.toolContextId}
+            style={{ display: t.isActive ? 'block' : 'none', height: '100%' }}
+          >
+            <TerminalTab tab={t} />
           </div>
-        ) : (
-          <EditorArea onSave={handleSaveFile} onLoad={handleLoadContent} onSelectionChange={onSelectionChange} taskId={taskId} />
+        ))}
+
+        {/* Non-terminal tabs */}
+        {!activeTab?.isTerminalTab && (
+          previewMode === 'preview' && activeTab?.fileType === FileType.Markdown ? (
+            <MarkdownPreview content={displayContent} />
+          ) : previewMode === 'split' && activeTab?.fileType === FileType.Markdown ? (
+            <div className="split-view">
+              <div className="split-editor">
+                <EditorArea onSave={handleSaveFile} onLoad={handleLoadContent} onSelectionChange={onSelectionChange} taskId={taskId} />
+              </div>
+              <div className="split-preview">
+                <MarkdownPreview content={displayContent} />
+              </div>
+            </div>
+          ) : (
+            <EditorArea onSave={handleSaveFile} onLoad={handleLoadContent} onSelectionChange={onSelectionChange} taskId={taskId} />
+          )
         )}
       </div>
 
-      {/* Status Bar - hidden for BackgroundTool tab */}
-      {!activeTab?.isBackgroundToolTab && (
+      {/* Status Bar - hidden for BackgroundTool tab and Terminal tab */}
+      {!activeTab?.isBackgroundToolTab && !activeTab?.isTerminalTab && (
         <EditorStatusBar onSave={handleSaveFile} />
       )}
     </div>

@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { message } from 'antd';
 import { tasksSubscribe, subscribeRunEvents, fileRead } from '../../../services/api';
+import { onWsReconnect } from '../../../services/ws';
 import { useTaskChannelStore } from '../../../store/taskChannelStore';
 import { saveEditorScrollPosition } from '../../../components/editor/editorScrollManager';
 import type { Task, Agent, TraceEvent } from '../../../services/api';
@@ -31,27 +32,17 @@ export function useTaskEvents({
   const { handleTraceEvent, updateAgentQueue, updateHistoryStats, setCompactProgress } = useTaskChannelStore();
 
   const unsubscribeRef = useRef<(() => void) | null>(null);
+  const unsubReconnectRef = useRef<(() => void) | null>(null);
 
   // Subscribe to run events for the selected task
   useEffect(() => {
     if (task) {
-      tasksSubscribe(task.id)
-        .then((result) => {
-          console.log('[TaskDetail] Subscribed to task:', task.id, result);
+      doSubscribe(task.id);
 
-          if (result.agent_queues) {
-            for (const [agentId, items] of Object.entries(result.agent_queues)) {
-              updateAgentQueue(task.id, agentId, items as any[]);
-            }
-            console.log('[TaskDetail] Synced queue state:', result.queue_count, 'items');
-          }
-        })
-        .catch((e) => {
-          console.error('[TaskDetail] Failed to subscribe to task:', e);
-        });
-
-      unsubscribeRef.current = subscribeRunEvents((msg: WsMessage) => {
-        handleRunEvent(msg);
+      // 注册重连回调 - 重连后重新订阅
+      unsubReconnectRef.current = onWsReconnect(() => {
+        console.log('[TaskDetail] WS reconnected, re-subscribing to task:', task.id);
+        doSubscribe(task.id);
       });
     }
 
@@ -59,8 +50,32 @@ export function useTaskEvents({
       if (unsubscribeRef.current) {
         unsubscribeRef.current();
       }
+      if (unsubReconnectRef.current) {
+        unsubReconnectRef.current();
+      }
     };
   }, [task]);
+
+  function doSubscribe(taskId: string) {
+    tasksSubscribe(taskId)
+      .then((result) => {
+        console.log('[TaskDetail] Subscribed to task:', taskId, result);
+
+        if (result.agent_queues) {
+          for (const [agentId, items] of Object.entries(result.agent_queues)) {
+            updateAgentQueue(taskId, agentId, items as any[]);
+          }
+          console.log('[TaskDetail] Synced queue state:', result.queue_count, 'items');
+        }
+      })
+      .catch((e) => {
+        console.error('[TaskDetail] Failed to subscribe to task:', e);
+      });
+
+    unsubscribeRef.current = subscribeRunEvents((msg: WsMessage) => {
+      handleRunEvent(msg);
+    });
+  }
 
   // Handle run events from WebSocket
   function handleRunEvent(msg: WsMessage) {

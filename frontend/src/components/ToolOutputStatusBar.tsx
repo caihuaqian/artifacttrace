@@ -5,12 +5,14 @@
 //! - Click to open in editor tab for full output
 //! - Calls tools.list_running on mount to get full command and runId
 //! - Dropdown uses absolute positioning (doesn't affect parent height)
+//! - Shows command + pid for easy identification
+//! - Shows user prompt from run for context
 
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useTaskChannelStore } from '../store/taskChannel';
 import type { ToolOutputBuffer } from '../store/taskChannel/types';
-import { useEditorStore } from '../store/editorStore';
+import { useEditorStore } from '../store/editor';
 import { toolsListRunning } from '../services/api';
 import { ChevronDown, ChevronUp } from './Icons';
 
@@ -48,6 +50,7 @@ export function ToolOutputStatusBar({ taskId }: ToolOutputStatusBarProps) {
     (state) => state.taskStates[taskId]?.toolOutputBuffers ?? EMPTY_TOOL_OUTPUT_BUFFERS
   );
   const openBackgroundToolTab = useEditorStore((state) => state.openBackgroundToolTab);
+  const openTerminalTab = useEditorStore((state) => state.openTerminalTab);
   const [expanded, setExpanded] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -58,17 +61,19 @@ export function ToolOutputStatusBar({ taskId }: ToolOutputStatusBarProps) {
       try {
         const result = await toolsListRunning();
         console.log('[ToolOutputStatusBar] tools.list_running result:', result);
-        //! Update command, runId, startTime, output_buffer for each running tool
+        //! Update command, runId, startTime, output_buffer, pid for each running tool
         for (const tool of result.tools) {
-          console.log('[ToolOutputStatusBar] processing tool:', tool.tool_context_id, 'task_id:', tool.task_id, 'arguments:', tool.arguments);
+          console.log('[ToolOutputStatusBar] processing tool:', tool.tool_context_id);
+          console.log('[ToolOutputStatusBar]   - tool.arguments:', tool.arguments);
+          console.log('[ToolOutputStatusBar]   - tool.command:', tool.command);
           //! Only update for tools in current task
           if (tool.task_id === taskId) {
-            console.log('[ToolOutputStatusBar] tool belongs to current task, updating buffers');
             //! Read current buffers from store directly (not from selector which may be stale)
             const currentBuffers = useTaskChannelStore.getState().taskStates[taskId]?.toolOutputBuffers ?? {};
             const existingBuffer = currentBuffers[tool.tool_context_id];
             //! Get actual command from arguments.command (for shell tool)
             const actualCommand = (tool.arguments as Record<string, unknown>)?.command as string || tool.command || '';
+            console.log('[ToolOutputStatusBar]   - actualCommand extracted:', actualCommand);
             if (!existingBuffer) {
               //! Buffer doesn't exist - probably missed tool_context_started event
               //! Create buffer first
@@ -81,7 +86,10 @@ export function ToolOutputStatusBar({ taskId }: ToolOutputStatusBarProps) {
                 stream: 'stdout',
                 command: actualCommand,
                 runId: tool.run_id || '',
+                toolCallId: tool.tool_call_id || '',
+                pid: tool.pid,
               };
+              console.log('[ToolOutputStatusBar]   - newBuffer.command:', newBuffer.command);
               useTaskChannelStore.getState().addToolOutputBuffer(taskId, tool.tool_context_id, newBuffer);
               //! Also create alias with tool_call_id if available
               if (tool.tool_call_id) {
@@ -89,9 +97,11 @@ export function ToolOutputStatusBar({ taskId }: ToolOutputStatusBarProps) {
               }
             } else {
               //! Buffer exists - update individual fields if they are empty
-              console.log('[ToolOutputStatusBar] buffer exists for:', tool.tool_context_id, 'updating fields, actualCommand:', actualCommand);
+              console.log('[ToolOutputStatusBar] buffer exists for:', tool.tool_context_id);
+              console.log('[ToolOutputStatusBar]   - existingBuffer.command:', existingBuffer.command);
               const state = useTaskChannelStore.getState();
               if (actualCommand) {
+                console.log('[ToolOutputStatusBar]   - calling updateToolOutputCommand with:', actualCommand);
                 state.updateToolOutputCommand(taskId, tool.tool_context_id, actualCommand);
               }
               if (tool.run_id) {
@@ -102,6 +112,9 @@ export function ToolOutputStatusBar({ taskId }: ToolOutputStatusBarProps) {
               }
               if (tool.output_buffer) {
                 state.setToolOutputContent(taskId, tool.tool_context_id, tool.output_buffer);
+              }
+              if (tool.pid) {
+                state.updateToolOutputPid(taskId, tool.tool_context_id, tool.pid);
               }
             }
           }
@@ -134,10 +147,34 @@ export function ToolOutputStatusBar({ taskId }: ToolOutputStatusBarProps) {
 
   // Get all running background tools (tc_ or bg_ prefix, tool_call_id is just alias)
   const toolContexts = useMemo(() => {
+    // Get runStates to fetch userPrompt for each run
+    const taskState = useTaskChannelStore.getState().taskStates[taskId];
+    const runs = taskState?.runs ?? {};
+
+    console.log('[ToolOutputStatusBar] useMemo - taskId:', taskId);
+    console.log('[ToolOutputStatusBar] useMemo - runs count:', Object.keys(runs).length);
+    console.log('[ToolOutputStatusBar] useMemo - runs keys:', Object.keys(runs));
+    console.log('[ToolOutputStatusBar] useMemo - toolOutputBuffers count:', Object.keys(toolOutputBuffers).length);
+
     return Object.entries(toolOutputBuffers)
       .filter(([id, buffer]) => (id.startsWith('tc_') || id.startsWith('bg_')) && buffer.status === 'running')
-      .map(([toolCallId, buffer]) => ({ toolCallId, ...buffer }));
-  }, [toolOutputBuffers]);
+      .map(([toolCallId, buffer]) => {
+        // Get userPrompt from run state
+        const runId = buffer.runId;
+        const runState = runId ? runs[runId] : undefined;
+        const userPrompt = runState?.userPrompt;
+
+        console.log('[ToolOutputStatusBar] toolContext:', toolCallId);
+        console.log('[ToolOutputStatusBar]   - buffer.runId:', runId);
+        console.log('[ToolOutputStatusBar]   - runState found:', !!runState);
+        if (runState) {
+          console.log('[ToolOutputStatusBar]   - runState.userPrompt:', runState.userPrompt?.slice(0, 50));
+          console.log('[ToolOutputStatusBar]   - runState.userPrompt length:', runState.userPrompt?.length);
+        }
+
+        return { toolCallId, ...buffer, userPrompt };
+      });
+  }, [toolOutputBuffers, taskId]);
 
   const runningCount = toolContexts.filter(t => t.status === 'running').length;
 
@@ -146,8 +183,24 @@ export function ToolOutputStatusBar({ taskId }: ToolOutputStatusBarProps) {
   }
 
   // Handle click to open in editor tab
-  function handleOpenTab(toolCallId: string, toolName: string, command: string, startTime: number, status: 'running' | 'completed' | 'failed' | 'cancelled', runId?: string) {
-    openBackgroundToolTab(toolCallId, toolName, command || '', startTime, status, runId || '');
+  // For shell tools (PTY), open Terminal tab; for other tools, open BackgroundTool tab
+  function handleOpenTab(toolContextId: string, toolName: string, command: string, startTime: number, status: 'running' | 'completed' | 'failed' | 'cancelled', runId?: string, toolCallId?: string) {
+    if (toolName === 'shell') {
+      // Shell tool - open Terminal tab (xterm.js)
+      openTerminalTab(
+        toolContextId,
+        toolCallId || '',
+        toolName,
+        command || '',
+        startTime,
+        status,
+        runId || '',
+        taskId
+      );
+    } else {
+      // Other tool - open BackgroundTool tab
+      openBackgroundToolTab(toolContextId, toolName, command || '', startTime, status, runId || '');
+    }
   }
 
   return (
@@ -193,22 +246,54 @@ export function ToolOutputStatusBar({ taskId }: ToolOutputStatusBarProps) {
           border: '1px solid var(--separator)',
           boxShadow: '0 2px 8px rgba(0, 0, 0, 0.15)',
         }}>
-          {toolContexts.map(({ toolCallId, toolName, startTime, command, status, runId }) => {
-            // Short command display (first 30 chars)
-            const shortCommand = command ? (command.length > 30 ? command.slice(0, 30) + '...' : command) : '';
+          {toolContexts.map(({ toolCallId: toolContextId, toolName, startTime, command, status, runId, toolCallId: actualToolCallId, pid, userPrompt }) => {
+            // Note: toolCallId in destructuring is actually tool_context_id (tc_xxx)
+            // toolCallId field (if exists) is the actual tool_call_id (UUID)
+            // command might be tool name "shell" (from tool_context_started), we need actualCommand from arguments
+            // But arguments is not stored in buffer - we need to get it from tools.list_running result
+
+            // For now: if command equals toolName, treat it as no actual command
+            const hasActualCommand = command && command !== toolName && command !== 'shell';
+            // Extract command name from the actual command
+            const commandName = hasActualCommand
+              ? (() => {
+                  // Split by shell operators and take the last command
+                  const parts = command.split(/&&|;|\|\|/);
+                  const lastPart = parts[parts.length - 1].trim();
+                  // Extract first word (the actual command)
+                  return lastPart.split(' ')[0].split('/').pop() || lastPart.split(' ')[0];
+                })()
+              : '';
+            const shortCommandName = commandName
+              ? (commandName.length > 15 ? commandName.slice(0, 15) + '...' : commandName)
+              : '';
+            const commandWithPid = shortCommandName
+              ? (pid ? `${shortCommandName} (pid:${pid})` : shortCommandName)
+              : (pid ? `(pid:${pid})` : '(no command)');
+            // Short user prompt (first 30 chars)
+            const shortPrompt = userPrompt
+              ? (userPrompt.length > 30 ? userPrompt.slice(0, 30) + '...' : userPrompt)
+              : '';
+
+            console.log('[ToolOutputStatusBar] render item:', toolContextId);
+            console.log('[ToolOutputStatusBar]   - command:', command, 'toolName:', toolName);
+            console.log('[ToolOutputStatusBar]   - hasActualCommand:', hasActualCommand);
+            console.log('[ToolOutputStatusBar]   - commandName:', commandName);
+            console.log('[ToolOutputStatusBar]   - commandWithPid:', commandWithPid);
 
             return (
               <div
-                key={toolCallId}
+                key={toolContextId}
                 onClick={() => {
-                  handleOpenTab(toolCallId, toolName, command || '', startTime, status, runId);
+                  // toolContextId is tc_xxx (for WebSocket), actualToolCallId is UUID
+                  handleOpenTab(toolContextId, toolName, command || '', startTime, status, runId, actualToolCallId);
                   setExpanded(false);
                 }}
                 title={t('toolOutput.clickToOpen')}
                 style={{
                   display: 'flex',
-                  alignItems: 'center',
-                  gap: 'var(--space-1)',
+                  flexDirection: 'column',
+                  gap: '2px',
                   padding: '4px 8px',
                   background: 'var(--bg-tertiary)',
                   borderRadius: 'var(--radius-sm)',
@@ -216,30 +301,46 @@ export function ToolOutputStatusBar({ taskId }: ToolOutputStatusBarProps) {
                   fontSize: 'var(--text-caption2)',
                 }}
               >
-                <span style={{
-                  color: 'var(--text-primary)',
-                  fontWeight: 'var(--weight-medium)',
-                }}>
-                  [{toolName}]
-                </span>
-                <span style={{
-                  color: 'var(--text-secondary)',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                  flex: 1,
-                }}>
-                  {shortCommand || '(no command)'}
-                </span>
-                <span style={{
-                  color: status === 'running' ? 'var(--system-blue)' : status === 'completed' ? 'var(--system-green)' : status === 'failed' ? 'var(--system-red)' : 'var(--text-tertiary)',
-                  fontSize: '10px',
-                }}>
-                  {status === 'running' ? '●' : status === 'completed' ? '✓' : status === 'failed' ? '✗' : '−'}
-                </span>
-                <span style={{ color: 'var(--text-tertiary)' }}>
-                  <ExpandIcon size={10} />
-                </span>
+                {/* First line: [toolName] command (pid) */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1)' }}>
+                  <span style={{
+                    color: 'var(--text-primary)',
+                    fontWeight: 'var(--weight-medium)',
+                  }}>
+                    [{toolName}]
+                  </span>
+                  <span style={{
+                    color: 'var(--text-secondary)',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    flex: 1,
+                  }}>
+                    {commandWithPid}
+                  </span>
+                  <span style={{
+                    color: status === 'running' ? 'var(--system-blue)' : status === 'completed' ? 'var(--system-green)' : status === 'failed' ? 'var(--system-red)' : 'var(--text-tertiary)',
+                    fontSize: '10px',
+                  }}>
+                    {status === 'running' ? '●' : status === 'completed' ? '✓' : status === 'failed' ? '✗' : '−'}
+                  </span>
+                  <span style={{ color: 'var(--text-tertiary)' }}>
+                    <ExpandIcon size={10} />
+                  </span>
+                </div>
+                {/* Second line: user prompt (if available) */}
+                {shortPrompt && (
+                  <div style={{
+                    color: 'var(--text-tertiary)',
+                    fontSize: '10px',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    paddingLeft: 'var(--space-1)',
+                  }}>
+                    ↪ {shortPrompt}
+                  </div>
+                )}
               </div>
             );
           })}

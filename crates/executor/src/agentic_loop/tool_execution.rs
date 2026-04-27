@@ -2,6 +2,7 @@
 //!
 //! V5: Uses ToolContext for execution, ToolContextRegistry for background management.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -162,7 +163,9 @@ impl AgenticLoop {
             switch_to_background_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             cancel_callback: tool.cancel_callback(),
             pid: Mutex::new(None),
-            output_buffer: Mutex::new(String::new()),
+            output_head: Mutex::new(String::new()),
+            output_tail: Mutex::new(VecDeque::new()),
+            total_output_bytes: Mutex::new(0),
             error: Mutex::new(None),
             result: Mutex::new(None),
             command: Some(call.name.clone()),

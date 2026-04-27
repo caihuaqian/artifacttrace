@@ -200,79 +200,12 @@ pub async fn execute_run_worker(
         &task_id,
     );
 
-    // Streaming callback：直接发送 tool_output_chunk，不走 mpsc channel，不阻塞 forwarder
-    // 同时写入 tool_context.output_buffer (for tools.list_running API)
-    let registry_for_streaming = registry.clone();
-    let task_id_for_streaming = task_id.clone();
-    let run_id_for_streaming = run_id.clone();
-    let agent_id_for_streaming = agent_id.clone();
-    let streaming_callback = Box::new(move |_event_type: artifacttrace_executor::tool_context::ToolContextEventType, data: &serde_json::Value| {
-        tracing::info!("[STREAMING_CALLBACK] Received event: {:?}", data);
-        // data should contain: tool_call_id, tool_context_id, tool_name, stream, data
-        let tool_call_id = data.get("tool_call_id").and_then(|v| v.as_str()).unwrap_or("");
-        let tool_context_id = data.get("tool_context_id").and_then(|v| v.as_str()).map(|s| s.to_string());
-        let tool_name = data.get("tool_name").and_then(|v| v.as_str()).unwrap_or("shell");
-        let stream = data.get("stream").and_then(|v| v.as_str()).unwrap_or("stdout");
-        let output_data = data.get("data").and_then(|v| v.as_str()).unwrap_or("");
-
-        tracing::info!("[STREAMING_CALLBACK] tool_call_id={}, tool_context_id={}, tool_name={}, stream={}",
-            tool_call_id, tool_context_id.as_deref().unwrap_or("none"), tool_name, stream);
-
-        // Write to tool_context.output_buffer and check if still running
-        let should_emit = if let Some(tool_context_id) = &tool_context_id {
-            if let Some(tool_context_registry) = artifacttrace_executor::get_tool_context_registry() {
-                let tool_context_registry_clone = tool_context_registry.clone();
-                let tool_context_id_clone = tool_context_id.clone();
-                let output_clone = output_data.to_string();
-                // Use blocking check (spawn blocking task to avoid async in callback)
-                // Return true if still running, false if cancelled/completed
-                // For now, use spawn and assume running
-                // Actually we need to check status synchronously...
-                // Let's just emit anyway, the status check in append_output is enough
-                tokio::spawn(async move {
-                    tool_context_registry_clone.append_output(&tool_context_id_clone, &output_clone).await;
-                });
-                true  // Emit for now, append_output will filter cancelled status
-            } else {
-                tracing::warn!("[STREAMING_CALLBACK] tool_context_registry not available");
-                true
-            }
-        } else {
-            tracing::warn!("[STREAMING_CALLBACK] no tool_context_id in data");
-            true
-        };
-
-        if !should_emit {
-            return;  // Don't emit if tool is cancelled/completed
-        }
-
-        tracing::info!("[STREAMING_CALLBACK] Creating TraceEvent for output");
-        let event = TraceEvent::tool_output_chunk(
-            &run_id_for_streaming,
-            &agent_id_for_streaming,
-            &task_id_for_streaming,
-            tool_call_id,
-            tool_context_id,
-            tool_name,
-            stream,
-            output_data,
-        );
-
-        // Use tokio::spawn to call async publish_to_task (non-blocking)
-        let registry_clone = registry_for_streaming.clone();
-        let task_id_clone = task_id_for_streaming.clone();
-        tracing::info!("[STREAMING_CALLBACK] Spawning publish_to_task for task {}", task_id_clone);
-        tokio::spawn(async move {
-            tracing::info!("[STREAMING_CALLBACK] publish_to_task started");
-            registry_clone.publish_to_task(&task_id_clone, &event).await;
-            tracing::info!("[STREAMING_CALLBACK] publish_to_task completed");
-        });
-    });
+    // streaming_callback 已删除 - PTY 输出通过 Terminal WebSocket 专用通道推送
+    // tools.list_running API 提供 output_buffer 缓存供 ToolOutputStatusBar 使用
 
     // 执行 - 同时处理事件转发以保证顺序
     let executor = artifacttrace_executor::RunExecutor::new(llm, tools)
-        .with_event_callback(event_callback)
-        .with_streaming_callback(streaming_callback);
+        .with_event_callback(event_callback);
 
     // 启动事件转发任务（使用 join 保所有事件处理完再继续）
     let registry_clone = registry.clone();

@@ -4,7 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { tasksList, agentsList, artifactsList } from '../../../services/api';
-import { connectWs } from '../../../services/ws';
+import { connectWs, onWsReconnect } from '../../../services/ws';
 import { useFolderStatusStore } from '../../../store/folderStatusStore';
 import { useEditorStore } from '../../../store/editorStore';
 import { useLayoutStore } from '../../../store/layoutStore';
@@ -85,23 +85,40 @@ export function useTaskState(taskIdParam: string | undefined): TaskStateResult {
 
   // Initialize WebSocket connection
   useEffect(() => {
-    initWs();
-  }, []);
+    let unsubReconnect: (() => void) | null = null;
 
-  async function initWs() {
-    try {
-      await connectWs();
-      setConnecting(false);
-      if (taskIdParam) {
-        loadTask(taskIdParam);
+    async function doInit() {
+      try {
+        await connectWs();
+        setConnecting(false);
+        if (taskIdParam) {
+          loadTask(taskIdParam);
+        }
+        loadAgents();
+
+        // 注册重连回调 - 重连后重新初始化状态
+        unsubReconnect = onWsReconnect(() => {
+          console.log('[TaskDetail] WS reconnected, reinitializing state');
+          if (taskIdParam) {
+            loadTask(taskIdParam);
+          }
+          loadAgents();
+        });
+      } catch (e) {
+        setConnecting(false);
+        setError(t('taskDetail.connectionFailed'));
+        setLoading(false);
       }
-      loadAgents();
-    } catch (e) {
-      setConnecting(false);
-      setError(t('taskDetail.connectionFailed'));
-      setLoading(false);
     }
-  }
+
+    doInit();
+
+    return () => {
+      if (unsubReconnect) {
+        unsubReconnect();
+      }
+    };
+  }, []);
 
   // Load task when taskId changes
   useEffect(() => {

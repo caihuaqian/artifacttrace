@@ -23,6 +23,8 @@ regex.workspace = true
 glob.workspace = true
 walkdir.workspace = true
 uuid = { version = "1", features = ["v4"] }
+portable-pty.workspace = true
+base64.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
