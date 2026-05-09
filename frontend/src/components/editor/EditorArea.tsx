@@ -41,21 +41,6 @@ export default function EditorArea({ onSave, onLoad, onSelectionChange, taskId }
   //! Get active tab
   const activeTab = tabs.find(t => t.fileId === activeTabId);
 
-  //! Debug log
-  useEffect(() => {
-    if (activeTab) {
-      console.log('[EditorArea] activeTab:', {
-        fileId: activeTab.fileId,
-        fileName: activeTab.fileName,
-        fileType: activeTab.fileType,
-        isTerminalTab: activeTab.isTerminalTab,
-        isBackgroundToolTab: activeTab.isBackgroundToolTab,
-        isDiffTab: activeTab.isDiffTab,
-        isVersionHistoryTab: activeTab.isVersionHistoryTab,
-      });
-    }
-  }, [activeTab]);
-
   //! Track previous activeTabId for reference
   useEffect(() => {
     prevActiveTabIdRef.current = activeTabId;

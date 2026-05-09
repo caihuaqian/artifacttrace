@@ -104,6 +104,29 @@ Starting ArtifactTrace WebSocket API server at 127.0.0.1:9090/ws
 
 ## Changelog
 
+### v0.6.0 (2026-05-09)
+
+**文件预览支持**
+- 新增图片预览功能（png、jpg、jpeg、gif、bmp、ico、svg、webp）
+- 新增 PDF 文档预览功能
+- 新增表格预览功能（xls、xlsx、csv），使用 SheetJS 解析，支持多 Sheet 展示
+- 扩展 FileType 分类系统，新增 image、document、spreadsheet 类型
+
+**外部 Agent 支持优化**
+- AgentStatusBar 正确处理 runs.start 返回消息，实时显示外部 Agent 运行状态
+- 新增 external_agent_queue_updated 事件订阅，支持队列状态更新
+- 支持外部 Agent 的 runs.cancel_queued 操作
+
+**编辑器改进**
+- Monaco 编辑器使用等宽字体（Menlo、Monaco、Consolas 等），改善代码对齐
+- 修复 localStorage 缓存的 fileType 在页面刷新后不重新检测的问题
+
+**文件树交互优化**
+- 新增 isViewableFile 函数，支持可预览文件（图片/PDF/表格）的点击打开
+- HTTP API 为预览文件类型添加正确的 Content-Type 响应头
+
+---
+
 ### v0.3.0 (2026-04-08)
 
 **流式进度优化**

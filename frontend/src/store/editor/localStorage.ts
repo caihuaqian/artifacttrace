@@ -110,25 +110,15 @@ export function getScrollCacheEntry(taskId: string, filePath: string): number | 
 //! Detect file type from name
 export function detectFileType(fileName: string): FileType {
   const ext = fileName.split('.').pop()?.toLowerCase() || '';
-  console.log('[detectFileType] fileName:', fileName, 'ext:', ext);
 
   // 图片类型 (P0: 已实现预览)
-  if (['png', 'jpg', 'jpeg', 'gif', 'bmp', 'ico', 'svg', 'webp'].includes(ext)) {
-    console.log('[detectFileType] -> image');
-    return 'image';
-  }
+  if (['png', 'jpg', 'jpeg', 'gif', 'bmp', 'ico', 'svg', 'webp'].includes(ext)) return 'image';
 
   // 文档类型 (P0: pdf 已实现预览)
-  if (['pdf'].includes(ext)) {
-    console.log('[detectFileType] -> document');
-    return 'document';
-  }
+  if (['pdf'].includes(ext)) return 'document';
 
   // 表格类型 (P1: 已实现预览)
-  if (['xls', 'xlsx', 'csv'].includes(ext)) {
-    console.log('[detectFileType] -> spreadsheet');
-    return 'spreadsheet';
-  }
+  if (['xls', 'xlsx', 'csv'].includes(ext)) return 'spreadsheet';
 
   // 演示类型 (P2: 暂未实现预览，归类为 binary)
   if (['ppt', 'pptx'].includes(ext)) return 'binary';
@@ -157,6 +147,5 @@ export function detectFileType(fileName: string): FileType {
   // 其他二进制
   if (['zip', 'tar', 'gz', 'rar', '7z', 'exe', 'dll', 'so', 'dylib'].includes(ext)) return 'binary';
 
-  console.log('[detectFileType] -> text (default)');
   return 'text';
 }

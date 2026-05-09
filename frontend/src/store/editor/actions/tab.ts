@@ -29,23 +29,15 @@ export function createTabActions(set: any, get: any) {
 
       // Load tabs for new task
       const savedTabs = loadTabsFromStorage(taskId);
-      console.log('[initTask] Loaded savedTabs from localStorage:', savedTabs.map(t => ({ name: t.fileName, type: t.fileType })));
-
-      const newTabs: Tab[] = savedTabs.map((st, index) => {
-        const newFileType = detectFileType(st.fileName);
-        console.log('[initTask] Re-detecting fileType:', st.fileName, 'old:', st.fileType, 'new:', newFileType);
-        return {
-          ...st,
-          // 重新检测 fileType（因为 detectFileType 可能已更新，如新增 image/document 类型）
-          fileType: newFileType,
-          isUnsaved: false,
-          isActive: index === savedTabs.length - 1, // Last tab active
-          isExternallyModified: false,
-          loadedAt: 0, // Will be loaded on demand
-        };
-      });
-
-      console.log('[initTask] Final newTabs:', newTabs.map(t => ({ name: t.fileName, type: t.fileType })));
+      const newTabs: Tab[] = savedTabs.map((st, index) => ({
+        ...st,
+        // 重新检测 fileType（因为 detectFileType 可能已更新，如新增 image/document 类型）
+        fileType: detectFileType(st.fileName),
+        isUnsaved: false,
+        isActive: index === savedTabs.length - 1, // Last tab active
+        isExternallyModified: false,
+        loadedAt: 0, // Will be loaded on demand
+      }));
 
       set({
         currentTaskId: taskId,
@@ -97,13 +89,11 @@ export function createTabActions(set: any, get: any) {
 
       const fileId = file.path;
       const fileType = detectFileType(file.name);
-      console.log('[openFile] file:', file.name, 'detected fileType:', fileType);
 
       // Check if tab already exists
       const existingTab = tabs.find((t: Tab) => t.fileId === fileId);
 
       if (existingTab) {
-        console.log('[openFile] Tab already exists, existing fileType:', existingTab.fileType);
         // Just activate existing tab
         set({
           activeTabId: fileId,
