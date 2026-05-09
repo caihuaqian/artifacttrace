@@ -21,6 +21,8 @@ pub enum TaskMessage {
     HistoryStats(TaskHistoryStatsMsg),
     /// Run Deleted 事件
     RunDeleted(RunDeletedMsg),
+    /// Raw JSON event (for external agent events, not persisted)
+    RawEvent(serde_json::Value),
 }
 
 /// Task History Stats 更新消息
@@ -110,7 +112,7 @@ pub struct RunningRun {
     pub run_mode: Option<String>,
     /// 父 agent ID（用于 return run 创建）
     pub parent_agent_id: Option<String>,
-    /// callagent 调用计数（用于限制水平扩展）
+    /// call_agent 调用计数（用于限制水平扩展）
     pub callagent_count: u32,
 }
 

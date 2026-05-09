@@ -138,6 +138,7 @@ impl RunExecutor {
     /// * `history_mode` - History loading mode: "one_on_one" / "workgroup"
     /// * `ui_context` - UI context (focused file, selection)
     /// * `mode` - Run mode: "task" / "agent"
+    /// * `injection_plan` - Injection plan for context files
     ///
     /// # Returns
     /// The execution result with output, status, and tool steps.
@@ -149,6 +150,7 @@ impl RunExecutor {
         system_prompt: &str,
         user_message: &str,
         task_dir: Option<PathBuf>,
+        workspace_root: PathBuf,
         tool_permissions: ToolPermissions,
         history_messages: Vec<artifacttrace_llm::ChatMessage>,
         cancelled: Option<Arc<AtomicBool>>,
@@ -161,10 +163,11 @@ impl RunExecutor {
         // Call source parameters
         run_mode: Option<String>,
         caller_agent_id: Option<String>,
-        // Inheritance parameters (for callagent)
+        // Inheritance parameters (for call_agent)
         history_mode: Option<String>,
         ui_context: Option<RunStartContext>,
         mode: Option<String>,
+        injection_plan: Option<Arc<artifacttrace_core::InjectionPlan>>,
     ) -> Result<RunResult, ExecutorError> {
         // Emit run_started event
         self.emit_event("run_started", &serde_json::json!({
@@ -180,7 +183,7 @@ impl RunExecutor {
         let ctx = RunnerContext::new(
             run_id,
             agent_id,
-            task_dir.clone().unwrap_or_default(),
+            workspace_root.clone(),
         ).with_task_dir(task_dir.clone().unwrap_or_default())
          .with_task_id(task_id)
          .with_tool_permissions(tool_permissions)
@@ -194,6 +197,7 @@ impl RunExecutor {
          .with_history_mode(history_mode)
          .with_ui_context(ui_context)
          .with_mode(mode)
+         .with_injection_plan(injection_plan)
          .with_user_message(Some(user_message.to_string()));
 
         // Create agentic loop
@@ -319,6 +323,7 @@ impl RunExecutor {
     /// * `agent_id` - The Agent ID
     /// * `messages` - Pre-built messages array (Layer 1-5 from PromptBuilder)
     /// * `task_dir` - Task directory path (for file operations)
+    /// * `workspace_root` - Workspace root directory (for external_agents registry etc.)
     /// * `tool_permissions` - Tool permissions from agent configuration
     /// * `cancelled` - Cancellation flag (checked during execution)
     /// * `depth` - Current delegation depth (0 = user, 1 = coordinator, etc.)
@@ -341,6 +346,7 @@ impl RunExecutor {
         agent_id: &str,
         messages: Vec<artifacttrace_llm::ChatMessage>,
         task_dir: Option<PathBuf>,
+        workspace_root: PathBuf,
         tool_permissions: ToolPermissions,
         cancelled: Option<Arc<AtomicBool>>,
         // Multi-agent scheduling parameters
@@ -352,12 +358,14 @@ impl RunExecutor {
         // Call source parameters
         run_mode: Option<String>,
         caller_agent_id: Option<String>,
-        // Inheritance parameters (for callagent)
+        // Inheritance parameters (for call_agent)
         history_mode: Option<String>,
         ui_context: Option<RunStartContext>,
         mode: Option<String>,
         // User message (for version tracking commit_message)
         user_message: Option<String>,
+        // Injection plan
+        injection_plan: Option<Arc<artifacttrace_core::InjectionPlan>>,
     ) -> Result<RunResult, ExecutorError> {
         // Emit run_started event
         self.emit_event("run_started", &serde_json::json!({
@@ -378,7 +386,7 @@ impl RunExecutor {
         let ctx = RunnerContext::new(
             run_id,
             agent_id,
-            task_dir.clone().unwrap_or_default(),
+            workspace_root.clone(),
         ).with_task_dir(task_dir.clone().unwrap_or_default())
          .with_task_id(task_id)
          .with_tool_permissions(tool_permissions)
@@ -392,7 +400,8 @@ impl RunExecutor {
          .with_history_mode(history_mode)
          .with_ui_context(ui_context)
          .with_mode(mode)
-         .with_user_message(user_message);
+         .with_user_message(user_message)
+         .with_injection_plan(injection_plan);
 
         // Create agentic loop
         let loop_config = LoopConfig {

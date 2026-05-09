@@ -43,8 +43,17 @@ export default function EditorCore({ onSave, onLoad, onSelectionChange }: Props)
   }, [onSave]);
 
   //! Load content when tab opened but content not loaded
+  //! Only load for regular file tabs (not terminal/backgroundTool/diff/versionHistory)
   useEffect(() => {
     if (activeTab && activeTab.loadedAt === 0 && onLoad) {
+      // Skip loading for special tab types
+      if (activeTab.isTerminalTab ||
+          activeTab.isBackgroundToolTab ||
+          activeTab.isDiffTab ||
+          activeTab.isVersionHistoryTab ||
+          activeTab.fileType === 'binary') {
+        return;
+      }
       onLoad(activeTab.fileId);
     }
   }, [activeTab, onLoad]);
@@ -322,6 +331,7 @@ export default function EditorCore({ onSave, onLoad, onSelectionChange }: Props)
         theme="vs-light"
         key={editorKey}
         options={{
+          fontFamily: 'Menlo, Monaco, Consolas, "SF Mono", "JetBrains Mono", "Courier New", monospace',
           fontSize: 14,
           lineNumbers: 'on',
           minimap: {

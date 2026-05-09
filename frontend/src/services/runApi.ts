@@ -3,6 +3,7 @@
 import { getWsClient } from './ws';
 import type { WsMessage, MessageHandler } from './ws';
 import type { QueueItem } from './taskApi';
+import type { InjectionPlan } from './historyApi';
 
 export interface Run {
   id: string;
@@ -50,12 +51,33 @@ export async function runsStart(params: {
   history_mode?: 'one_on_one' | 'workgroup';
   inputs?: unknown;
   context?: RunStartContext;
-}): Promise<{ run_id: string; status: string; output?: string; error?: string; message?: string }> {
+  injection_plan?: InjectionPlan;
+}): Promise<RunsStartResult> {
   const response: WsMessage = await getWsClient().send('runs.start', params);
   if (response.payload && typeof response.payload === 'object') {
-    return response.payload as { run_id: string; status: string; output?: string; error?: string; message?: string };
+    return response.payload as RunsStartResult;
   }
   throw new Error('Invalid response');
+}
+
+/// runs.start 返回结果（支持多种状态）
+export interface RunsStartResult {
+  /// 运行状态：'queued'（排队中）| 'started'（已启动）
+  status: 'queued' | 'started' | string;
+  /// run_id（status='started' 时存在）
+  run_id?: string;
+  /// queue_id（status='queued' 时存在）
+  queue_id?: string;
+  /// task_id
+  task_id?: string;
+  /// agent_id
+  agent_id?: string;
+  /// session_id（外部智能体）
+  session_id?: string;
+  /// 提示信息
+  message?: string;
+  /// 错误信息
+  error?: string;
 }
 
 //! Run Detail
@@ -127,6 +149,7 @@ export type TraceEventType =
   | 'model_call_chunk'
   | 'tool_call_chunk'
   | 'tool_output_chunk'
+  | 'external_call_output_chunk'
   | 'file_changed'
   | 'tool_context_started'
   | 'tool_context_progress'

@@ -17,7 +17,7 @@ use tokio::sync::mpsc;
 
 use crate::run_registry::get_run_registry;
 use crate::history::get_history_manager;
-use crate::ws::methods::run::scheduler::{build_full_prompt, PromptBuildResult};
+use crate::ws::methods::run::scheduler::{build_full_prompt, build_messages_from_result, PromptBuildResult};
 
 use super::super::utils;
 use super::events::create_event_forwarding_callback;
@@ -31,7 +31,7 @@ pub async fn handle_retry_after_compact(
     working_dir: &PathBuf,
     task_id: &str,
     agent_id: &str,
-    _run_id: &str,
+    run_id: &str,
     request: &crate::ws::message::RunsStartParams,
     _agent_dir: &PathBuf,
     user_message: &str,
@@ -76,6 +76,25 @@ pub async fn handle_retry_after_compact(
         // Step 2: Retry with compacted history
         tracing::info!("Retrying run for task {} after compact...", task_id);
 
+        // Read injection_plan (from request or from run_dir)
+        let injection_plan: Option<artifacttrace_core::InjectionPlan> = request.injection_plan.clone().or_else(|| {
+            let run_dir = if utils::is_agent_mode(task_id) {
+                utils::get_agent_run_dir(workspace_root, agent_id, run_id)
+            } else {
+                utils::get_run_dir(workspace_root, task_id, run_id)
+            };
+            let plan_path = run_dir.join("input").join("injection_plan.json");
+            if plan_path.exists() {
+                if let Ok(content) = std::fs::read_to_string(&plan_path) {
+                    if let Ok(plan) = serde_json::from_str::<artifacttrace_core::InjectionPlan>(&content) {
+                        tracing::info!("Loaded injection_plan.json for retry from {}", plan_path.display());
+                        return Some(plan);
+                    }
+                }
+            }
+            None
+        });
+
         // Use unified build_full_prompt to construct prompt layers
         let result = build_full_prompt(
             workspace_root,
@@ -84,6 +103,7 @@ pub async fn handle_retry_after_compact(
             agent_id,
             request,
             Some(user_message),
+            injection_plan.as_ref(),
         ).await;
 
         // Build messages array from PromptBuildResult
@@ -98,7 +118,6 @@ pub async fn handle_retry_after_compact(
         let retry_llm = utils::create_llm_provider(workspace_root).ok()?;
         let retry_tools = Arc::new(ToolRegistry::new());
         register_builtin_tools(&retry_tools);
-        artifacttrace_executor::register_callagent_tool(&retry_tools);
         let mcp_manager = get_mcp_manager();
         let _ = mcp_manager.register_tools(&retry_tools).await;
 
@@ -144,6 +163,7 @@ pub async fn handle_retry_after_compact(
             &retry_run_id, task_id, agent_id,
             retry_messages,
             Some(working_dir.clone()),
+            workspace_root.clone(),
             agent.tool_permissions.clone(),
             Some(retry_cancelled.clone()),
             request.depth,
@@ -157,6 +177,7 @@ pub async fn handle_retry_after_compact(
             request.context.clone(),
             request.mode.clone(),
             Some(user_message.to_string()),
+            request.injection_plan.clone().map(|p| std::sync::Arc::new(p)),
         ).await;
 
         drop(retry_executor);
@@ -206,55 +227,6 @@ pub async fn handle_retry_after_compact(
     }
 
     None
-}
-
-/// Build ChatMessage array from PromptBuildResult.
-///
-/// Follows the 7-layer message structure:
-/// L1: Identity (system)
-/// L2: History Summary (system)
-/// L3: Recent History (user/assistant messages)
-/// L4: Task Context (system)
-/// L5: Environment (system)
-/// L6: Working Set (system)
-/// L7: User Question (user)
-fn build_messages_from_result(result: &PromptBuildResult, user_message: &str) -> Vec<ChatMessage> {
-    let mut messages = Vec::new();
-
-    // Layer 1: Identity
-    if let Some(ref identity) = result.layer_identity {
-        messages.push(ChatMessage::system(identity));
-    }
-
-    // Layer 2: History Summary
-    if let Some(ref summary) = result.layer_history_summary {
-        messages.push(ChatMessage::system(summary));
-    }
-
-    // Layer 3: Recent History
-    messages.extend(result.layer_recent_messages.iter().cloned());
-
-    // Layer 4: Task Context
-    if let Some(ref task_context) = result.layer_task_context {
-        messages.push(ChatMessage::system(&format!("## Current Task Context\n\n{}", task_context)));
-    }
-
-    // Layer 5: Environment
-    if let Some(ref environment) = result.layer_environment {
-        if !environment.is_empty() {
-            messages.push(ChatMessage::system(&format!("## Current Environment\n\n{}", environment)));
-        }
-    }
-
-    // Layer 6: Working Set
-    if let Some(ref working_set) = result.layer_working_set {
-        messages.push(ChatMessage::system(working_set));
-    }
-
-    // Layer 7: User Question
-    messages.push(ChatMessage::user(user_message));
-
-    messages
 }
 
 /// Check if error is a context overflow error.

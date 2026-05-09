@@ -19,6 +19,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use artifacttrace_executor::get_external_agent_queue;
+
 use artifacttrace_core::{DataType, DpmlHead, SideEffectType, TraceEvent, TraceEventType, DpmlTail, DpmlDataRef};
 use artifacttrace_executor::get_tool_context_registry;
 use artifacttrace_indexer::{ArtifactStore, trace_parser};
@@ -99,6 +101,17 @@ impl RunRegistry {
     // 注册
     // ========================================================================
 
+    /// 直接发送事件到 task subscribers（不需要 run 在 runs 中存在）
+    /// 用于 run_queued 等入队事件
+    async fn publish_event_to_task(&self, task_id: &str, event: TraceEvent) {
+        let subscribers = self.task_subscribers.read().await;
+        if let Some(subs) = subscribers.get(task_id) {
+            for sub in subs {
+                let _ = sub.event_tx.try_send(TaskMessage::TraceEvent(event.clone()));
+            }
+        }
+    }
+
     pub async fn try_start_or_enqueue(
         &self,
         task_id: &str,
@@ -112,8 +125,17 @@ impl RunRegistry {
 
         let mut runs = self.runs.write().await;
 
+        // Check if compact is truly running (not completed/failed)
+        let compact_running = runs.get(&compact_key)
+            .map(|r| {
+                r.compact_state.as_ref()
+                    .map(|s| s.status != CompactStatus::Completed && s.status != CompactStatus::Failed)
+                    .unwrap_or(true)
+            })
+            .unwrap_or(false);
+
         // 1. If compact is running, queue the request
-        if runs.contains_key(&compact_key) {
+        if compact_running {
             let prompt_summary = request.inputs.as_ref()
                 .and_then(|v| v.get("prompt"))
                 .and_then(|p| p.as_str())
@@ -123,7 +145,7 @@ impl RunRegistry {
             drop(runs);
             let queue_id = self.enqueue_internal(task_id, agent_id, request).await;
             let event = TraceEvent::run_queued(&queue_id, task_id, agent_id, &prompt_summary);
-            self.publish(task_id, agent_id, event).await;
+            self.publish_event_to_task(task_id, event).await;  // 直接发送到 task subscribers
             tracing::info!("Queued run for ({}, {}) because task is compacting", task_id, agent_id);
             return EnqueueResult::Queued { queue_id };
         }
@@ -139,7 +161,7 @@ impl RunRegistry {
             drop(runs);
             let queue_id = self.enqueue_internal(task_id, agent_id, request).await;
             let event = TraceEvent::run_queued(&queue_id, task_id, agent_id, &prompt_summary);
-            self.publish(task_id, agent_id, event).await;
+            self.publish_event_to_task(task_id, event).await;  // 直接发送到 task subscribers
             EnqueueResult::Queued { queue_id }
         } else {
             let (tx, cancelled, tracer) = self.create_run_resources(task_id, run_id).await;
@@ -271,6 +293,14 @@ impl RunRegistry {
 
     pub async fn cancel_by_run_id(&self, run_id: &str) -> bool {
         tracing::info!("[CANCEL] cancel_by_run_id called for run_id={}", run_id);
+
+        // 首先尝试通过 ExternalAgentQueue 取消（设置 TraceWatcher 的 cancel_flag）
+        let external_queue = get_external_agent_queue();
+        let external_cancelled = external_queue.cancel_by_run_id(run_id).await;
+        if external_cancelled {
+            tracing::info!("[CANCEL] ExternalAgentQueue.cancel_by_run_id succeeded for {}", run_id);
+        }
+
         let runs = self.runs.read().await;
         tracing::info!("[CANCEL] Found {} runs in registry", runs.len());
         for ((task_id, agent_id), run) in runs.iter() {
@@ -291,6 +321,9 @@ impl RunRegistry {
                 } else {
                     tracing::info!("[CANCEL] Written run_cancelled event to trace.jsonl for run {}", run_id);
                 }
+
+                // 推送 run_cancelled 事件到 WebSocket（让前端实时更新）
+                self.publish_to_task(task_id, &cancel_event).await;
 
                 return true;
             }
@@ -615,6 +648,17 @@ impl RunRegistry {
         if let Some(subs) = subscribers.get(task_id) {
             for sub in subs {
                 let _ = sub.event_tx.try_send(TaskMessage::TraceEvent(event.clone()));
+            }
+        }
+    }
+
+    /// Publish raw JSON event to task subscribers (for external agent events).
+    /// This doesn't persist to trace, just forwards to WebSocket.
+    pub async fn publish_raw_to_task(&self, task_id: &str, event: serde_json::Value) {
+        let subscribers = self.task_subscribers.read().await;
+        if let Some(subs) = subscribers.get(task_id) {
+            for sub in subs {
+                let _ = sub.event_tx.try_send(TaskMessage::RawEvent(event.clone()));
             }
         }
     }

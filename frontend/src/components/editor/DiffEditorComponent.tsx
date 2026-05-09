@@ -2,7 +2,7 @@
 //!
 //! Monaco DiffEditor wrapper for side-by-side file comparison
 
-import { useMemo } from 'react';
+import { useMemo, useRef, useEffect } from 'react';
 import { DiffEditor } from '@monaco-editor/react';
 import { Spin } from 'antd';
 import { getMonacoLanguage, FileType } from '../../store/editorStore';
@@ -33,6 +33,9 @@ export default function DiffEditorComponent({
   fileName,
   onClose,
 }: Props) {
+  //! DiffEditor ref
+  const diffEditorRef = useRef<any>(null);
+
   //! Get Monaco language
   const language = useMemo(() => getMonacoLanguage(fileType, fileName), [fileType, fileName]);
 
@@ -43,6 +46,63 @@ export default function DiffEditorComponent({
     const additions = Math.max(0, modifiedLines - originalLines);
     const deletions = Math.max(0, originalLines - modifiedLines);
     return { additions, deletions, originalLines, modifiedLines };
+  }, [originalContent, modifiedContent]);
+
+  //! Handle diff editor mount - ensure consistent wordWrap on both sides
+  const handleDiffEditorMount = (editor: any) => {
+    diffEditorRef.current = editor;
+
+    //! Ensure both original and modified editors have consistent wordWrap
+    //! Monaco DiffEditor sometimes has inconsistent wordWrap in side-by-side mode
+    //! Need to apply wordWrap after Monaco fully initializes
+    const applyWordWrap = () => {
+      //! Use DiffEditor's updateOptions to set wordWrap for both sides
+      editor.updateOptions({ wordWrap: 'on', diffWordWrap: 'on' });
+
+      //! Also directly update each editor
+      const originalEditor = editor.getOriginalEditor();
+      const modifiedEditor = editor.getModifiedEditor();
+
+      if (originalEditor) {
+        originalEditor.updateOptions({ wordWrap: 'on' });
+      }
+      if (modifiedEditor) {
+        modifiedEditor.updateOptions({ wordWrap: 'on' });
+      }
+    };
+
+    //! Apply immediately
+    applyWordWrap();
+
+    //! Also apply after delays (Monaco may reset wordWrap during model init)
+    setTimeout(applyWordWrap, 100);
+    setTimeout(applyWordWrap, 300);
+    setTimeout(applyWordWrap, 500);
+  };
+
+  //! Re-apply wordWrap when content changes
+  useEffect(() => {
+    if (diffEditorRef.current) {
+      const applyWordWrap = () => {
+        //! Use DiffEditor's updateOptions
+        diffEditorRef.current.updateOptions({ wordWrap: 'on', diffWordWrap: 'on' });
+
+        //! Also directly update each editor
+        const originalEditor = diffEditorRef.current.getOriginalEditor();
+        const modifiedEditor = diffEditorRef.current.getModifiedEditor();
+
+        if (originalEditor) {
+          originalEditor.updateOptions({ wordWrap: 'on' });
+        }
+        if (modifiedEditor) {
+          modifiedEditor.updateOptions({ wordWrap: 'on' });
+        }
+      };
+
+      applyWordWrap();
+      setTimeout(applyWordWrap, 100);
+      setTimeout(applyWordWrap, 300);
+    }
   }, [originalContent, modifiedContent]);
 
   return (
@@ -71,11 +131,13 @@ export default function DiffEditorComponent({
           language={language}
           original={originalContent}
           modified={modifiedContent}
+          onMount={handleDiffEditorMount}
           options={{
             readOnly: true,
             renderSideBySide: true,
             minimap: { enabled: false },
             scrollBeyondLastLine: false,
+            fontFamily: 'Menlo, Monaco, Consolas, "SF Mono", "JetBrains Mono", "Courier New", monospace',
             fontSize: 14,
             lineNumbers: 'on',
             wordWrap: 'on',

@@ -107,7 +107,7 @@ Agent API 提供 Agent 的 CRUD、历史记录、消息查询等功能。通过 
     "default_model": "openai-gpt-4",
     "tool_permissions": {
       "mode": "whitelist",
-      "allowed": ["read_file", "write_file", "callagent"],
+      "allowed": ["read_file", "write_file", "call_agent"],
       "denied": []
     }
   }

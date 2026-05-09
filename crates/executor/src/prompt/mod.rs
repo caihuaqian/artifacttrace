@@ -1,15 +1,16 @@
 //! Prompt builder for constructing system prompts.
 //!
-//! Uses a 7-layer prompt architecture:
+//! Uses an 8-layer prompt architecture:
 //!
 //! ```text
 //! Layer 1: Identity           → AGENTS.md + TOOLS.md      (我是谁)
-//! Layer 2: History Summary    → 压缩的历史摘要            (过去发生了什么)
-//! Layer 3: Recent Conversation → 最近几轮完整对话          (刚才做了什么)
-//! Layer 4: Task Context       → SKILLS + TASK.md         (这次要做什么)
-//! Layer 5: Environment        → UI 状态 + 工作目录        (在哪做)
-//! Layer 6: Working Set        → 打开的文件内容 + 选中代码    (正在编辑什么)
-//! Layer 7: User Request       → 用户输入      (现在想要什么)
+//! Layer 2: Team Context       → 多智能体协作上下文          (团队里谁是谁)
+//! Layer 3: History Summary    → 压缩的历史摘要            (过去发生了什么)
+//! Layer 4: Recent Conversation → 最近几轮完整对话          (刚才做了什么)
+//! Layer 5: Task Context       → SKILLS + TASK.md         (这次要做什么)
+//! Layer 6: Environment        → UI 状态 + 工作目录        (在哪做)
+//! Layer 7: Working Set        → 打开的文件内容 + 选中代码    (正在编辑什么)
+//! Layer 8: User Request       → 用户输入                  (现在想要什么)
 //! ```
 //!
 //! # Path Resolution
@@ -22,6 +23,7 @@
 mod types;
 mod utils;
 mod layer_identity;
+mod layer_team_context;
 mod layer_history_summary;
 mod layer_task_context;
 mod layer_environment;
@@ -29,10 +31,12 @@ mod layer_working_set;
 mod build;
 
 // Re-export types
-pub use types::{UiContext, TextSelection, RelatedFile, TabAttentionSummary, LastFocusedFile, PromptData};
+pub use types::{UiContext, TextSelection, RelatedFile, TabAttentionSummary, LastFocusedFile, PromptData,
+    TeamContextData, BuiltinAgentInfo, ExternalAgentInfo};
 
 // Re-export layer functions
 pub use layer_identity::build_identity_layer;
+pub use layer_team_context::{build_team_context_layer, has_team_context};
 pub use layer_history_summary::build_history_summary_layer;
 pub use layer_task_context::{build_task_context_layer, has_task_context};
 pub use layer_environment::build_environment_layer;
@@ -109,43 +113,49 @@ impl PromptBuilder {
         self
     }
 
-    /// Set History Summary content (Layer 2).
+    /// Set Team Context data (Layer 2 - multi-agent context).
+    pub fn with_team_context(mut self, context: TeamContextData) -> Self {
+        self.data.team_context = Some(context);
+        self
+    }
+
+    /// Set History Summary content (Layer 3).
     pub fn with_history_summary(mut self, summary: impl Into<String>) -> Self {
         self.data.history_summary = Some(summary.into());
         self
     }
 
-    /// Set Skills content (Layer 4).
+    /// Set Skills content (Layer 5).
     pub fn with_skills(mut self, skills: Vec<(String, String)>) -> Self {
         self.data.skills = skills;
         self
     }
 
-    /// Set Task definition (Layer 4).
+    /// Set Task definition (Layer 5).
     pub fn with_task_definition(mut self, content: impl Into<String>) -> Self {
         self.data.task_definition = Some(content.into());
         self
     }
 
-    /// Set Skills summary (skills/skill_summary.md content) (Layer 4).
+    /// Set Skills summary (skills/skill_summary.md content) (Layer 5).
     pub fn with_skills_summary(mut self, content: impl Into<String>) -> Self {
         self.data.skills_summary = Some(content.into());
         self
     }
 
-    /// Set Subdirectory TASK.md files (Layer 4).
+    /// Set Subdirectory TASK.md files (Layer 5).
     pub fn with_subdir_task_mds(mut self, subdirs: Vec<(String, String)>) -> Self {
         self.data.subdir_task_mds = subdirs;
         self
     }
 
-    /// Set Related files for Working Set (Layer 6).
+    /// Set Related files for Working Set (Layer 7).
     pub fn with_related_files(mut self, files: Vec<RelatedFile>) -> Self {
         self.data.related_files = files;
         self
     }
 
-    /// Check if Layer 4 has any content.
+    /// Check if Layer 5 has any content.
     pub fn has_skills(&self) -> bool {
         !self.data.skills.is_empty()
     }
@@ -172,22 +182,27 @@ impl PromptBuilder {
         build_identity_layer(&self.data.task_dir, &self.data.agent_dir)
     }
 
-    /// Build Layer 2: History Summary (optional).
+    /// Build Layer 2: Team Context (multi-agent collaboration context).
+    pub fn build_team_context_layer(&self) -> Option<String> {
+        build_team_context_layer(&self.data.team_context)
+    }
+
+    /// Build Layer 3: History Summary (optional).
     pub fn build_history_summary_layer(&self) -> Option<String> {
         build_history_summary_layer(&self.data.history_summary)
     }
 
-    /// Build Layer 4: Task Context (Skills + TASK.md + Skills Summary).
+    /// Build Layer 5: Task Context (Skills + TASK.md + Skills Summary).
     pub fn build_task_context_layer(&self) -> Option<String> {
         build_task_context_layer(&self.data.skills, &self.data.task_definition, &self.data.skills_summary, &self.data.subdir_task_mds)
     }
 
-    /// Build Layer 5: Current Environment.
+    /// Build Layer 6: Current Environment.
     pub fn build_environment_layer(&self) -> String {
         build_environment_layer(&self.data.working_dir, &self.data.ui_context, &self.data.extra_context, &self.data.task_dir)
     }
 
-    /// Build Layer 6: Current Working Set.
+    /// Build Layer 7: Current Working Set.
     pub fn build_working_set_layer(&self) -> Option<String> {
         build_working_set_layer(&self.data.related_files, self.data.ui_context.as_ref())
     }

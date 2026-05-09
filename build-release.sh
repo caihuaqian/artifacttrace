@@ -78,6 +78,13 @@ copy_common_files() {
     cp -r "${TEMPLATE_DIR}/templates" "${TARGET_DIR}/"
     cp -r "${TEMPLATE_DIR}/.at" "${TARGET_DIR}/"
 
+    # 复制外部智能体目录（external_agents）
+    if [ -d "${TEMPLATE_DIR}/external_agents" ]; then
+        cp -r "${TEMPLATE_DIR}/external_agents" "${TARGET_DIR}/"
+    else
+        log_warn "external_agents not found, skipping"
+    fi
+
     # 复制文档文件
     cp "${TEMPLATE_DIR}/AGENTS.md" "${TARGET_DIR}/" 2>/dev/null || true
     cp "${TEMPLATE_DIR}/TOOLS.md" "${TARGET_DIR}/" 2>/dev/null || true

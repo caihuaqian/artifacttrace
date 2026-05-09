@@ -13,10 +13,11 @@
       "read_file",
       "search_file",
       "write_file",
-      "callagent"
+      "call_agent",
+      "external_agent"
     ],
     "denied": [],
-    "canCallAgent": true
+    "canCallAgent": false
   },
   "metadata": {
     "version": "1.0.0"

@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use artifacttrace_core::{ToolPermissions, RunStartContext};
+use artifacttrace_core::{ToolPermissions, RunStartContext, InjectionPlan};
 use crate::BlobStore;
 
 /// Run 级别上下文（共享资源）
@@ -34,6 +34,7 @@ pub struct RunnerContext {
     pub history_mode: Option<String>,
     pub ui_context: Option<RunStartContext>,
     pub mode: Option<String>,
+    pub injection_plan: Option<Arc<InjectionPlan>>,
     pub max_agent_depth: u32,
     pub max_callagent_per_run: u32,
 }
@@ -62,6 +63,7 @@ impl RunnerContext {
             history_mode: None,
             ui_context: None,
             mode: None,
+            injection_plan: None,
             max_agent_depth: 4,
             max_callagent_per_run: 4,
         }
@@ -129,6 +131,11 @@ impl RunnerContext {
 
     pub fn with_mode(mut self, mode: Option<String>) -> Self {
         self.mode = mode;
+        self
+    }
+
+    pub fn with_injection_plan(mut self, injection_plan: Option<Arc<InjectionPlan>>) -> Self {
+        self.injection_plan = injection_plan;
         self
     }
 

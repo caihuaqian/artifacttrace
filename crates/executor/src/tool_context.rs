@@ -10,7 +10,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use artifacttrace_core::{ToolCallStatus, ToolCallInfo};
+use artifacttrace_core::{ToolCallStatus, ToolCallInfo, InjectionPlan};
+
+/// Helper macro to handle poisoned Mutex locks.
+/// When a thread panics while holding a lock, the lock becomes "poisoned".
+/// This macro recovers the data anyway, since the data is still valid.
+macro_rules! lock_unwrap {
+    ($lock:expr) => {
+        $lock.lock().unwrap_or_else(|e| e.into_inner())
+    };
+}
 
 /// Head buffer size (first 32KB preserved)
 const OUTPUT_HEAD_SIZE: usize = 32 * 1024;
@@ -77,6 +86,7 @@ pub struct ToolContext {
     pub history_mode: Option<String>,
     pub ui_context: Option<Arc<artifacttrace_core::RunStartContext>>,
     pub mode: Option<String>,
+    pub injection_plan: Option<Arc<InjectionPlan>>,
 
     // === 事件 ===
 
@@ -89,18 +99,18 @@ impl Clone for ToolContext {
             id: self.id.clone(),
             tool_call_id: self.tool_call_id.clone(),
             tool_name: self.tool_name.clone(),
-            status: Mutex::new(*self.status.lock().unwrap()),
+            status: Mutex::new(*lock_unwrap!(self.status)),
             start_time: self.start_time,
             start_timestamp_ms: self.start_timestamp_ms,
             cancel_flag: Arc::clone(&self.cancel_flag),
             switch_to_background_flag: Arc::clone(&self.switch_to_background_flag),
             cancel_callback: self.cancel_callback.clone(),
-            pid: Mutex::new(*self.pid.lock().unwrap()),
-            output_head: Mutex::new(self.output_head.lock().unwrap().clone()),
-            output_tail: Mutex::new(self.output_tail.lock().unwrap().clone()),
-            total_output_bytes: Mutex::new(*self.total_output_bytes.lock().unwrap()),
-            error: Mutex::new(self.error.lock().unwrap().clone()),
-            result: Mutex::new(self.result.lock().unwrap().clone()),
+            pid: Mutex::new(*lock_unwrap!(self.pid)),
+            output_head: Mutex::new(lock_unwrap!(self.output_head).clone()),
+            output_tail: Mutex::new(lock_unwrap!(self.output_tail).clone()),
+            total_output_bytes: Mutex::new(*lock_unwrap!(self.total_output_bytes)),
+            error: Mutex::new(lock_unwrap!(self.error).clone()),
+            result: Mutex::new(lock_unwrap!(self.result).clone()),
             command: self.command.clone(),
             arguments: self.arguments.clone(),
             permit: None, // permit cannot be cloned, always None for cloned contexts
@@ -115,6 +125,7 @@ impl Clone for ToolContext {
             history_mode: self.history_mode.clone(),
             ui_context: self.ui_context.clone(),
             mode: self.mode.clone(),
+            injection_plan: self.injection_plan.clone(),
             event_callback: self.event_callback.clone(),
         }
     }
@@ -226,13 +237,13 @@ impl ToolContext {
 
     /// 获取输出（返回 tail 内容，用于 pty_history）
     pub fn get_output(&self) -> String {
-        let bytes: Vec<u8> = self.output_tail.lock().unwrap().iter().copied().collect();
+        let bytes: Vec<u8> = lock_unwrap!(self.output_tail).iter().copied().collect();
         String::from_utf8_lossy(&bytes).to_string()
     }
 
     /// 获取输出（返回 tail 内容）
     pub fn get_output_tail(&self) -> String {
-        let bytes: Vec<u8> = self.output_tail.lock().unwrap().iter().copied().collect();
+        let bytes: Vec<u8> = lock_unwrap!(self.output_tail).iter().copied().collect();
         String::from_utf8_lossy(&bytes).to_string()
     }
 
@@ -240,7 +251,7 @@ impl ToolContext {
     /// - offset < OUTPUT_HEAD_SIZE: 从 head 取增量
     /// - offset >= OUTPUT_HEAD_SIZE: 从 tail 取（tail 存的是 [total - OUTPUT_TAIL_SIZE, total] 范围）
     pub fn get_output_from(&self, offset: usize) -> Option<String> {
-        let total = *self.total_output_bytes.lock().unwrap();
+        let total = *lock_unwrap!(self.total_output_bytes);
 
         if offset >= total {
             return None;  // 没有新内容
@@ -248,7 +259,7 @@ impl ToolContext {
 
         if offset < OUTPUT_HEAD_SIZE {
             // 从 head 取
-            let head = self.output_head.lock().unwrap();
+            let head = lock_unwrap!(self.output_head);
             if offset < head.len() {
                 return Some(head[offset..].to_string());
             }
@@ -257,7 +268,7 @@ impl ToolContext {
 
         // 从 tail 取
         // tail 存的是 [total - OUTPUT_TAIL_SIZE, total] 范围的数据
-        let tail = self.output_tail.lock().unwrap();
+        let tail = lock_unwrap!(self.output_tail);
         let tail_start = if total > OUTPUT_TAIL_SIZE {
             total - OUTPUT_TAIL_SIZE
         } else {
@@ -282,12 +293,12 @@ impl ToolContext {
 
     /// 获取 head 长度
     pub fn get_head_len(&self) -> usize {
-        self.output_head.lock().unwrap().len()
+        lock_unwrap!(self.output_head).len()
     }
 
     /// 获取 tail 长度
     pub fn get_tail_len(&self) -> usize {
-        self.output_tail.lock().unwrap().len()
+        lock_unwrap!(self.output_tail).len()
     }
 
     pub fn emit_progress(&self, message: &str, percent: Option<u8>) {
@@ -301,13 +312,13 @@ impl ToolContext {
     }
 
     pub fn update_pid(&self, pid: u32) {
-        let mut p = self.pid.lock().unwrap();
+        let mut p = lock_unwrap!(self.pid);
         *p = Some(pid);
     }
 
     pub fn complete(&self, result: serde_json::Value) {
         {
-            let mut status = self.status.lock().unwrap();
+            let mut status = lock_unwrap!(self.status);
             if *status != ToolCallStatus::Running {
                 return;
             }
@@ -315,7 +326,7 @@ impl ToolContext {
         }
 
         {
-            let mut r = self.result.lock().unwrap();
+            let mut r = lock_unwrap!(self.result);
             *r = Some(result.clone());
         }
 
@@ -356,7 +367,7 @@ impl ToolContext {
     pub fn running_in_background(&self, info: serde_json::Value) {
         // Set result so agentic_loop can get it, but keep status as Running
         {
-            let mut r = self.result.lock().unwrap();
+            let mut r = lock_unwrap!(self.result);
             *r = Some(info.clone());
         }
 
@@ -376,7 +387,7 @@ impl ToolContext {
 
     pub fn fail(&self, error: String) {
         {
-            let mut status = self.status.lock().unwrap();
+            let mut status = lock_unwrap!(self.status);
             if *status != ToolCallStatus::Running {
                 return;
             }
@@ -384,7 +395,7 @@ impl ToolContext {
         }
 
         {
-            let mut e = self.error.lock().unwrap();
+            let mut e = lock_unwrap!(self.error);
             *e = Some(error.clone());
         }
 
@@ -425,7 +436,7 @@ impl ToolContext {
     /// Internal cancel implementation.
     fn cancel_internal(&self, emit_event: bool) {
         {
-            let mut status = self.status.lock().unwrap();
+            let mut status = lock_unwrap!(self.status);
             if *status != ToolCallStatus::Running {
                 return;
             }
@@ -436,7 +447,7 @@ impl ToolContext {
 
         // Call cancel_callback with pid (kill process)
         if let Some(callback) = &self.cancel_callback {
-            let pid = self.pid.lock().unwrap();
+            let pid = lock_unwrap!(self.pid);
             if let Some(p) = *pid {
                 callback(p);
             }
@@ -512,7 +523,7 @@ impl ToolContext {
     }
 
     pub fn to_info(&self) -> ToolCallInfo {
-        let pid = *self.pid.lock().unwrap();
+        let pid = *lock_unwrap!(self.pid);
         ToolCallInfo::background(
             self.tool_call_id.clone(),
             self.id.clone(),

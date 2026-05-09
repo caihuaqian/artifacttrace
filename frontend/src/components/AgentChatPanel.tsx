@@ -7,6 +7,7 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { runsList, runsStart, agentsSubscribe, subscribeRunEvents, runsTokenStats } from '../services/api';
 import type { Agent, TraceEvent } from '../services/api';
+import type { AgentInfo } from '../services/agentApi';
 import type { WsMessage } from '../services/ws';
 import { MessageList } from './MessageList';
 import type { ChatMessage } from './MessageBubble';
@@ -24,8 +25,8 @@ function formatToken(n: number): string {
 }
 
 interface AgentChatPanelProps {
-  /// Agent object
-  agent: Agent;
+  /// Agent info (unified for internal and external agents)
+  agent: AgentInfo;
   /// Task ID (for Task mode, required)
   taskId?: string;
   /// Mode: 'agent' for /agents page, 'task' for /tasks page

@@ -4,6 +4,40 @@ use chrono::Utc;
 use super::super::super::{TraceEvent, TraceEventType, DpmlTail};
 
 impl TraceEvent {
+    /// 创建 External Agent 输出片段事件（不持久化，实时推送）
+    /// 用于实时推送外部智能体执行过程中的 stdout/stderr 输出
+    pub fn external_call_output_chunk(
+        run_id: impl Into<String>,
+        agent_id: impl Into<String>,
+        task_id: impl Into<String>,
+        call_id: impl Into<String>,
+        content: impl Into<String>,
+        content_type: impl Into<String>,  // "text" 或 "error"
+    ) -> Self {
+        Self {
+            event_id: uuid::Uuid::new_v4().to_string(),
+            event_type: TraceEventType::ExternalCallOutputChunk,
+            timestamp: Utc::now().timestamp_millis(),
+            run_id: run_id.into(),
+            step_id: None,
+            agent_id: Some(agent_id.into()),
+            task_id: Some(task_id.into()),
+            content: Some(serde_json::json!({
+                "call_id": call_id.into(),
+                "content": content.into(),
+                "content_type": content_type.into(),  // "text" | "error"
+            }).to_string()),
+            tool_calls: None,
+            tail: None,
+            head: None,
+            properties: None,
+            parent_event_id: None,
+            tool_call_id: None,
+            model_call_id: None,
+            tool_context_id: None,
+        }
+    }
+
     /// 创建 Tool 输出片段事件（不持久化，实时推送）
     /// 用于实时推送工具执行过程中的 stdout/stderr/progress 等
     pub fn tool_output_chunk(

@@ -3,6 +3,7 @@
 **/target/
 **/.at/
 .playwright-mcp
+.playwright-cli/
 # IDE
 .idea/
 .vscode/

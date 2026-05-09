@@ -172,11 +172,22 @@ pub async fn run_server(host: &str, port: u16) -> std::io::Result<()> {
     // Initialize HistoryManager for context optimization
     init_history_manager(workspace_root.clone());
 
+    // Initialize Agent Registry
+    if let Err(e) = crate::agent_registry::init_agent_registry(&workspace_root) {
+        tracing::warn!("Failed to initialize Agent Registry: {}. Team Context layer will be unavailable.", e);
+    }
+
     // Initialize Run scheduler
     init_scheduler(workspace_root.clone());
 
     // Initialize CallAgent handler for multi-agent scheduling
     init_call_agent_handler();
+
+    // Initialize ExternalAgent event handler
+    crate::callagent_handler::init_external_agent_event_handler();
+
+    // Initialize ExternalAgent queue next handler
+    crate::callagent_handler::init_external_agent_queue_next_handler();
 
     // Initialize ArtifactStore (database for relations) - no full scan
     tracing::info!("Initializing ArtifactStore...");

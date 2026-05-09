@@ -162,7 +162,7 @@
     "maxAgentDepth": "最大智能体深度",
     "maxAgentDepthExtra": "智能体间委托调用的最大深度 (默认: 4, 防止无限链)",
     "maxCallagentPerRun": "每次运行最大调用智能体",
-    "maxCallagentPerRunExtra": "每次运行允许的最大 callagent 调用 (默认: 4, 防止资源耗尽)",
+    "maxCallagentPerRunExtra": "每次运行允许的最大 call_agent 调用 (默认: 4, 防止资源耗尽)",
     "runTimeoutSeconds": "运行超时 (秒)",
     "runTimeoutSecondsExtra": "运行的最大执行时间 (默认: 600 = 10 分钟)",
     "saveSettings": "保存设置",
@@ -312,7 +312,9 @@
     "edit": "编辑",
     "preview": "预览",
     "save": "保存",
-    "expand": "放大"
+    "expand": "放大",
+    "addToInjectionContext": "添加到当前注入上下文",
+    "addedToInjectionContext": "已将 {{name}} 添加到注入上下文"
   },
   "runFeed": {
     "seconds": "{{count}}秒",
@@ -355,16 +357,37 @@
     "stopFailed": "停止失败",
     "cancelFailed": "取消失败",
     "availableAgents": "可用智能体：",
+    "externalAgents": "外部智能体：",
     "viewQueue": "查看队列",
     "stop": "停止",
     "queuedMessages": "队列中 {{count}} 条消息：",
     "noSummary": "(无摘要)",
-    "cancel": "取消"
+    "cancel": "取消",
+    "status": "查看状态",
+    "updateContext": "更新上下文",
+    "takeover": "接管会话",
+    "sendMessage": "发送消息",
+    "delete": "删除实例",
+    "needsInit": "需要初始化",
+    "initFailed": "初始化失败",
+    "contextFull": "上下文已满",
+    "init": "初始化",
+    "sessionNotFound": "Session 不存在",
+    "statusFailed": "查询状态失败",
+    "updateContextFailed": "更新上下文失败",
+    "takeoverFailed": "接管失败",
+    "takeoverUrlCopied": "接管链接已复制到剪贴板",
+    "takeoverCommandCopied": "接管命令已复制到剪贴板",
+    "copyTakeoverUrl": "复制接管链接",
+    "copyTakeoverCommand": "复制接管命令",
+    "copied": "已复制",
+    "openTakeoverUrl": "打开接管链接"
   },
   "docs": {
     "quick-start": "快速开始",
     "tasks": "任务管理",
     "agents": "智能体使用",
+    "external_agents": "外部智能体",
     "files": "文件操作",
     "trace": "追踪查看",
     "settings": "设置配置",
@@ -436,5 +459,17 @@
     "clickToOpen": "点击在编辑器中查看",
     "openInTab": "在 Tab 中打开",
     "triggerMessage": "触发消息"
+  },
+  "preview": {
+    "loading": "加载中...",
+    "zoom": "缩放",
+    "imageLoadFailed": "图片加载失败",
+    "downloadFile": "下载文件",
+    "openInNewTab": "在新标签页打开",
+    "spreadsheetLoadFailed": "表格加载失败",
+    "emptySpreadsheet": "空表格",
+    "rowsCount": "行数",
+    "columnsCount": "列数",
+    "truncated": "显示前"
   }
 }

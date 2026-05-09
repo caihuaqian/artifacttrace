@@ -11,17 +11,29 @@ pub enum ExecutorError {
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
 
+    #[error("IO error: {0}")]
+    IoError(String),
+
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
 
+    #[error("JSON parse error: {0}")]
+    ParseError(String),
+
     #[error("YAML error: {0}")]
     Yaml(#[from] serde_yaml::Error),
+
+    #[error("Config error: {0}")]
+    ConfigError(String),
 
     #[error("Trace error: {0}")]
     Trace(#[from] artifacttrace_trace::TraceError),
 
     #[error("LLM error: {0}")]
     Llm(#[from] artifacttrace_llm::LlmError),
+
+    #[error("Execution error: {0}")]
+    ExecutionError(String),
 
     // === LLM Errors (from LlmError) ===
     #[error("Rate limited, retry after {retry_after:?}")]

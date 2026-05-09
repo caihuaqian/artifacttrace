@@ -423,6 +423,13 @@ export function parseTraceEventsToMessages(
         break;
       }
 
+      //! External Agent output chunks (for real-time display)
+      case 'external_call_output_chunk': {
+        //! This is handled in real-time updates via runSlice
+        //! Not rendered as a message in history
+        break;
+      }
+
       // model_call_chunk is not persisted, only sent in real-time
       case 'model_call_chunk': {
         // This is handled separately in real-time updates
@@ -829,6 +836,113 @@ export function handleRealtimeTraceEvent(
       }
 
       return [...messages, errorMessage];
+    }
+
+    case 'external_call_output_chunk': {
+      // External agent output streaming - append to placeholder message
+      console.log('[handleRealtimeTraceEvent] external_call_output_chunk received');
+
+      if (event.content) {
+        try {
+          const chunkData = JSON.parse(event.content);
+          const callId = chunkData.call_id || 'unknown';
+          const content = chunkData.content || '';
+          const contentType = chunkData.content_type || 'text';
+
+          // Find or create output message for this call
+          const outputId = `external-output-${event.run_id}-${callId}`;
+          const existingIdx = messages.findIndex(m => m.id === outputId);
+
+          if (existingIdx >= 0) {
+            // Append to existing output message
+            const updated = [...messages];
+            const existing = updated[existingIdx];
+            const currentContent = existing.content || '';
+            updated[existingIdx] = {
+              ...existing,
+              content: currentContent + content,
+              // Update styling for error type
+              isExternalError: contentType === 'error' || existing.isExternalError,
+            };
+            return updated;
+          } else {
+            // Create new output message
+            const outputMessage: ChatMessage = {
+              id: outputId,
+              role: 'assistant' as const,
+              content: content,
+              timestamp: event.timestamp,
+              runId: event.run_id,
+              agentId: agentInfo?.id || event.agent_id,
+              agentName: agentInfo?.name || event.agent_id,
+              agentAvatar: agentInfo?.avatar,
+              isExternalOutput: true,
+              isExternalError: contentType === 'error',
+            };
+            return [...messages, outputMessage];
+          }
+        } catch (e) {
+          console.error('[handleRealtimeTraceEvent] Failed to parse external_call_output_chunk:', e);
+        }
+      }
+      break;
+    }
+
+    case 'model_call_completed': {
+      // For external agents (no streaming), directly set the output
+      console.log('[handleRealtimeTraceEvent] model_call_completed received');
+
+      const outputs = event.head?.outputs;
+      if (outputs && Array.isArray(outputs)) {
+        const textOutput = outputs.find(
+          (out) => out.data_type === 'text' && out.content
+        );
+
+        if (textOutput?.content) {
+          // Check if there's already an external output message
+          const modelCallId = event.model_call_id || '';
+          const outputId = `external-output-${event.run_id}-${modelCallId}`;
+          const existingIdx = messages.findIndex(m => m.id === outputId);
+
+          if (existingIdx >= 0) {
+            // Update existing output message with final content
+            const updated = [...messages];
+            updated[existingIdx] = {
+              ...updated[existingIdx],
+              content: textOutput.content,  // Replace with final content
+            };
+            return updated;
+          }
+
+          // Find placeholder to update
+          const placeholderId = `stream-${event.run_id}`;
+          const placeholderIdx = messages.findIndex(m => m.id === placeholderId);
+
+          if (placeholderIdx >= 0) {
+            // Replace placeholder content with actual output
+            const updated = [...messages];
+            updated[placeholderIdx] = {
+              ...updated[placeholderIdx],
+              content: textOutput.content,
+            };
+            return updated;
+          }
+
+          // No placeholder found - create new assistant message
+          const assistantMessage: ChatMessage = {
+            id: `assistant-${event.event_id}`,
+            role: 'assistant' as const,
+            content: textOutput.content,
+            timestamp: event.timestamp,
+            runId: event.run_id,
+            agentId: agentInfo?.id || event.agent_id,
+            agentName: agentInfo?.name || event.agent_id,
+            agentAvatar: agentInfo?.avatar,
+          };
+          return [...messages, assistantMessage];
+        }
+      }
+      break;
     }
   }
 

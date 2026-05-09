@@ -6,7 +6,7 @@ import { tasksBrowse } from '../../services/api';
 import { useFolderStatusStore } from '../../store/folderStatusStore';
 import { FolderIcon, FileIcon, ChevronRight, Star, Loader2 } from '../Icons';
 import type { TreeNodeViewProps } from './types';
-import { isEditableFile, formatSize } from './utils';
+import { isViewableFile, formatSize } from './utils';
 import { buildChildrenFromResult } from './nodeLoading';
 import { TreeNodeContextMenu } from './ContextMenu';
 
@@ -99,10 +99,11 @@ export function TreeNodeView({
         onUpdateNode(node.path, (n) => ({ ...n, expanded: newExpanded }));
       }
     } else {
-      if (!isEditableFile(node.ext)) {
+      if (!isViewableFile(node.ext)) {
         message.warning(t('editor.binaryFileWarning', { name: node.name }));
         return;
       }
+      console.log('[TreeNodeView] File clicked:', node.name, 'ext:', node.ext, 'calling onFileSelect');
       onFileSelect(node.path);
     }
   };

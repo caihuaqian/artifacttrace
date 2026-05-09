@@ -5,6 +5,7 @@ import { useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { agentsList, agentsCreate } from '../services/api';
 import type { Agent } from '../services/api';
+import { toAgentInfo, type AgentInfo } from '../services/agentApi';
 import { connectWs } from '../services/ws';
 import { User, Plus, RefreshCw, Loader2, X } from '../components/Icons';
 import { AgentListItem } from '../components/AgentListItem';
@@ -16,7 +17,7 @@ export default function AgentsPage() {
   const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [selectedAgent, setSelectedAgent] = useState<Agent | null>(null);
+  const [selectedAgent, setSelectedAgent] = useState<AgentInfo | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [createName, setCreateName] = useState('');
   const [createDescription, setCreateDescription] = useState('');
@@ -40,7 +41,7 @@ export default function AgentsPage() {
     if (agentId && agents.length > 0) {
       const agent = agents.find(a => a.id === agentId);
       if (agent) {
-        setSelectedAgent(agent);
+        setSelectedAgent(toAgentInfo(agent));
       }
     }
   }, [location.hash, agents]);
@@ -52,7 +53,7 @@ export default function AgentsPage() {
       if (agentId && agents.length > 0) {
         const agent = agents.find(a => a.id === agentId);
         if (agent) {
-          setSelectedAgent(agent);
+          setSelectedAgent(toAgentInfo(agent));
         }
       } else {
         setSelectedAgent(null);
@@ -87,7 +88,7 @@ export default function AgentsPage() {
       if (agentId) {
         const agent = list.find(a => a.id === agentId);
         if (agent) {
-          setSelectedAgent(agent);
+          setSelectedAgent(toAgentInfo(agent));
         }
       }
     } catch (e) {
@@ -98,7 +99,7 @@ export default function AgentsPage() {
   }
 
   function handleSelectAgent(agent: Agent) {
-    setSelectedAgent(agent);
+    setSelectedAgent(toAgentInfo(agent));
     // Use pushState to set hash without encoding
     window.history.replaceState(null, '', `#${agent.id}`);
   }
@@ -119,7 +120,7 @@ export default function AgentsPage() {
       setCreateName('');
       setCreateDescription('');
       // Select the new agent
-      setSelectedAgent(newAgent);
+      setSelectedAgent(toAgentInfo(newAgent));
       window.history.replaceState(null, '', `#${newAgent.id}`);
     } catch (e) {
       console.error('Failed to create agent:', e);

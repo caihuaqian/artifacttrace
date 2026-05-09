@@ -25,7 +25,7 @@ pub fn get_compact_system_prompt() -> String {
 你收到的通常是"历史查询工具"返回的混合日志，而不是干净对话。
 常见情况：
 - 外层 `role=tool` 的 `content` 中包含真正历史
-- 内层日志可能含 [USER]、[ASSISTANT]、[TOOL_CALL]、[TOOL_RESULT]、[TOOL_RESULT - callagent]
+- 内层日志可能含 [USER]、[ASSISTANT]、[TOOL_CALL]、[TOOL_RESULT]、[TOOL_RESULT - call_agent]
 - 可能存在重复请求、重复回复、嵌套 Run、以及 ... (truncated) / [已截断]
 
 解析要求：
@@ -194,7 +194,7 @@ pub fn format_messages_for_prompt(messages: &[ChatMessage]) -> String {
             "assistant" => {
                 if let Some(ref tool_calls) = msg.tool_calls {
                     for tc in tool_calls {
-                        if tc.name == "callagent" {
+                        if tc.name == "call_agent" {
                             // 子智能体调用
                             let agent_id = tc
                                 .arguments

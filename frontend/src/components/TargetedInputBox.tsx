@@ -6,9 +6,11 @@
 //!
 //! Supports:
 //! - @agent mentions with keyboard navigation (up/down/enter/esc)
+//! - External agent mentions (CLI-based agents)
 //! - Context passing (focused file, selected text)
 //! - Queue when target agent is busy
 //! - Token estimation display
+//! - Injection plan display (with remove/add file)
 
 import { useState, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -18,8 +20,13 @@ import { useDefaultAgentStore } from '../store/defaultAgentStore';
 import { useFolderStatusStore } from '../store/folderStatusStore';
 import { useTabAttentionStore } from '../store/tabAttentionStore';
 import type { Agent } from '../services/api';
-import { runsStart, estimateTokens, tasksExportPrompt } from '../services/api';
-import { Send, User, Loader2, Copy } from './Icons';
+import type { AgentInfo } from '../services/agentApi';
+import { runsStart, tasksExportPrompt } from '../services/api';
+import { runsEstimate, type InjectionPlan } from '../services/historyApi';
+import { externalAgentsList, subscribeExternalAgentCreated, subscribeExternalAgentInitialized, subscribeExternalAgentDeleted, type InitializedExternalAgent } from '../services/agentApi';
+import { InjectionPlanList } from './InjectionPlanList';
+import { useInjectionPlanStore } from '../store/injectionPlanStore';
+import { Send, User, Loader2, Copy, Terminal, Globe } from './Icons';
 
 // Token color based on count
 function getTokenColor(tokens: number): string {
@@ -66,7 +73,7 @@ interface TargetedInputBoxProps {
   /// Available agents
   agents: Agent[];
   /// Currently selected agent in detail view (for default target)
-  selectedAgent: Agent | null;
+  selectedAgent: AgentInfo | null;
   /// Currently selected file path (for context)
   selectedFilePath?: string | null;
   /// Current text selection in editor (for context)
@@ -75,17 +82,33 @@ interface TargetedInputBoxProps {
   historyMode?: 'one_on_one' | 'workgroup';
 }
 
-/// Parse @agent mentions from input text
-function parseAgentMentions(text: string, agents: Agent[]): string[] {
+/// Unified mention item for dropdown (internal or external agent)
+interface MentionItem {
+  id: string;
+  name: string;
+  type: 'internal' | 'external';
+  agent_type?: string;  // 'cli' or 'web' (for external agents)
+  status?: string;  // For external agents: initialized, running, etc.
+}
+
+/// Parse @agent mentions from input text (handles both internal and external agents)
+function parseAgentMentions(text: string, internalAgents: Agent[], externalAgents: InitializedExternalAgent[]): string[] {
   const mentionRegex = /@(\S+)/g;
   const matches = text.match(mentionRegex) || [];
   const mentionedIds: string[] = [];
 
   for (const match of matches) {
     const name = match.slice(1);
-    const agent = agents.find((a) => a.name === name || a.id === name);
-    if (agent) {
-      mentionedIds.push(agent.id);
+    // Check internal agents first
+    const internalAgent = internalAgents.find((a) => a.name === name || a.id === name);
+    if (internalAgent) {
+      mentionedIds.push(internalAgent.id);
+      continue;
+    }
+    // Check external agents
+    const externalAgent = externalAgents.find((a) => a.agent_id === name);
+    if (externalAgent) {
+      mentionedIds.push(externalAgent.agent_id);
     }
   }
 
@@ -111,8 +134,54 @@ export function TargetedInputBox({
   const [isEstimating, setIsEstimating] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [textareaRows, setTextareaRows] = useState(1);  // Fixed rows, updated via useEffect
+  const [externalAgents, setExternalAgents] = useState<InitializedExternalAgent[]>([]);
+  const [injectionPlanExpanded, setInjectionPlanExpanded] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const highlightItemRef = useRef<HTMLButtonElement>(null);
+
+  // Use shared injection plan store
+  const injectionPlan = useInjectionPlanStore((state) => state.plan);
+  const setInjectionPlan = useInjectionPlanStore((state) => state.setPlan);
+  const setBaseTokenEstimate = useInjectionPlanStore((state) => state.setBaseTokenEstimate);
+  const removeFile = useInjectionPlanStore((state) => state.removeFile);
+  const undoRemoveFile = useInjectionPlanStore((state) => state.undoRemoveFile);
+  const getCleanPlan = useInjectionPlanStore((state) => state.getCleanPlan);
+
+  // Fetch external agents for this task
+  useEffect(() => {
+    externalAgentsList(taskId)
+      .then(setExternalAgents)
+      .catch((e) => {
+        // Don't log "WebSocket disconnected" errors - this is expected when connection closes
+        if (!(e instanceof Error && e.message === 'WebSocket disconnected')) {
+          console.error(e);
+        }
+      });
+  }, [taskId]);
+
+  // Subscribe to external agent events to sync with AgentStatusBar
+  useEffect(() => {
+    const unsubCreated = subscribeExternalAgentCreated((event) => {
+      if (event.task_id === taskId && event.agents) {
+        setExternalAgents(event.agents);
+      }
+    });
+    const unsubInitialized = subscribeExternalAgentInitialized((event) => {
+      if (event.task_id === taskId && event.agents) {
+        setExternalAgents(event.agents);
+      }
+    });
+    const unsubDeleted = subscribeExternalAgentDeleted((event) => {
+      if (event.task_id === taskId && event.agents) {
+        setExternalAgents(event.agents);
+      }
+    });
+    return () => {
+      unsubCreated();
+      unsubInitialized();
+      unsubDeleted();
+    };
+  }, [taskId]);
 
   const upsertRun = useTaskChannelStore((state) => state.upsertRun);
   const setSelectedRun = useTaskChannelStore((state) => state.setSelectedRun);
@@ -133,14 +202,26 @@ export function TargetedInputBox({
     }
   }, [mentionHighlightIndex]);
 
-  // Filter agents for mention list
-  const filteredAgents = agents.filter((a) =>
-    a.name.toLowerCase().includes(mentionFilter.toLowerCase()) ||
-    a.id.toLowerCase().includes(mentionFilter.toLowerCase())
+  // Build combined mention items list (internal + external agents)
+  const mentionItems: MentionItem[] = [
+    ...agents.map(a => ({ id: a.id, name: a.name, type: 'internal' as const })),
+    ...externalAgents.map(a => ({
+      id: a.agent_id,
+      name: a.agent_id,
+      type: 'external' as const,
+      agent_type: a.agent_type,
+      status: a.status,
+    })),
+  ];
+
+  // Filter agents for mention list (both internal and external)
+  const filteredMentionItems = mentionItems.filter((item) =>
+    item.name.toLowerCase().includes(mentionFilter.toLowerCase()) ||
+    item.id.toLowerCase().includes(mentionFilter.toLowerCase())
   );
 
   // Track previous filtered length for highlight reset
-  const prevFilteredLengthRef = useRef(filteredAgents.length);
+  const prevFilteredLengthRef = useRef(filteredMentionItems.length);
 
   // Update textarea rows via useEffect (not during render)
   useEffect(() => {
@@ -152,11 +233,11 @@ export function TargetedInputBox({
 
   // Update mention highlight index via useEffect (not during render)
   useEffect(() => {
-    if (filteredAgents.length !== prevFilteredLengthRef.current) {
-      prevFilteredLengthRef.current = filteredAgents.length;
+    if (filteredMentionItems.length !== prevFilteredLengthRef.current) {
+      prevFilteredLengthRef.current = filteredMentionItems.length;
       setMentionHighlightIndex(0);
     }
-  }, [filteredAgents.length]);
+  }, [filteredMentionItems.length]);
 
   // Get stored default agent ID
   const storedDefaultAgentId = useDefaultAgentStore((state) => state.defaultAgentId);
@@ -169,10 +250,10 @@ export function TargetedInputBox({
   const defaultAgentId = defaultAgent?.id || null;
   const defaultAgentName = defaultAgent?.name || '';
 
-  // Token estimation with debounce
+  // Token estimation with debounce (also gets injection_plan)
   useEffect(() => {
     // 获取目标 agent 列表
-    const mentionIds = parseAgentMentions(inputText, agents);
+    const mentionIds = parseAgentMentions(inputText, agents, externalAgents);
     let targetIds: string[];
 
     if (mentionIds.length > 0) {
@@ -204,36 +285,65 @@ export function TargetedInputBox({
           tab_attention: getTabAttentionContext(),
         };
 
-        // 对每个 agent 分别预估并累加
-        const estimates = await Promise.all(
+        // 对每个 agent 分别预估 - 使用 runsEstimate 获取 injection_plan
+        const estimateResponses = await Promise.all(
           targetIds.map(agentId =>
-            estimateTokens(taskId, agentId, inputText || undefined, context, historyMode)
+            runsEstimate(taskId, agentId, inputText || undefined, context, historyMode)
           )
         );
 
-        const totalTokens = estimates.reduce((sum, e) => sum + e.total_tokens, 0);
+        // 合并 injection_plan - 只使用第一个 agent 的 plan 作为基础
+        // 后续 agent 的 plan 需要合并（复杂场景）
+        if (estimateResponses.length > 0 && estimateResponses[0].injection_plan) {
+          setInjectionPlan(estimateResponses[0].injection_plan);
+        }
+
+        // 合并 token 统计
+        const tokenStats = estimateResponses.map(e => e.token_stats);
+        const totalTokens = tokenStats.reduce((sum, e) => sum + e.total_tokens, 0);
+
+        // 计算基础 token（不包含 Layer 4 和 Layer 6，这些会随 injection_plan 变化）
+        const baseTokens = {
+          identity_tokens: tokenStats.reduce((s, e) => s + e.identity_tokens, 0),
+          history_summary_tokens: tokenStats.reduce((s, e) => s + e.history_summary_tokens, 0),
+          recent_history_tokens: tokenStats.reduce((s, e) => s + e.recent_history_tokens, 0),
+          environment_tokens: tokenStats.reduce((s, e) => s + e.environment_tokens, 0),
+          user_question_tokens: tokenStats.reduce((s, e) => s + e.user_question_tokens, 0),
+        };
+        const baseTotal = baseTokens.identity_tokens + baseTokens.history_summary_tokens + baseTokens.recent_history_tokens + baseTokens.environment_tokens + baseTokens.user_question_tokens;
+
+        // 保存基础 token（用于动态计算）- 保存到 store
+        const baseEstimate = {
+          identity_tokens: baseTokens.identity_tokens,
+          history_summary_tokens: baseTokens.history_summary_tokens,
+          recent_history_tokens: baseTokens.recent_history_tokens,
+          environment_tokens: baseTokens.environment_tokens,
+          user_question_tokens: baseTokens.user_question_tokens,
+          total_tokens: baseTotal,
+        };
+        setBaseTokenEstimate(baseEstimate);
 
         // 合并结果 - 更新为新字段名
         setTokenEstimate({
-          identity_tokens: estimates.reduce((s, e) => s + e.identity_tokens, 0),
-          history_summary_tokens: estimates.reduce((s, e) => s + e.history_summary_tokens, 0),
-          recent_history_tokens: estimates.reduce((s, e) => s + e.recent_history_tokens, 0),
-          task_context_tokens: estimates.reduce((s, e) => s + e.task_context_tokens, 0),
-          environment_tokens: estimates.reduce((s, e) => s + e.environment_tokens, 0),
-          working_set_tokens: estimates.reduce((s, e) => s + e.working_set_tokens, 0),
-          user_question_tokens: estimates.reduce((s, e) => s + e.user_question_tokens, 0),
+          identity_tokens: baseTokens.identity_tokens,
+          history_summary_tokens: baseTokens.history_summary_tokens,
+          recent_history_tokens: baseTokens.recent_history_tokens,
+          task_context_tokens: tokenStats.reduce((s, e) => s + e.task_context_tokens, 0),
+          environment_tokens: baseTokens.environment_tokens,
+          working_set_tokens: tokenStats.reduce((s, e) => s + e.working_set_tokens, 0),
+          user_question_tokens: baseTokens.user_question_tokens,
           total_tokens: totalTokens,
           layer_breakdown: {
-            layer1_identity: estimates.reduce((s, e) => s + e.layer_breakdown.layer1_identity, 0),
-            layer2_history_summary: estimates.reduce((s, e) => s + e.layer_breakdown.layer2_history_summary, 0),
-            layer3_recent_history: estimates.reduce((s, e) => s + e.layer_breakdown.layer3_recent_history, 0),
-            layer4_task_context: estimates.reduce((s, e) => s + e.layer_breakdown.layer4_task_context, 0),
-            layer5_environment: estimates.reduce((s, e) => s + e.layer_breakdown.layer5_environment, 0),
-            layer6_working_set: estimates.reduce((s, e) => s + e.layer_breakdown.layer6_working_set, 0),
-            layer7_user_question: estimates.reduce((s, e) => s + e.layer_breakdown.layer7_user_question, 0),
+            layer1_identity: baseTokens.identity_tokens,
+            layer2_history_summary: baseTokens.history_summary_tokens,
+            layer3_recent_history: baseTokens.recent_history_tokens,
+            layer4_task_context: tokenStats.reduce((s, e) => s + e.layer_breakdown.layer4_task_context, 0),
+            layer5_environment: baseTokens.environment_tokens,
+            layer6_working_set: tokenStats.reduce((s, e) => s + e.layer_breakdown.layer6_working_set, 0),
+            layer7_user_question: baseTokens.user_question_tokens,
           },
-          has_history_summary: estimates.some(e => e.has_history_summary),
-          recent_messages_count: estimates.reduce((s, e) => s + e.recent_messages_count, 0),
+          has_history_summary: tokenStats.some(e => e.has_history_summary),
+          recent_messages_count: tokenStats.reduce((s, e) => s + e.recent_messages_count, 0),
         });
       } catch (err) {
         console.error('Token estimation failed:', err);
@@ -242,13 +352,31 @@ export function TargetedInputBox({
     }, 500);
 
     return () => clearTimeout(timer);
-  }, [inputText, taskId, selectedAgent?.id, defaultAgentId, selectedFilePath, currentSelection, historyMode, agents]);
+  }, [inputText, taskId, selectedAgent?.id, defaultAgentId, selectedFilePath, currentSelection, historyMode, agents, externalAgents]);
+
+  // Handle remove file from injection plan - use store method
+  function handleRemoveFromPlan(path: string) {
+    removeFile(path);
+    // Update tokenEstimate based on current plan state after store update
+    // Note: store handles its own token recalculation
+  }
+
+  // Handle undo remove - use store method
+  function handleUndoRemove(path: string) {
+    undoRemoveFile(path);
+    // Store handles token recalculation internally
+  }
+
+  // Clean injection_plan for API calls - use store method
+  function cleanInjectionPlan(): InjectionPlan | undefined {
+    return getCleanPlan();
+  }
 
   // Handle mention selection
-  function handleSelectMention(agent: Agent) {
+  function handleSelectMention(item: MentionItem) {
     const lastAtIndex = inputText.lastIndexOf('@');
     const beforeAt = inputText.slice(0, lastAtIndex);
-    setInputText(`${beforeAt}@${agent.name} `);
+    setInputText(`${beforeAt}@${item.name} `);
     setShowMentionList(false);
     setMentionHighlightIndex(0);
     if (inputRef.current) {
@@ -327,14 +455,21 @@ export function TargetedInputBox({
           inputs: { prompt: text },
           context,
           history_mode: historyMode,
+          injection_plan: cleanInjectionPlan(),  // Clean before sending
         });
 
-        // Check if run was queued by backend
+        // Check run status from backend response
+        // - 'queued': 排队中（内置智能体或外部智能体忙）
+        // - 'started': 已启动（外部智能体立即执行）
         if (result.status === 'queued') {
           queuedAgentNames.push(agent?.name || agentId);
           // run_queued event will be received via WebSocket to update store
-        } else {
+          console.log(`[TargetedInputBox] Agent ${agentId} queued, queue_id:`, result.queue_id);
+        } else if (result.status === 'started' && result.run_id) {
+          // External agent started immediately - create placeholder run
+          // run_started event will be received via WebSocket to finalize
           startedRunIds.push(result.run_id);
+          console.log(`[TargetedInputBox] External agent ${agentId} started, run_id:`, result.run_id);
 
           const timestamp = Date.now();
           upsertRun(taskId, {
@@ -357,6 +492,9 @@ export function TargetedInputBox({
               },
             ],
           });
+        } else {
+          // Unknown status or missing run_id - log warning
+          console.warn('[TargetedInputBox] Unexpected runs.start result:', result);
         }
       } catch (e) {
         console.error('Failed to start run:', e);
@@ -415,6 +553,7 @@ export function TargetedInputBox({
         user_input: inputText || undefined,  // 包含用户当前输入
         context,
         history_limit: 20,
+        injection_plan: cleanInjectionPlan(),  // Clean before sending
       });
 
       // Copy to clipboard
@@ -435,8 +574,8 @@ export function TargetedInputBox({
 
     const text = inputText.trim();
 
-    // Parse @mentions
-    const explicitMentions = parseAgentMentions(inputText, agents);
+    // Parse @mentions (both internal and external)
+    const explicitMentions = parseAgentMentions(inputText, agents, externalAgents);
 
     let targetAgents: string[] = [];
 
@@ -471,8 +610,14 @@ export function TargetedInputBox({
     : t('taskDetail.inputPlaceholderSimple');
 
   // Real-time parse of @mentions in current input
-  const currentMentions = parseAgentMentions(inputText, agents);
-  const currentMentionNames = currentMentions.map(id => agents.find(a => a.id === id)?.name || id);
+  const currentMentions = parseAgentMentions(inputText, agents, externalAgents);
+  const currentMentionNames = currentMentions.map(id => {
+    const internalAgent = agents.find(a => a.id === id);
+    if (internalAgent) return internalAgent.name;
+    const externalAgent = externalAgents.find(a => a.agent_id === id);
+    if (externalAgent) return externalAgent.agent_id;
+    return id;
+  });
 
   // Determine display targets with queue status
   let displayTargets: { name: string; isRunning: boolean; queueLength: number }[] = [];
@@ -518,6 +663,17 @@ export function TargetedInputBox({
       position: 'relative',
       background: 'var(--bg)',
     }}>
+      {/* Injection Plan List - shows files to be injected */}
+      {injectionPlan && (
+        <InjectionPlanList
+          plan={injectionPlan}
+          onRemove={handleRemoveFromPlan}
+          onUndoRemove={handleUndoRemove}
+          expanded={injectionPlanExpanded}
+          onToggleExpand={() => setInjectionPlanExpanded(!injectionPlanExpanded)}
+        />
+      )}
+
       {/* Hint bar - shows target context in real-time */}
       <div style={{
         fontSize: 'var(--text-caption2)',
@@ -635,16 +791,16 @@ export function TargetedInputBox({
             if (isComposing) return;
 
             // Handle mention list navigation
-            if (showMentionList && filteredAgents.length > 0) {
+            if (showMentionList && filteredMentionItems.length > 0) {
               if (e.key === 'ArrowDown') {
                 e.preventDefault();
-                setMentionHighlightIndex(i => (i + 1) % filteredAgents.length);
+                setMentionHighlightIndex(i => (i + 1) % filteredMentionItems.length);
               } else if (e.key === 'ArrowUp') {
                 e.preventDefault();
-                setMentionHighlightIndex(i => (i - 1 + filteredAgents.length) % filteredAgents.length);
+                setMentionHighlightIndex(i => (i - 1 + filteredMentionItems.length) % filteredMentionItems.length);
               } else if (e.key === 'Enter') {
                 e.preventDefault();
-                handleSelectMention(filteredAgents[mentionHighlightIndex]);
+                handleSelectMention(filteredMentionItems[mentionHighlightIndex]);
               } else if (e.key === 'Escape') {
                 e.preventDefault();
                 setShowMentionList(false);
@@ -698,7 +854,7 @@ export function TargetedInputBox({
       </div>
 
       {/* Mention dropdown */}
-      {showMentionList && filteredAgents.length > 0 && (
+      {showMentionList && filteredMentionItems.length > 0 && (
         <div style={{
           position: 'absolute',
           bottom: '100%',
@@ -713,11 +869,11 @@ export function TargetedInputBox({
           overflow: 'auto',
           zIndex: 10,
         }}>
-          {filteredAgents.map((agent, index) => (
+          {filteredMentionItems.map((item, index) => (
             <button
-              key={agent.id}
+              key={`${item.type}-${item.id}`}
               ref={index === mentionHighlightIndex ? highlightItemRef : null}
-              onClick={() => handleSelectMention(agent)}
+              onClick={() => handleSelectMention(item)}
               onMouseEnter={() => setMentionHighlightIndex(index)}
               className="focus-ring"
               style={{
@@ -732,19 +888,36 @@ export function TargetedInputBox({
                 cursor: 'pointer',
               }}
             >
-              <User size={14} style={{ color: 'var(--text-tertiary)' }} />
+              {item.type === 'internal' ? (
+                <User size={14} style={{ color: 'var(--text-tertiary)' }} />
+              ) : item.agent_type === 'web' ? (
+                <Globe size={14} style={{ color: 'var(--system-blue)' }} />
+              ) : (
+                <Terminal size={14} style={{ color: 'var(--system-purple)' }} />
+              )}
               <span style={{
                 fontSize: 'var(--text-footnote)',
                 fontWeight: 'var(--weight-medium)',
                 color: 'var(--text-primary)',
               }}>
-                {agent.name}
+                {item.name}
               </span>
+              {item.type === 'external' && (
+                <span style={{
+                  fontSize: 'var(--text-caption2)',
+                  color: item.agent_type === 'web' ? 'var(--system-blue)' : 'var(--system-purple)',
+                  background: 'var(--bg-secondary)',
+                  padding: '1px 4px',
+                  borderRadius: 'var(--radius-sm)',
+                }}>
+                  {item.agent_type === 'web' ? 'Web' : 'CLI'}
+                </span>
+              )}
               <span style={{
                 fontSize: 'var(--text-caption2)',
                 color: 'var(--text-tertiary)',
               }}>
-                {agent.id}
+                {item.id}
               </span>
             </button>
           ))}

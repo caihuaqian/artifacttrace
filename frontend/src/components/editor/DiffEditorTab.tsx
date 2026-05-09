@@ -156,14 +156,30 @@ export default function DiffEditorTab({ fileId, filePath, fileName, fileType, di
 
     //! Ensure both original and modified editors have consistent wordWrap
     //! Monaco DiffEditor sometimes has inconsistent wordWrap in side-by-side mode
-    const originalEditor = editor.getOriginalEditor();
-    const modifiedEditor = editor.getModifiedEditor();
+    //! Need to apply wordWrap after Monaco fully initializes
+    const applyWordWrap = () => {
+      //! Use DiffEditor's updateOptions to set wordWrap for both sides
+      editor.updateOptions({ wordWrap: 'on', diffWordWrap: 'on' });
 
-    if (originalEditor && modifiedEditor) {
-      originalEditor.updateOptions({ wordWrap: 'on' });
-      modifiedEditor.updateOptions({ wordWrap: 'on' });
-      console.log('[DiffEditorTab] Both editors updated with wordWrap: on');
-    }
+      //! Also directly update each editor
+      const originalEditor = editor.getOriginalEditor();
+      const modifiedEditor = editor.getModifiedEditor();
+
+      if (originalEditor) {
+        originalEditor.updateOptions({ wordWrap: 'on' });
+      }
+      if (modifiedEditor) {
+        modifiedEditor.updateOptions({ wordWrap: 'on' });
+      }
+    };
+
+    //! Apply immediately
+    applyWordWrap();
+
+    //! Also apply after delays (Monaco may reset wordWrap during model init)
+    setTimeout(applyWordWrap, 100);
+    setTimeout(applyWordWrap, 300);
+    setTimeout(applyWordWrap, 500);
   };
 
   //! Build select options
@@ -175,6 +191,31 @@ export default function DiffEditorTab({ fileId, filePath, fileName, fileType, di
   //! Get diff contents
   const originalContent = contents[fileId + ':original'] || '';
   const modifiedContent = contents[fileId + ':modified'] || '';
+
+  //! Re-apply wordWrap when content changes (version switch)
+  useEffect(() => {
+    if (diffEditorRef.current) {
+      const applyWordWrap = () => {
+        //! Use DiffEditor's updateOptions
+        diffEditorRef.current.updateOptions({ wordWrap: 'on', diffWordWrap: 'on' });
+
+        //! Also directly update each editor
+        const originalEditor = diffEditorRef.current.getOriginalEditor();
+        const modifiedEditor = diffEditorRef.current.getModifiedEditor();
+
+        if (originalEditor) {
+          originalEditor.updateOptions({ wordWrap: 'on' });
+        }
+        if (modifiedEditor) {
+          modifiedEditor.updateOptions({ wordWrap: 'on' });
+        }
+      };
+
+      applyWordWrap();
+      setTimeout(applyWordWrap, 100);
+      setTimeout(applyWordWrap, 300);
+    }
+  }, [originalContent, modifiedContent]);
 
   return (
     <div style={{ height: '100%', width: '100%' }}>
@@ -241,9 +282,14 @@ export default function DiffEditorTab({ fileId, filePath, fileName, fileType, di
           renderSideBySide: true,
           minimap: { enabled: false },
           scrollBeyondLastLine: false,
+          fontFamily: 'Menlo, Monaco, Consolas, "SF Mono", "JetBrains Mono", "Courier New", monospace',
           fontSize: 14,
           lineNumbers: 'on',
           wordWrap: 'on',
+          //! Ensure original editor also wraps
+          originalEditable: false,
+          //! Diff-specific wordWrap option
+          diffWordWrap: 'on',
           automaticLayout: true,
         }}
         theme="vs-light"

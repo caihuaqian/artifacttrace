@@ -60,22 +60,29 @@ pub async fn handle_settings(msg: &ClientMessage) -> ServerMessage {
 
 /// settings.get - 获取当前配置
 fn handle_settings_get(msg: &ClientMessage) -> ServerMessage {
+    tracing::info!("=== settings.get START === id={:?}", msg.id);
+
     match get_settings() {
         Some(settings) => {
+            tracing::info!("settings.get: settings found, building MCP status");
             // 构建 MCP server 状态
             let mcp_status = get_mcp_status();
 
+            tracing::info!("settings.get: sending success response");
             ServerMessage::success(&msg.msg_type, msg.id.clone(), serde_json::json!({
                 "settings": settings_to_json(&settings),
                 "mcp_status": mcp_status
             }))
         }
-        None => ServerMessage::error(
-            &msg.msg_type,
-            msg.id.clone(),
-            ErrorCode::WorkspaceNotInitialized,
-            "Settings not initialized"
-        ),
+        None => {
+            tracing::error!("settings.get: settings not initialized");
+            ServerMessage::error(
+                &msg.msg_type,
+                msg.id.clone(),
+                ErrorCode::WorkspaceNotInitialized,
+                "Settings not initialized"
+            )
+        },
     }
 }
 

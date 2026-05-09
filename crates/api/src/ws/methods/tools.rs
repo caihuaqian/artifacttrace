@@ -14,6 +14,7 @@ const BUILTIN_TOOLS: &[(&str, &str)] = &[
     ("apply_patch", "Apply precise edits"),
     ("shell", "Execute shell commands"),
     ("call_agent", "Delegate to sub-agent"),
+    ("external_agent", "Manage external agent instances"),
     ("glob", "Find files by pattern"),
     ("list_dir", "List directory contents"),
     ("search_file", "Search in files"),

@@ -104,7 +104,7 @@ pub struct Settings {
     #[serde(rename = "maxAgentDepth", default = "default_max_agent_depth")]
     pub max_agent_depth: u32,
 
-    /// 每个 run 最多调用的 callagent 次数 (default: 5)
+    /// 每个 run 最多调用的 call_agent 次数 (default: 5)
     /// 防止单个 run 消耗过多资源
     #[serde(rename = "maxCallagentPerRun", default = "default_max_callagent_per_run")]
     pub max_callagent_per_run: u32,

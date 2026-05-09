@@ -2,6 +2,7 @@
 
 use crate::run_registry::get_run_registry;
 use crate::ws::message::*;
+use artifacttrace_executor::get_external_agent_queue;
 
 /// runs.get_queue - 获取队列状态
 pub async fn handle_runs_get_queue(msg: &ClientMessage) -> ServerMessage {
@@ -32,23 +33,38 @@ pub async fn handle_runs_get_queue(msg: &ClientMessage) -> ServerMessage {
     }
 }
 
-/// runs.cancel_queued - 取消队列中的请求
+/// runs.cancel_queued - 取消队列中的请求（支持内置和外部智能体）
 pub async fn handle_runs_cancel_queued(msg: &ClientMessage) -> ServerMessage {
     let params: Result<RunsCancelQueuedParams, _> = msg.parse_payload();
 
     match params {
         Ok(p) => {
+            // 先尝试内置智能体队列
             let registry = get_run_registry();
             let removed = registry.cancel_queued(&p.queue_id).await;
 
             if removed {
-                ServerMessage::success(&msg.msg_type, msg.id.clone(), serde_json::json!({
+                return ServerMessage::success(&msg.msg_type, msg.id.clone(), serde_json::json!({
                     "cancelled": true,
-                    "queue_id": p.queue_id
-                }))
-            } else {
-                ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::InternalError, "Queue item not found or already started")
+                    "queue_id": p.queue_id,
+                    "queue_type": "internal"
+                }));
             }
+
+            // 如果内置队列没找到，尝试外部智能体队列
+            let external_queue = get_external_agent_queue();
+            let external_removed = external_queue.cancel_queued_request(&p.queue_id).await;
+
+            if external_removed {
+                return ServerMessage::success(&msg.msg_type, msg.id.clone(), serde_json::json!({
+                    "cancelled": true,
+                    "queue_id": p.queue_id,
+                    "queue_type": "external"
+                }));
+            }
+
+            // 都没找到
+            ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::InternalError, "Queue item not found or already started")
         }
         Err(_) => ServerMessage::error(&msg.msg_type, msg.id.clone(), ErrorCode::InvalidParams, "Invalid parameters"),
     }

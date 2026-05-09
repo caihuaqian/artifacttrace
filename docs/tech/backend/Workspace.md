@@ -184,7 +184,7 @@ avatar: "🐌"
 default_model: "openai-gpt-4"
 tool_permissions:
   mode: "whitelist"
-  allowed: ["read_file", "write_file", "search_file", "callagent"]
+  allowed: ["read_file", "write_file", "search_file", "call_agent"]
   denied: ["delete_file", "run_shell"]
 variables:
   DEFAULT_TIMEOUT: 60
@@ -224,7 +224,7 @@ metadata:
 
 用于写入文件内容。参数：path, content
 
-## callagent
+## call_agent
 
 委托任务给其他 Agent。参数：agent_id, prompt
 ```

@@ -162,7 +162,7 @@
     "maxAgentDepth": "Max Agent Depth",
     "maxAgentDepthExtra": "Maximum depth for agent-to-agent delegation calls (default: 4, prevents infinite chains)",
     "maxCallagentPerRun": "Max Callagent Per Run",
-    "maxCallagentPerRunExtra": "Maximum callagent calls allowed per run (default: 4, prevents resource exhaustion)",
+    "maxCallagentPerRunExtra": "Maximum call_agent calls allowed per run (default: 4, prevents resource exhaustion)",
     "runTimeoutSeconds": "Run Timeout (seconds)",
     "runTimeoutSecondsExtra": "Maximum execution time for a run (default: 600 = 10 minutes)",
     "saveSettings": "Save Settings",
@@ -312,7 +312,9 @@
     "edit": "Edit",
     "preview": "Preview",
     "save": "Save",
-    "expand": "Expand"
+    "expand": "Expand",
+    "addToInjectionContext": "Add to injection context",
+    "addedToInjectionContext": "Added {{name}} to injection context"
   },
   "runFeed": {
     "seconds": "{{count}}s",
@@ -355,16 +357,37 @@
     "stopFailed": "Stop failed",
     "cancelFailed": "Cancel failed",
     "availableAgents": "Available agents:",
+    "externalAgents": "External agents:",
     "viewQueue": "View queue",
     "stop": "Stop",
     "queuedMessages": "{{count}} messages in queue:",
     "noSummary": "(no summary)",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "status": "Query Status",
+    "updateContext": "Update Context",
+    "takeover": "Takeover Session",
+    "sendMessage": "Send Message",
+    "delete": "Delete Instance",
+    "needsInit": "Needs Init",
+    "initFailed": "Init Failed",
+    "contextFull": "Context Full",
+    "init": "Initialize",
+    "sessionNotFound": "Session not found",
+    "statusFailed": "Query status failed",
+    "updateContextFailed": "Update context failed",
+    "takeoverFailed": "Takeover failed",
+    "takeoverUrlCopied": "Takeover URL copied to clipboard",
+    "takeoverCommandCopied": "Takeover command copied to clipboard",
+    "copyTakeoverUrl": "Copy Takeover URL",
+    "copyTakeoverCommand": "Copy Takeover Command",
+    "copied": "Copied",
+    "openTakeoverUrl": "Open Takeover URL"
   },
   "docs": {
     "quick-start": "Quick Start",
     "tasks": "Task Management",
     "agents": "Using Agents",
+    "external_agents": "External Agents",
     "files": "File Operations",
     "trace": "Viewing Traces",
     "settings": "Configuration",
@@ -436,5 +459,17 @@
     "clickToOpen": "Click to view in editor",
     "openInTab": "Open in Tab",
     "triggerMessage": "Trigger Message"
+  },
+  "preview": {
+    "loading": "Loading...",
+    "zoom": "Zoom",
+    "imageLoadFailed": "Failed to load image",
+    "downloadFile": "Download file",
+    "openInNewTab": "Open in new tab",
+    "spreadsheetLoadFailed": "Failed to load spreadsheet",
+    "emptySpreadsheet": "Empty spreadsheet",
+    "rowsCount": "Rows",
+    "columnsCount": "Columns",
+    "truncated": "Showing first"
   }
 }

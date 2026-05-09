@@ -120,7 +120,10 @@ export function ToolOutputStatusBar({ taskId }: ToolOutputStatusBarProps) {
           }
         }
       } catch (e) {
-        console.error('[ToolOutputStatusBar] Failed to list running background tools:', e);
+        // Don't log "WebSocket disconnected" errors - this is expected when connection closes
+        if (!(e instanceof Error && e.message === 'WebSocket disconnected')) {
+          console.error('[ToolOutputStatusBar] Failed to list running background tools:', e);
+        }
       }
     }
     fetchRunningTools();

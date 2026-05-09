@@ -77,15 +77,20 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   // ─────────────────────────────────────────────────────────────────────
 
   loadSettings: async () => {
+    console.log('[SettingsStore] loadSettings START');
     set({ isLoading: true, error: null });
     try {
+      console.log('[SettingsStore] calling settingsGet()...');
       const response: SettingsGetResponse = await settingsGet();
+      console.log('[SettingsStore] settingsGet() returned:', response);
       set({
         settings: response.settings,
         mcpStatus: response.mcp_status || {},
         isLoading: false,
       });
+      console.log('[SettingsStore] loadSettings COMPLETE');
     } catch (e) {
+      console.error('[SettingsStore] loadSettings FAILED:', e);
       const error = e instanceof Error ? e.message : 'Failed to load settings';
       set({ error, isLoading: false });
     }
@@ -116,15 +121,20 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   // ─────────────────────────────────────────────────────────────────────
 
   loadAgents: async () => {
+    console.log('[SettingsStore] loadAgents START');
     try {
+      console.log('[SettingsStore] calling agentsList()...');
       const agents = await agentsList();
+      console.log('[SettingsStore] agentsList() returned:', agents);
       set({ agents });
 
       // 如果没有选中的 agent，默认选中第一个
       if (!get().selectedAgentId && agents.length > 0) {
         set({ selectedAgentId: agents[0].id });
       }
+      console.log('[SettingsStore] loadAgents COMPLETE');
     } catch (e) {
+      console.error('[SettingsStore] loadAgents FAILED:', e);
       const error = e instanceof Error ? e.message : 'Failed to load agents';
       set({ error });
     }

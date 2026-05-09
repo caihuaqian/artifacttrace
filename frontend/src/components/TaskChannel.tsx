@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { useTaskChannelStore } from '../store/taskChannelStore';
 import type { RunFeedCard } from '../types/runFeed';
 import type { Agent } from '../services/api';
+import type { AgentInfo } from '../services/agentApi';
 import type { RunState } from '../store/taskChannelStore';
 import { runsList, runsTokenStats } from '../services/api';
 import { TargetedInputBox } from './TargetedInputBox';
@@ -47,7 +48,7 @@ interface TaskChannelProps {
   /// Currently selected file path in file tree
   selectedFilePath?: string | null;
   /// Currently selected agent (for default target or agent mode)
-  selectedAgent?: Agent | null;
+  selectedAgent?: AgentInfo | null;
   /// Currently selected run ID (for run_detail mode)
   selectedRunId?: string | null;
   /// Whether to show the input box (default: true)
@@ -112,7 +113,10 @@ export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, sel
           loadHistoryRuns(taskId, result.runs, agents);
         })
         .catch((e) => {
-          console.error('Failed to load run history:', e);
+          // Don't log "WebSocket disconnected" errors - this is expected when connection closes
+          if (!(e instanceof Error && e.message === 'WebSocket disconnected')) {
+            console.error('Failed to load run history:', e);
+          }
           setHistoryLoaded(taskId, true);
         })
         .finally(() => {
@@ -128,7 +132,10 @@ export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, sel
         const result = await runsTokenStats(taskId);
         setTaskTokens(taskId, result.input_tokens, result.output_tokens);
       } catch (e) {
-        console.error('Failed to fetch token stats:', e);
+        // Don't log "WebSocket disconnected" errors - this is expected when connection closes
+        if (!(e instanceof Error && e.message === 'WebSocket disconnected')) {
+          console.error('Failed to fetch token stats:', e);
+        }
       }
     }
     fetchTokenStats();

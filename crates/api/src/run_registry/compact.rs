@@ -143,7 +143,7 @@ impl RunRegistry {
     /// This will:
     /// 1. Update compact_state to Completed
     /// 2. Send compact_completed event (persisted)
-    /// 3. Delay unregister (5 seconds) to allow frontend to receive the event on refresh
+    /// 3. Remove compact from runs
     /// 4. Trigger scheduler to process queued runs
     pub async fn complete_compact(
         &self,
@@ -192,18 +192,18 @@ impl RunRegistry {
             }
         }
 
-        // Trigger scheduler to process queued runs immediately
-        self.wakeup.notify_one();
-
         tracing::info!("Compact {} completed for task {}", compact_id, task_id);
 
-        // Delay unregister to allow frontend to recover state on refresh
-        let task_id_delay = task_id.to_string();
-        tokio::spawn(async move {
-            tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
-            super::get_run_registry().unregister(&task_id_delay, "compact").await;
-            tracing::info!("Compact run unregistered after delay for task {}", task_id_delay);
-        });
+        // Remove compact from runs BEFORE triggering scheduler
+        // This ensures queued messages can be processed immediately
+        {
+            let mut runs = self.runs.write().await;
+            runs.remove(&key);
+        }
+        tracing::info!("Compact run unregistered for task {}", task_id);
+
+        // Trigger scheduler to process queued runs
+        self.wakeup.notify_one();
     }
 
     /// Fail a compact run.
@@ -211,7 +211,7 @@ impl RunRegistry {
     /// This will:
     /// 1. Update compact_state to Failed
     /// 2. Send compact_failed event (persisted)
-    /// 3. Delay unregister (5 seconds) to allow frontend to receive the event on refresh
+    /// 3. Remove compact from runs
     /// 4. Trigger scheduler to process queued runs
     pub async fn fail_compact(
         &self,
@@ -258,18 +258,17 @@ impl RunRegistry {
             }
         }
 
-        // Trigger scheduler to process queued runs immediately
-        self.wakeup.notify_one();
-
         tracing::info!("Compact {} failed for task {}: {}", compact_id, task_id, error);
 
-        // Delay unregister to allow frontend to recover state on refresh
-        let task_id_delay = task_id.to_string();
-        tokio::spawn(async move {
-            tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
-            super::get_run_registry().unregister(&task_id_delay, "compact").await;
-            tracing::info!("Compact run unregistered after delay for task {}", task_id_delay);
-        });
+        // Remove compact from runs BEFORE triggering scheduler
+        {
+            let mut runs = self.runs.write().await;
+            runs.remove(&key);
+        }
+        tracing::info!("Compact run unregistered for task {}", task_id);
+
+        // Trigger scheduler to process queued runs
+        self.wakeup.notify_one();
     }
 
     /// Check if a task is currently compacting.

@@ -58,8 +58,8 @@ export default function MultiTabEditor({
   //! Get active tab
   const activeTab = getActiveTab();
 
-  // Debug log for TerminalTab rendering
-  console.log('[MultiTabEditor] Render - activeTab:', activeTab?.fileId, 'isTerminalTab:', activeTab?.isTerminalTab, 'toolContextId:', activeTab?.terminalInfo?.toolContextId?.slice(0, 12));
+  // Debug log for TerminalTab rendering and fileType
+  console.log('[MultiTabEditor] Render - activeTab:', activeTab?.fileId, 'fileName:', activeTab?.fileName, 'fileType:', activeTab?.fileType, 'isTerminalTab:', activeTab?.isTerminalTab, 'toolContextId:', activeTab?.terminalInfo?.toolContextId?.slice(0, 12));
 
   //! Handle tab close - notify parent to sync selectedFilePath
   const handleTabClose = useCallback((closedFileId: string) => {
@@ -78,9 +78,20 @@ export default function MultiTabEditor({
   }, [tabs, onTabClose]);
 
   //! Handle file content load
+  //! Only load for regular file tabs (not terminal/backgroundTool/diff/versionHistory)
   const handleLoadContent = useCallback(async (fileId: string) => {
     const tab = tabs.find(t => t.fileId === fileId);
     if (!tab) return;
+
+    // Skip loading for special tab types or tabs without valid filePath
+    if (tab.isTerminalTab ||
+        tab.isBackgroundToolTab ||
+        tab.isDiffTab ||
+        tab.isVersionHistoryTab ||
+        tab.fileType === 'binary' ||
+        !tab.filePath) {  // Skip if filePath is empty (e.g. virtual tabs)
+      return;
+    }
 
     try {
       const content = await fileRead(taskId, tab.filePath);
@@ -176,8 +187,9 @@ export default function MultiTabEditor({
     );
   }
 
-  //! Binary file handling
+  //! Binary file handling (skip image/document/spreadsheet - handled by EditorArea)
   if (activeTab && activeTab.fileType === FileType.Binary) {
+    console.log('[MultiTabEditor] Binary file detected, showing placeholder for:', activeTab.fileName);
     return (
       <div className="multi-tab-editor">
         <TabBar onReload={handleReload} onSave={handleSaveFile} onTabClose={handleTabClose} />
@@ -187,6 +199,11 @@ export default function MultiTabEditor({
         </div>
       </div>
     );
+  }
+
+  //! Debug log for previewable files
+  if (activeTab && (activeTab.fileType === FileType.Image || activeTab.fileType === FileType.Document || activeTab.fileType === FileType.Spreadsheet)) {
+    console.log('[MultiTabEditor] Previewable file:', activeTab.fileName, 'fileType:', activeTab.fileType, 'rendering EditorArea');
   }
 
   //! Content for display

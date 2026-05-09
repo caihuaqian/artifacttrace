@@ -69,7 +69,10 @@ export function useTaskEvents({
         }
       })
       .catch((e) => {
-        console.error('[TaskDetail] Failed to subscribe to task:', e);
+        // Don't log "WebSocket disconnected" errors - this is expected when connection closes
+        if (!(e instanceof Error && e.message === 'WebSocket disconnected')) {
+          console.error('[TaskDetail] Failed to subscribe to task:', e);
+        }
       });
 
     unsubscribeRef.current = subscribeRunEvents((msg: WsMessage) => {

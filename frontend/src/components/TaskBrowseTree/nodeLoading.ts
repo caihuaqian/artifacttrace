@@ -52,7 +52,10 @@ export async function loadNodeChildren(
       loading: false,
     }));
   } catch (e) {
-    console.error('Failed to load:', e);
+    // Don't log "WebSocket disconnected" errors - this is expected when connection closes
+    if (!(e instanceof Error && e.message === 'WebSocket disconnected')) {
+      console.error('Failed to load:', e);
+    }
     setNode(prev => ({ ...prev, loading: false }));
   }
 }

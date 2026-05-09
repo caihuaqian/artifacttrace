@@ -11,6 +11,7 @@ pub mod prompt;
 pub mod mcp;
 pub mod tool_context;
 pub mod tool_context_registry;
+pub mod external_loop;
 
 pub use error::ExecutorError;
 pub use tool::{Tool, ToolError, ToolOutput};
@@ -19,12 +20,30 @@ pub use context::{RunnerContext, StepContext, StepEventCallback};
 pub use tool_context::{ToolContext, ToolContextEventType, ToolContextEventCallback, stream_output};
 pub use tool_context_registry::{ToolContextRegistry, init_tool_context_registry, get_tool_context_registry};
 pub use agentic_loop::{AgenticLoop, LoopConfig, LoopOutcome, LoopExecutionSummary, ToolCallResult, ToolStep, EventCallback};
+pub use external_loop::{
+    ExternalAgentRegistry, RunDir, read_trace_result, build_runner_command,
+    // 五个公开函数
+    execute_init, execute_send, execute_update_context, execute_takeover, execute_status,
+    // 兼容旧 API
+    external_agent_loop,
+    // 类型定义
+    OutputCallback, TraceEventCallback, RunnerResult, InputFiles,
+    // 队列管理
+    ExternalAgentQueue, RunningSession, QueuedRequest, ExecuteResult, QueuedRequestInfo,
+    get_external_agent_queue,
+    QueueNextCallback,
+};
 
 pub use artifacttrace_llm::{LlmProvider, LlmResponse, ChatMessage, ToolCallRequest, ToolDefinition, OpenAiProvider};
 pub use tools::{ReadFileTool, WriteFileTool, ApplyPatchTool};
 pub use executor::{RunExecutor, RunResult, RunExecutorConfig, register_builtin_tools};
-pub use prompt::{PromptBuilder, UiContext, TextSelection, RelatedFile, TabAttentionSummary, LastFocusedFile, extract_related_files_with_attention, infer_file_type};
+pub use prompt::{PromptBuilder, UiContext, TextSelection, RelatedFile, TabAttentionSummary, LastFocusedFile,
+    extract_related_files_with_attention, infer_file_type,
+    TeamContextData, BuiltinAgentInfo, ExternalAgentInfo};
 pub use artifacttrace_workspace::{BlobStore, BlobStoreError, BlobStoreResult};
 pub use artifacttrace_core::{CommitType, IndexRecord, BlobInfo, FileVersion, FileVersionContent};
-pub use tools::{CallAgentHandler, set_call_agent_handler, get_call_agent_handler, register_callagent_tool};
-pub use artifacttrace_core::{ToolCallInfo, ToolCallStatus, ExecutionMode};
+pub use tools::{CallAgentHandler, set_call_agent_handler, get_call_agent_handler,
+    ExternalAgentEventHandler, set_external_agent_event_handler, get_external_agent_event_handler,
+    ExternalAgentQueueNextHandler, set_external_agent_queue_next_handler, get_external_agent_queue_next_handler,
+    ExternalAgentHistoryProvider, set_external_agent_history_provider, get_external_agent_history_provider};
+pub use artifacttrace_core::{ToolCallInfo, ToolCallStatus, ExecutionMode, SessionYaml, RegistryYaml, RunnerEnv, ExternalCallResult};

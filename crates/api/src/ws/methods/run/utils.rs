@@ -79,14 +79,14 @@ pub fn extract_prompt_summary(inputs: &Option<serde_json::Value>) -> String {
 ///
 /// 支持多种格式：
 /// - `{"prompt": "..."}` - 普通用户消息
-/// - `{"child_result": "..."}` - callagent 返回的结果
+/// - `{"child_result": "..."}` - call_agent 返回的结果
 /// - 直接字符串
 pub fn extract_user_message(inputs: &serde_json::Value) -> String {
     // 普通用户消息
     if let Some(prompt) = inputs.get("prompt").and_then(|p| p.as_str()) {
         return prompt.to_string();
     }
-    // callagent 返回的结果
+    // call_agent 返回的结果
     if let Some(child_result) = inputs.get("child_result").and_then(|r| r.as_str()) {
         return child_result.to_string();
     }

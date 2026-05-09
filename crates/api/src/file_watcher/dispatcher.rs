@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use tokio::sync::mpsc;
-use tracing::{info, warn, error};
+use tracing::{info, warn, error, debug};
 
 use artifacttrace_workspace::{FileChangeEvent, FileChangeCategory, FileChangeType};
 use crate::run_registry::get_run_registry;
@@ -40,8 +40,8 @@ impl EventDispatcher {
 
     /// Handle a single file change event
     fn handle_event(&self, event: FileChangeEvent) {
-        // Log file change detection
-        info!("File change detected: category={:?}, task_id={}, path={}, change_type={:?}",
+        // Log file change detection (DEBUG level to reduce noise)
+        debug!("File change detected: category={:?}, task_id={}, path={}, change_type={:?}",
             event.category, event.task_id, event.path, event.change_type);
 
         match event.category {

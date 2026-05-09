@@ -54,16 +54,21 @@ class WebSocketClient {
   }
 
   connect(): Promise<void> {
+    console.log('[WS] connect() called, isConnected=', this.isConnected, 'ws=', this.ws ? 'exists' : 'null');
+
     // If already connected, return immediately
     if (this.isConnected && this.ws?.readyState === WebSocket.OPEN) {
+      console.log('[WS] Already connected, returning immediately');
       return Promise.resolve();
     }
 
     // If currently connecting, return the existing promise
     if (this.connectingPromise) {
+      console.log('[WS] Already connecting, returning existing promise');
       return this.connectingPromise;
     }
 
+    console.log('[WS] Creating new WebSocket to:', this.url);
     this.connectingPromise = new Promise((resolve, reject) => {
       this.connectingResolve = resolve;
       this.connectingReject = reject;
@@ -190,7 +195,7 @@ class WebSocketClient {
 
   private scheduleReconnect() {
     if (this.reconnectTimer) return;
-    console.log('[WS] Scheduling reconnect in 30 seconds...');
+    console.log('[WS] Scheduling reconnect in 2 seconds...');
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       console.log('[WS] Attempting reconnect...');
@@ -198,7 +203,7 @@ class WebSocketClient {
         console.error('[WS] Reconnect failed:', e);
         // 重新连接失败，下次 onclose 会再次触发 scheduleReconnect
       });
-    }, 30000);  // 30 seconds - longer delay to avoid rapid reconnect loop
+    }, 2000);  // 2 seconds - faster reconnect for better user experience
   }
 
   /// Send a message and wait for response
@@ -206,14 +211,13 @@ class WebSocketClient {
   /// @param payload - Message payload
   /// @param timeoutMs - Optional timeout in milliseconds (default: 30000)
   async send(type: string, payload: unknown = {}, timeoutMs?: number): Promise<WsMessage> {
-    // If WebSocket is explicitly disconnected (not just reconnecting), don't try to send
-    if (this.ws === null) {
-      throw new Error('WebSocket not initialized');
-    }
+    console.log('[WS] send() called: type=', type, 'payload=', payload);
 
-    // Auto-connect if not connected (but only if ws exists)
-    if (!this.isConnected || this.ws.readyState !== WebSocket.OPEN) {
+    // Auto-connect if not connected
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      console.log('[WS] Not connected, calling connect()...');
       await this.connect();
+      console.log('[WS] connect() completed, now sending...');
     }
 
     return new Promise((resolve, reject) => {

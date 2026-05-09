@@ -67,7 +67,7 @@ impl AgenticLoop {
             // Add input reference based on run_mode (caller info)
             let input_ref = match ctx.run_mode.as_deref() {
                 Some("delegate") | Some("return") => {
-                    // Agent call from another agent via callagent
+                    // Agent call from another agent via call_agent
                     DpmlDataRef::agent_request(&ctx.run_id, ctx.caller_agent_id.as_deref())
                         .with_content(&user_message, self.config.max_content_trunc)
                 }
@@ -268,7 +268,7 @@ impl AgenticLoop {
 
             let input_ref = match call_source {
                 "agent_request" => {
-                    // Agent call from another agent via callagent
+                    // Agent call from another agent via call_agent
                     DpmlDataRef::agent_request(&ctx.run_id, ctx.caller_agent_id.as_deref())
                         .with_content(user_message, self.config.max_content_trunc)
                 },

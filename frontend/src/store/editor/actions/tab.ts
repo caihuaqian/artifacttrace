@@ -4,9 +4,8 @@
 
 import { message } from 'antd';
 import { useTabAttentionStore } from '../../tabAttentionStore';
-import { FileType } from '../types';
-import type { Tab, SavedTab, FileInfo } from '../types';
-import { detectFileType, saveTabsToStorage, loadTabsFromStorage } from '../localStorage';
+import type { Tab, FileInfo } from '../types';
+import { detectFileType, saveTabsToStorage, loadTabsFromStorage, filterPersistableTabs } from '../localStorage';
 import { clearTabsFromStorage } from '../utils';
 
 //! Tab actions slice
@@ -24,25 +23,29 @@ export function createTabActions(set: any, get: any) {
       // Save current tabs before switching (if any)
       const { tabs } = get();
       if (currentTaskId && tabs.length > 0) {
-        const savedTabs: SavedTab[] = tabs.map((t: Tab) => ({
-          fileId: t.fileId,
-          fileName: t.fileName,
-          filePath: t.filePath,
-          fileType: t.fileType,
-          scrollPosition: t.scrollPosition,
-        }));
+        const savedTabs = filterPersistableTabs(tabs);
         saveTabsToStorage(currentTaskId, savedTabs);
       }
 
       // Load tabs for new task
       const savedTabs = loadTabsFromStorage(taskId);
-      const newTabs: Tab[] = savedTabs.map((st, index) => ({
-        ...st,
-        isUnsaved: false,
-        isActive: index === savedTabs.length - 1, // Last tab active
-        isExternallyModified: false,
-        loadedAt: 0, // Will be loaded on demand
-      }));
+      console.log('[initTask] Loaded savedTabs from localStorage:', savedTabs.map(t => ({ name: t.fileName, type: t.fileType })));
+
+      const newTabs: Tab[] = savedTabs.map((st, index) => {
+        const newFileType = detectFileType(st.fileName);
+        console.log('[initTask] Re-detecting fileType:', st.fileName, 'old:', st.fileType, 'new:', newFileType);
+        return {
+          ...st,
+          // 重新检测 fileType（因为 detectFileType 可能已更新，如新增 image/document 类型）
+          fileType: newFileType,
+          isUnsaved: false,
+          isActive: index === savedTabs.length - 1, // Last tab active
+          isExternallyModified: false,
+          loadedAt: 0, // Will be loaded on demand
+        };
+      });
+
+      console.log('[initTask] Final newTabs:', newTabs.map(t => ({ name: t.fileName, type: t.fileType })));
 
       set({
         currentTaskId: taskId,
@@ -70,13 +73,7 @@ export function createTabActions(set: any, get: any) {
 
       // Save tabs before clearing
       if (currentTaskId && tabs.length > 0) {
-        const savedTabs: SavedTab[] = tabs.map((t: Tab) => ({
-          fileId: t.fileId,
-          fileName: t.fileName,
-          filePath: t.filePath,
-          fileType: t.fileType,
-          scrollPosition: t.scrollPosition,
-        }));
+        const savedTabs = filterPersistableTabs(tabs);
         saveTabsToStorage(currentTaskId, savedTabs);
       }
 
@@ -100,11 +97,13 @@ export function createTabActions(set: any, get: any) {
 
       const fileId = file.path;
       const fileType = detectFileType(file.name);
+      console.log('[openFile] file:', file.name, 'detected fileType:', fileType);
 
       // Check if tab already exists
       const existingTab = tabs.find((t: Tab) => t.fileId === fileId);
 
       if (existingTab) {
+        console.log('[openFile] Tab already exists, existing fileType:', existingTab.fileType);
         // Just activate existing tab
         set({
           activeTabId: fileId,
@@ -115,12 +114,7 @@ export function createTabActions(set: any, get: any) {
         });
         useTabAttentionStore.getState().activateTab(file.path);
         if (currentTaskId) {
-          const savedTabs: SavedTab[] = tabs.map((t: Tab) => ({
-            fileId: t.fileId,
-            fileName: t.fileName,
-            filePath: t.filePath,
-            fileType: t.fileType,
-          }));
+          const savedTabs = filterPersistableTabs(tabs);
           const activeIdx = savedTabs.findIndex(t => t.fileId === fileId);
           if (activeIdx >= 0) {
             const [active] = savedTabs.splice(activeIdx, 1);
@@ -162,13 +156,7 @@ export function createTabActions(set: any, get: any) {
       }
 
       if (currentTaskId) {
-        const savedTabs: SavedTab[] = newTabs.map((t: Tab) => ({
-          fileId: t.fileId,
-          fileName: t.fileName,
-          filePath: t.filePath,
-          fileType: t.fileType,
-          scrollPosition: t.scrollPosition,
-        }));
+        const savedTabs = filterPersistableTabs(newTabs);
         saveTabsToStorage(currentTaskId, savedTabs);
       }
     },
@@ -214,13 +202,7 @@ export function createTabActions(set: any, get: any) {
       });
 
       if (currentTaskId) {
-        const savedTabs: SavedTab[] = newTabs.map((t: Tab) => ({
-          fileId: t.fileId,
-          fileName: t.fileName,
-          filePath: t.filePath,
-          fileType: t.fileType,
-          scrollPosition: t.scrollPosition,
-        }));
+        const savedTabs = filterPersistableTabs(newTabs);
         if (newActiveTabId) {
           const activeIdx = savedTabs.findIndex(t => t.fileId === newActiveTabId);
           if (activeIdx >= 0) {
@@ -262,13 +244,7 @@ export function createTabActions(set: any, get: any) {
       });
 
       if (currentTaskId) {
-        const savedTabs: SavedTab[] = newTabs.map((t: Tab) => ({
-          fileId: t.fileId,
-          fileName: t.fileName,
-          filePath: t.filePath,
-          fileType: t.fileType,
-          scrollPosition: t.scrollPosition,
-        }));
+        const savedTabs = filterPersistableTabs(newTabs);
         saveTabsToStorage(currentTaskId, savedTabs);
       }
     },
@@ -296,13 +272,7 @@ export function createTabActions(set: any, get: any) {
       }
 
       if (currentTaskId) {
-        const savedTabs: SavedTab[] = tabs.map((t: Tab) => ({
-          fileId: t.fileId,
-          fileName: t.fileName,
-          filePath: t.filePath,
-          fileType: t.fileType,
-          scrollPosition: t.scrollPosition,
-        }));
+        const savedTabs = filterPersistableTabs(tabs);
         const activeIdx = savedTabs.findIndex(t => t.fileId === fileId);
         if (activeIdx >= 0) {
           const [active] = savedTabs.splice(activeIdx, 1);
@@ -336,6 +306,10 @@ export function createTabActions(set: any, get: any) {
     //! Close other tabs
     closeOtherTabs: (fileId: string) => {
       const { tabs, contents, originals, currentTaskId } = get();
+      const remainingTab = tabs.find((t: Tab) => t.fileId === fileId);
+
+      if (!remainingTab) return;
+
       const tabsToClose = tabs.filter((t: Tab) => t.fileId !== fileId);
       const hasUnsaved = tabsToClose.some((t: Tab) => t.isUnsaved);
 
@@ -358,12 +332,15 @@ export function createTabActions(set: any, get: any) {
       });
 
       if (currentTaskId) {
-        saveTabsToStorage(currentTaskId, [{
-          fileId,
-          fileName: tabs.find((t: Tab) => t.fileId === fileId)?.fileName || '',
-          filePath: tabs.find((t: Tab) => t.fileId === fileId)?.filePath || '',
-          fileType: tabs.find((t: Tab) => t.fileId === fileId)?.fileType || FileType.Text,
-        }]);
+        // Only save if remaining tab is persistable (not terminal/background tool/etc)
+        if (!remainingTab.isTerminalTab && !remainingTab.isBackgroundToolTab && !remainingTab.isDiffTab && !remainingTab.isVersionHistoryTab) {
+          saveTabsToStorage(currentTaskId, [{
+            fileId,
+            fileName: remainingTab.fileName,
+            filePath: remainingTab.filePath,
+            fileType: remainingTab.fileType,
+          }]);
+        }
       }
     },
 

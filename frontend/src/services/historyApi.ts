@@ -4,6 +4,41 @@ import { getWsClient } from './ws';
 import type { WsMessage } from './ws';
 import type { RunStartContext } from './runApi';
 
+//! Injection Plan Types
+
+/// Inject mode enum
+export type InjectMode = 'full' | 'excerpt' | 'none';
+
+/// Excerpt strategy enum
+export type ExcerptStrategy = 'head_tail' | 'selected_window';
+
+/// Single injection item
+export interface InjectionItem {
+  path: string;
+  inject_mode: InjectMode;
+  reason: string;
+  estimated_tokens: number;
+  excerpt_strategy?: ExcerptStrategy;
+  score: number;
+}
+
+/// Excluded item (sensitive file)
+export interface ExcludedItem {
+  path: string;
+  reason: string;
+}
+
+/// Injection Plan
+export interface InjectionPlan {
+  task_items: InjectionItem[];
+  working_items: InjectionItem[];
+  manual_items: InjectionItem[];
+  removed_items: string[];
+  excluded_items: ExcludedItem[];
+  total_estimated_tokens: number;
+  summary: string;
+}
+
 //! Token Estimate Response - Layer breakdown
 export interface TokenEstimateResponse {
   //! Layer 1: Identity tokens
@@ -38,6 +73,14 @@ export interface TokenEstimateResponse {
   recent_messages_count: number;
 }
 
+/// Full estimate response (with injection_plan)
+export interface EstimateResponse {
+  injection_plan: InjectionPlan;
+  token_stats: TokenEstimateResponse;
+  warnings: string[];
+  estimated_duration_ms: number;
+}
+
 export interface CompactResultResponse {
   compact_id: string | null;
   status: 'pending' | 'skipped' | 'completed' | 'failed';
@@ -49,6 +92,26 @@ export interface CompactResultResponse {
   message?: string;
 }
 
+/// runs.estimate - Get default InjectionPlan and token estimation
+export async function runsEstimate(
+  taskId: string,
+  agentId: string,
+  userInput?: string,
+  context?: RunStartContext,
+  historyMode?: string
+): Promise<EstimateResponse> {
+  const response = await getWsClient().send('runs.estimate', {
+    task_id: taskId,
+    agent_id: agentId,
+    user_input: userInput,
+    context,
+    history_mode: historyMode,
+  });
+  return response.payload as EstimateResponse;
+}
+
+/// estimateTokens - Legacy function for backward compatibility
+/// (Now returns the same response but without injection_plan structure)
 export async function estimateTokens(
   taskId: string,
   agentId: string,
@@ -63,7 +126,9 @@ export async function estimateTokens(
     context,
     history_mode: historyMode,
   });
-  return response.payload as TokenEstimateResponse;
+  // Extract token_stats from the new response
+  const payload = response.payload as EstimateResponse;
+  return payload.token_stats;
 }
 
 //! Compact history messages via WebSocket (120s timeout for LLM)

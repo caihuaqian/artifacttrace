@@ -12,6 +12,16 @@ use crate::tool_context::ToolContext;
 use artifacttrace_core::{ToolCallInfo, TraceEvent, ToolCallStatus};
 use portable_pty::{MasterPty, PtySize};
 
+/// Helper macro to handle poisoned RwLock locks.
+macro_rules! rwlock_unwrap {
+    ($lock:expr, read) => {
+        $lock.read().unwrap_or_else(|e| e.into_inner())
+    };
+    ($lock:expr, write) => {
+        $lock.write().unwrap_or_else(|e| e.into_inner())
+    };
+}
+
 /// Background event callback type - sends TraceEvent to trace.background.jsonl
 pub type BackgroundEventCallback = Box<dyn Fn(&TraceEvent) + Send + Sync>;
 
@@ -88,13 +98,13 @@ impl ToolContextRegistry {
     /// Set the background event callback for trace.background.jsonl.
     /// Called by API layer during initialization.
     pub fn set_background_event_callback(&self, callback: BackgroundEventCallback) {
-        let mut cb = self.background_event_callback.write().unwrap();
+        let mut cb = rwlock_unwrap!(self.background_event_callback, write);
         *cb = Some(Arc::new(callback));
     }
 
     /// Emit background event to trace.background.jsonl.
     fn emit_background_event(&self, event: &TraceEvent) {
-        let cb = self.background_event_callback.read().unwrap();
+        let cb = rwlock_unwrap!(self.background_event_callback, read);
         if let Some(callback) = &*cb {
             callback(event);
         } else {
@@ -183,7 +193,7 @@ impl ToolContextRegistry {
 
         // Store in registry
         {
-            let mut contexts = self.contexts.write().unwrap();
+            let mut contexts = rwlock_unwrap!(self.contexts, write);
             contexts.insert(id.clone(), ctx.clone());
         }
 
@@ -199,7 +209,7 @@ impl ToolContextRegistry {
 
         // Store in registry without semaphore (for tracking/cancel/background switch)
         {
-            let mut contexts = self.contexts.write().unwrap();
+            let mut contexts = rwlock_unwrap!(self.contexts, write);
             contexts.insert(id.clone(), ctx.clone());
         }
 
@@ -209,13 +219,13 @@ impl ToolContextRegistry {
 
     /// Get a tool context by ID.
     pub fn get(&self, id: &str) -> Option<Arc<ToolContext>> {
-        let contexts = self.contexts.read().unwrap();
+        let contexts = rwlock_unwrap!(self.contexts, read);
         contexts.get(id).cloned()
     }
 
     /// Get a tool context by tool_call_id.
     pub fn get_by_tool_call_id(&self, tool_call_id: &str) -> Option<Arc<ToolContext>> {
-        let contexts = self.contexts.read().unwrap();
+        let contexts = rwlock_unwrap!(self.contexts, read);
         contexts.values()
             .find(|ctx| ctx.tool_call_id == tool_call_id)
             .cloned()
@@ -299,7 +309,7 @@ impl ToolContextRegistry {
 
     /// Remove a tool context (after completion/failure/cancellation).
     pub fn remove(&self, id: &str) {
-        let mut contexts = self.contexts.write().unwrap();
+        let mut contexts = rwlock_unwrap!(self.contexts, write);
         if contexts.remove(id).is_some() {
             tracing::info!("Removed tool context: {}", id);
         }
@@ -307,14 +317,16 @@ impl ToolContextRegistry {
 
     /// List all running tool contexts.
     pub fn list_running(&self) -> Vec<ToolContextStatusInfo> {
-        let contexts = self.contexts.read().unwrap();
+        let contexts = rwlock_unwrap!(self.contexts, read);
         contexts.values()
             .filter(|ctx| *ctx.status.lock().unwrap_or_else(|e| e.into_inner()) == artifacttrace_core::ToolCallStatus::Running)
             .map(|ctx| {
                 let output_tail_raw = ctx.get_output_tail();
                 // Truncate output_tail to MAX_OUTPUT_TAIL_LEN for API safety
+                // Use char-based truncation to handle ANSI escape codes correctly
                 let output_tail = if output_tail_raw.len() > MAX_OUTPUT_TAIL_LEN {
-                    output_tail_raw[MAX_OUTPUT_TAIL_LEN - output_tail_raw.len()..].to_string()
+                    // Take the last MAX_OUTPUT_TAIL_LEN bytes (safe for ASCII/ANSI)
+                    output_tail_raw[output_tail_raw.len() - MAX_OUTPUT_TAIL_LEN..].to_string()
                 } else {
                     output_tail_raw
                 };
@@ -341,7 +353,7 @@ impl ToolContextRegistry {
 
     /// List all tool contexts (including completed).
     pub fn list_all(&self) -> Vec<ToolCallInfo> {
-        let contexts = self.contexts.read().unwrap();
+        let contexts = rwlock_unwrap!(self.contexts, read);
         contexts.values()
             .map(|ctx| ctx.to_info())
             .collect()
@@ -454,7 +466,7 @@ impl ToolContextRegistry {
         });
 
         {
-            let mut pty_handles = self.pty_handles.write().unwrap();
+            let mut pty_handles = rwlock_unwrap!(self.pty_handles, write);
             pty_handles.insert(tool_context_id.to_string(), handles);
         }
 
@@ -463,7 +475,7 @@ impl ToolContextRegistry {
 
     /// Get PTY handles for WebSocket access.
     pub fn get_pty_handles(&self, tool_context_id: &str) -> Option<Arc<PtyHandles>> {
-        let pty_handles = self.pty_handles.read().unwrap();
+        let pty_handles = rwlock_unwrap!(self.pty_handles, read);
         pty_handles.get(tool_context_id).cloned()
     }
 
@@ -503,7 +515,7 @@ impl ToolContextRegistry {
 
     /// Remove PTY handles (when tool completes/fails/cancels).
     pub fn remove_pty_handles(&self, tool_context_id: &str) {
-        let mut pty_handles = self.pty_handles.write().unwrap();
+        let mut pty_handles = rwlock_unwrap!(self.pty_handles, write);
         if pty_handles.remove(tool_context_id).is_some() {
             tracing::info!("Removed PTY handles for tool_context_id={}", tool_context_id);
         }
@@ -511,11 +523,13 @@ impl ToolContextRegistry {
 
     /// Shutdown all running tool contexts (called on server shutdown).
     /// This cancels all tools and kills their PTY processes.
+    /// Waits for all processes to terminate before returning.
     pub fn shutdown_all(&self) {
         tracing::info!("Shutting down all tool contexts...");
-        let contexts = self.contexts.read().unwrap();
+        let contexts = rwlock_unwrap!(self.contexts, read);
         let running_ids: Vec<String> = contexts.keys().cloned().collect();
 
+        // Cancel all running tools
         for id in running_ids {
             if let Some(ctx) = contexts.get(&id) {
                 let status = ctx.status.lock().unwrap_or_else(|e| e.into_inner());

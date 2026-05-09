@@ -1,0 +1,13 @@
+agent_id: qwen_chat
+template_id: qwen_chat
+name: 千问
+description: 阿里千问 AI 助手，支持对话、文件上传等
+agent_type: web
+runner_path: external_agents/qwen-chat/runner.sh
+default_timeout_secs: 300
+required_env_vars:
+  - CDP_ENDPOINT
+capabilities:
+  - chat
+  - file_upload
+  - multi_turn_conversation

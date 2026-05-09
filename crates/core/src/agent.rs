@@ -39,7 +39,7 @@ pub struct ToolPermissions {
     /// 禁止的工具列表
     #[serde(default)]
     pub denied: Vec<String>,
-    /// 是否允许调用其他 agent（callagent 工具）
+    /// 是否允许调用其他 agent（call_agent 工具）
     #[serde(default, rename = "canCallAgent")]
     pub can_call_agent: bool,
 }
@@ -120,22 +120,22 @@ impl ToolPermissions {
         match self.mode {
             ToolPermissionMode::All => {
                 // 全部允许，但检查 denied 列表
-                // 特殊：callagent 工具需要显式设置 can_call_agent=true
-                if tool_name == "callagent" && tool_source == "builtin" && !self.can_call_agent {
+                // 特殊：call_agent 工具需要显式设置 can_call_agent=true
+                if tool_name == "call_agent" && tool_source == "builtin" && !self.can_call_agent {
                     return false;
                 }
                 !self.denied.iter().any(|d| Self::matches_allowed_pattern(&full_tool_id, d))
             }
             ToolPermissionMode::Whitelist => {
                 // 白名单模式：必须匹配 allowed 中的某个 pattern
-                // callagent 只要在 allowed 中就允许，忽略 can_call_agent 字段
+                // call_agent 只要在 allowed 中就允许，忽略 can_call_agent 字段
                 self.allowed.iter().any(|a| Self::matches_allowed_pattern(&full_tool_id, a))
                     && !self.denied.iter().any(|d| Self::matches_allowed_pattern(&full_tool_id, d))
             }
             ToolPermissionMode::Blacklist => {
                 // 黑名单模式：不在 denied 中
-                // 特殊：callagent 工具需要显式设置 can_call_agent=true
-                if tool_name == "callagent" && tool_source == "builtin" && !self.can_call_agent {
+                // 特殊：call_agent 工具需要显式设置 can_call_agent=true
+                if tool_name == "call_agent" && tool_source == "builtin" && !self.can_call_agent {
                     return false;
                 }
                 !self.denied.iter().any(|d| Self::matches_allowed_pattern(&full_tool_id, d))

@@ -24,7 +24,8 @@ pub use agent_registry::{
     AgentCache, init_agent_registry, get_agent, get_agents_md, get_tools_md,
     get_agent_cache, reload_agent, remove_agent, list_agent_ids, get_all_agents,
 };
-pub use callagent_handler::{ApiCallAgentHandler, init_call_agent_handler};
+pub use callagent_handler::{ApiCallAgentHandler, init_call_agent_handler,
+    init_external_agent_event_handler, init_external_agent_queue_next_handler};
 pub use history::{
     HistoryManager, TaskHistoryState, HistorySummary, CompactResult, TokenEstimate,
     get_history_manager, init_history_manager,

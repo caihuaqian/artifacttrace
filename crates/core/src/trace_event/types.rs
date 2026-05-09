@@ -26,6 +26,9 @@ pub enum TraceEventType {
     /// Tool 输出片段（不持久化，实时推送，适用于 shell/http/mcp 等长时工具）
     ToolOutputChunk,
 
+    /// External Agent 输出片段（不持久化，实时推送）
+    ExternalCallOutputChunk,
+
     // 流式事件（不持久化，只推送）
     ModelCallChunk,
     /// Tool call 参数流式接收进度
@@ -60,7 +63,8 @@ impl TraceEventType {
             TraceEventType::ModelCallChunk |
             TraceEventType::ToolCallChunk |
             TraceEventType::ToolOutputChunk |  // Tool output 不持久化，实时推送
-            
+            TraceEventType::ExternalCallOutputChunk |  // External Agent output 不持久化，实时推送
+
             TraceEventType::FileChanged |
             TraceEventType::RunQueued |
             TraceEventType::RunDequeued |
@@ -139,6 +143,8 @@ pub enum AlgorithmType {
     ToolCall,
     /// 大模型调用
     ModelCall,
+    /// 外部调用（如 Claude CLI）
+    ExternalCall,
     /// 用户操作
     UserAction,
     /// 系统事件

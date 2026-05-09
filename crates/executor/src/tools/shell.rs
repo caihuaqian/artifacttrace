@@ -157,35 +157,49 @@ impl Tool for ShellTool {
                 use std::thread;
                 use std::time::Duration;
 
-                // SIGTERM
+                tracing::info!("ShellTool cancel_callback: killing process group {}", pid);
+
+                // SIGTERM to process group (wait for completion)
                 Command::new("kill")
                     .arg("-TERM")
                     .arg(format!("-{}", pid))
-                    .spawn()
-                    .ok();
-
-                thread::sleep(Duration::from_secs(3));
-
-                // SIGKILL if still alive
-                Command::new("kill")
-                    .arg("-0")
-                    .arg(pid.to_string())
                     .status()
-                    .map(|s| if s.success() {
-                        Command::new("kill")
-                            .arg("-KILL")
-                            .arg(format!("-{}", pid))
-                            .spawn()
-                            .ok();
-                    })
                     .ok();
+
+                // Wait up to 2 seconds for processes to die
+                for _ in 0..20 {
+                    thread::sleep(Duration::from_millis(100));
+                    // Check if process is still alive
+                    let alive = Command::new("kill")
+                        .arg("-0")
+                        .arg(pid.to_string())
+                        .status()
+                        .map(|s| s.success())
+                        .unwrap_or(false);
+                    if !alive {
+                        tracing::info!("ShellTool cancel_callback: process {} terminated", pid);
+                        return;
+                    }
+                }
+
+                // SIGKILL if still alive after 2 seconds
+                tracing::info!("ShellTool cancel_callback: process {} still alive, sending SIGKILL", pid);
+                Command::new("kill")
+                    .arg("-KILL")
+                    .arg(format!("-{}", pid))
+                    .status()
+                    .ok();
+
+                // Wait another 500ms for SIGKILL to take effect
+                thread::sleep(Duration::from_millis(500));
+                tracing::info!("ShellTool cancel_callback: process group {} killed", pid);
             }
             #[cfg(windows)]
             {
                 use std::process::Command;
                 Command::new("taskkill")
                     .args(["/F", "/T", "/PID", &pid.to_string()])
-                    .spawn()
+                    .status()
                     .ok();
             }
         }))

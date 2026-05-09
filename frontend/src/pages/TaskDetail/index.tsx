@@ -25,7 +25,8 @@ import { TaskHeader } from './components/TaskHeader';
 import { ExpandedFileModal } from './components/ExpandedFileModal';
 import { useTaskState } from './hooks/useTaskState';
 import { useTaskEvents } from './hooks/useTaskEvents';
-import type { Agent } from '../../services/api';
+import type { AgentInfo, InitializedExternalAgent } from '../../services/agentApi';
+import { toAgentInfo, toAgentInfoFromExternal, externalAgentsList, subscribeExternalAgentCreated, subscribeExternalAgentInitialized, subscribeExternalAgentDeleted } from '../../services/agentApi';
 
 export default function TaskDetailPage() {
   const { taskId } = useParams<{ taskId: string }>();
@@ -56,7 +57,8 @@ export default function TaskDetailPage() {
 
   // Detail view state
   const [selectedRunId, setSelectedRunId] = useState<string | undefined>(undefined);
-  const [selectedAgent, setSelectedAgent] = useState<Agent | null>(null);
+  const [selectedAgent, setSelectedAgent] = useState<AgentInfo | null>(null);
+  const [externalAgents, setExternalAgents] = useState<InitializedExternalAgent[]>([]);
   const [expandedFile, setExpandedFile] = useState<string | null>(null);
   const [fileTreeKey, setFileTreeKey] = useState(0);
   const [channelMode, setChannelMode] = useState<TaskChannelMode>('overview');
@@ -94,6 +96,46 @@ export default function TaskDetailPage() {
     }
   }, [task, agents.length, loadAgents]);
 
+  // Load external agents for this task
+  useEffect(() => {
+    if (task) {
+      externalAgentsList(task.id)
+        .then(setExternalAgents)
+        .catch((e) => {
+          // Don't log "WebSocket disconnected" errors - this is expected when connection closes
+          if (!(e instanceof Error && e.message === 'WebSocket disconnected')) {
+            console.error(e);
+          }
+        });
+    }
+  }, [task]);
+
+  // Subscribe to external agent events to sync with AgentStatusBar
+  useEffect(() => {
+    if (!task) return;
+
+    const unsubCreated = subscribeExternalAgentCreated((event) => {
+      if (event.task_id === task.id && event.agents) {
+        setExternalAgents(event.agents);
+      }
+    });
+    const unsubInitialized = subscribeExternalAgentInitialized((event) => {
+      if (event.task_id === task.id && event.agents) {
+        setExternalAgents(event.agents);
+      }
+    });
+    const unsubDeleted = subscribeExternalAgentDeleted((event) => {
+      if (event.task_id === task.id && event.agents) {
+        setExternalAgents(event.agents);
+      }
+    });
+    return () => {
+      unsubCreated();
+      unsubInitialized();
+      unsubDeleted();
+    };
+  }, [task]);
+
   // Handler functions
   function handleRunSelect(runId: string) {
     setSelectedRunId(runId);
@@ -106,7 +148,7 @@ export default function TaskDetailPage() {
     setSelectedRunId(undefined);
   }
 
-  function handleAgentSelect(agent: Agent | null) {
+  function handleAgentSelect(agent: AgentInfo | null) {
     if (agent && channelMode !== 'agent') {
       setPreviousChannelMode(channelMode);
     }
@@ -118,10 +160,17 @@ export default function TaskDetailPage() {
     }
   }
 
-  function handleSelectAgentFromStatusBar(agentName: string) {
-    const agentObj = agents.find(a => a.name === agentName);
+  function handleSelectAgentFromStatusBar(agentId: string) {
+    // First check if it's an internal agent
+    const agentObj = agents.find(a => a.id === agentId || a.name === agentId);
     if (agentObj) {
-      handleAgentSelect(agentObj);
+      handleAgentSelect(toAgentInfo(agentObj));
+      return;
+    }
+    // Check if it's an external agent
+    const extAgent = externalAgents.find(a => a.agent_id === agentId);
+    if (extAgent) {
+      handleAgentSelect(toAgentInfoFromExternal(extAgent));
     }
   }
 
@@ -287,7 +336,12 @@ export default function TaskDetailPage() {
               onArtifactChange={() => {
                 artifactsList(task.id)
                   .then((paths) => setArtifactPaths(paths))
-                  .catch((e) => console.error('Failed to reload artifacts:', e));
+                  .catch((e) => {
+                    // Don't log "WebSocket disconnected" errors - this is expected when connection closes
+                    if (!(e instanceof Error && e.message === 'WebSocket disconnected')) {
+                      console.error('Failed to reload artifacts:', e);
+                    }
+                  });
               }}
               refreshKey={fileTreeKey}
             />

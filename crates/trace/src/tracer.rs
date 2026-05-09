@@ -24,6 +24,11 @@ impl FileTracer {
             lock: Mutex::new(()),
         }
     }
+
+    /// 获取 trace 文件路径
+    pub fn path(&self) -> &PathBuf {
+        &self.path
+    }
 }
 
 #[async_trait::async_trait]

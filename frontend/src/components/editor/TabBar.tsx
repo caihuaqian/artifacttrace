@@ -4,10 +4,11 @@
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Dropdown, Modal } from 'antd';
+import { Dropdown, Modal, message } from 'antd';
 import type { MenuProps } from 'antd';
-import { CloseOutlined, ReloadOutlined, SaveOutlined, FileOutlined } from '@ant-design/icons';
+import { CloseOutlined, ReloadOutlined, SaveOutlined, FileOutlined, PlusOutlined } from '@ant-design/icons';
 import { useEditorStore, type Tab } from '../../store/editorStore';
+import { useInjectionPlanStore } from '../../store/injectionPlanStore';
 import './TabBar.css';
 
 interface Props {
@@ -19,7 +20,9 @@ interface Props {
 
 export default function TabBar({ onReload, onSave, onTabClose }: Props) {
   const { t } = useTranslation();
-  const { tabs, activeTabId, closeTab, closeAllTabs, closeOtherTabs, setActiveTab, clearExternallyModified } = useEditorStore();
+  const { tabs, activeTabId, closeTab, closeAllTabs, closeOtherTabs, setActiveTab, clearExternallyModified, contents } = useEditorStore();
+  const injectionPlan = useInjectionPlanStore((state) => state.plan);
+  const addManualFile = useInjectionPlanStore((state) => state.addManualFile);
   const [contextMenuTab, setContextMenuTab] = useState<string | null>(null);
   const [confirmModal, setConfirmModal] = useState<{
     visible: boolean;
@@ -133,6 +136,25 @@ export default function TabBar({ onReload, onSave, onTabClose }: Props) {
       onClick: () => {
         if (contextMenuTab && onReload) {
           onReload(contextMenuTab);
+        }
+      },
+    },
+    { type: 'divider' },
+    {
+      key: 'add-to-injection',
+      label: t('editor.addToInjectionContext'),
+      icon: <PlusOutlined />,
+      disabled: !contextMenuTab || !injectionPlan,
+      onClick: () => {
+        if (contextMenuTab) {
+          const tab = tabs.find(t => t.fileId === contextMenuTab);
+          if (tab) {
+            // Add file to injection plan with estimated tokens (rough estimate: 1 token per 4 chars)
+            const content = contents[contextMenuTab] || '';
+            const estimatedTokens = Math.ceil(content.length / 4) || 100;
+            addManualFile(tab.filePath, estimatedTokens);
+            message.success(t('editor.addedToInjectionContext', { name: tab.fileName }));
+          }
         }
       },
     },

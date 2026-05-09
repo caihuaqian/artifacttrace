@@ -9,6 +9,7 @@ const USER_GUIDE_DOCS = [
   { name: 'quick-start', icon: '📖' },
   { name: 'tasks', icon: '📋' },
   { name: 'agents', icon: '🤖' },
+  { name: 'external_agents', icon: '🔗' },
   { name: 'files', icon: '📁' },
   { name: 'trace', icon: '🔍' },
   { name: 'settings', icon: '⚙️' },

@@ -458,6 +458,7 @@ export default function VersionHistoryTab({ fileId, filePath, fileName, fileType
             renderSideBySide: true,
             minimap: { enabled: false },
             scrollBeyondLastLine: false,
+            fontFamily: 'Menlo, Monaco, Consolas, "SF Mono", "JetBrains Mono", "Courier New", monospace',
             fontSize: 14,
             lineNumbers: 'on',
             wordWrap: 'on',
@@ -476,6 +477,7 @@ export default function VersionHistoryTab({ fileId, filePath, fileName, fileType
           theme="vs-light"
           options={{
             readOnly: false,
+            fontFamily: 'Menlo, Monaco, Consolas, "SF Mono", "JetBrains Mono", "Courier New", monospace',
             fontSize: 14,
             lineNumbers: 'on',
             minimap: { enabled: false },

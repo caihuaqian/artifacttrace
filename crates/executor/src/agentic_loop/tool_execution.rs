@@ -182,6 +182,7 @@ impl AgenticLoop {
             history_mode: ctx.history_mode.clone(),
             ui_context: ctx.ui_context.clone().map(Arc::new),
             mode: ctx.mode.clone(),
+            injection_plan: ctx.injection_plan.clone(),
             event_callback: self.streaming_callback.clone(),
         };
 

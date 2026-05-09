@@ -1,6 +1,7 @@
 //! Task browse tree utilities
 
 /// Check if file extension is editable (not binary)
+/// Note: image/document types are not "editable" but are "viewable"
 export function isEditableFile(ext?: string): boolean {
   if (!ext) return true; // No extension, treat as text
   const binaryExts = new Set([
@@ -13,6 +14,28 @@ export function isEditableFile(ext?: string): boolean {
     'pyc', 'pyo', 'class', 'jar', 'war',
   ]);
   return !binaryExts.has(ext.toLowerCase());
+}
+
+/// Check if file extension is viewable (editable or previewable)
+/// Previewable: image, pdf, spreadsheet (xls/xlsx)
+export function isViewableFile(ext?: string): boolean {
+  if (!ext) return true; // No extension, treat as text
+  const extLower = ext.toLowerCase();
+
+  // Image types (viewable in ImagePreviewTab)
+  const imageExts = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'ico', 'bmp']);
+  if (imageExts.has(extLower)) return true;
+
+  // Document types (viewable in DocumentPreviewTab)
+  const documentExts = new Set(['pdf']);
+  if (documentExts.has(extLower)) return true;
+
+  // Spreadsheet types (viewable in SpreadsheetPreviewTab)
+  const spreadsheetExts = new Set(['xls', 'xlsx', 'csv']);
+  if (spreadsheetExts.has(extLower)) return true;
+
+  // Check if editable
+  return isEditableFile(ext);
 }
 
 /// Format file size

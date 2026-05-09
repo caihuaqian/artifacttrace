@@ -8,20 +8,25 @@ mod history;
 mod prompt_build;
 mod retry;
 mod worker;
+mod injection_plan_builder;
 
 pub use events::parse_executor_event;
 pub use history::{load_history, parse_request_params, create_return_run};
 pub use prompt_build::{
-    build_prompt_for_run,
     // Unified prompt layer builders
     PromptBuildConfig, PromptBuildResult, PromptTokenStats,
     build_prompt_layers,
     build_full_prompt,
     build_export_prompt,
+    build_messages_from_result,
     get_history_layer_stats,
     get_previous_summary_for_compact,
 };
 pub use retry::handle_retry_after_compact;
+pub use injection_plan_builder::{
+    generate_default_injection_plan,
+    extract_excerpt,
+};
 
 use std::path::PathBuf;
 

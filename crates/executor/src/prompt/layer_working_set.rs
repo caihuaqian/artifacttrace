@@ -46,7 +46,7 @@ pub fn build_working_set_layer(related_files: &[RelatedFile], ui_context: Option
     section.push_str("- Higher scored files appear first. Score breakdown shown in metadata.\n");
     section.push_str("- Prefer this layer over historical file contents implied by Layer 3.\n");
     section.push_str("- Content may be full, excerpted, or summarized based on relevance and size.\n");
-    section.push_str("- Selected code from the active file is included if the user made a selection.\n\n");
+    section.push_str("- Selected text from the active file is included if the user made a selection.\n\n");
 
     let mut total_chars = 0;
     let mut files_included = 0;
@@ -137,9 +137,9 @@ fn build_file_section(file: &RelatedFile, selection: Option<&super::types::TextS
         section.push_str(&format!("```{}\n\n```\n\n", infer_file_type(&file.path)));
     }
 
-    // Inject selected code if available
+    // Inject selected text if available
     if let Some(sel) = selection {
-        section.push_str("### Selected Code\n\n");
+        section.push_str("### Selected Text\n\n");
         section.push_str(&format!(
             "- **Location**: lines {}-{}\n",
             sel.start_line, sel.end_line

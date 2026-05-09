@@ -94,11 +94,20 @@ fn get_content_type_with_charset(path: &PathBuf) -> String {
         Some("ts") => "application/typescript; charset=utf-8",
         Some("svg") => "image/svg+xml; charset=utf-8",
         Some("xml") => "application/xml; charset=utf-8",
-        // 二进制文件不需要 charset
+        // 图片类型
         Some("png") => "image/png",
         Some("jpg") | Some("jpeg") => "image/jpeg",
         Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("bmp") => "image/bmp",
+        Some("ico") => "image/x-icon",
+        // 文档类型
         Some("pdf") => "application/pdf",
+        // 表格类型
+        Some("xls") => "application/vnd.ms-excel",
+        Some("xlsx") => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        Some("csv") => "text/csv",
+        // 其他
         Some("zip") => "application/zip",
         _ => "application/octet-stream",
     }.to_string()
@@ -372,11 +381,21 @@ fn guess_content_type(path: &PathBuf) -> &'static str {
         Some("css") => "text/css",
         Some("js") => "application/javascript",
         Some("ts") => "application/typescript",
+        // 图片类型
         Some("png") => "image/png",
         Some("jpg") | Some("jpeg") => "image/jpeg",
         Some("gif") => "image/gif",
         Some("svg") => "image/svg+xml",
+        Some("webp") => "image/webp",
+        Some("bmp") => "image/bmp",
+        Some("ico") => "image/x-icon",
+        // 文档类型
         Some("pdf") => "application/pdf",
+        // 表格类型
+        Some("xls") => "application/vnd.ms-excel",
+        Some("xlsx") => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        Some("csv") => "text/csv",
+        // 其他
         Some("zip") => "application/zip",
         _ => "application/octet-stream",
     }

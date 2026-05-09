@@ -503,6 +503,26 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
       // tool_output_chunk 已删除 - PTY 输出通过 Terminal WebSocket 专用通道推送
       // tools.list_running API 提供 output_buffer 缓存供 ToolOutputStatusBar 使用
 
+      case 'external_call_output_chunk': {
+        // External agent output streaming - update messages for MessageList/MessageBubble display
+        if (!event.content) break;
+
+        const run = get().taskStates[taskId]?.runs[runId];
+        if (run) {
+          const agentInfo = run.agentId ? { id: run.agentId, name: run.agentName, avatar: run.agentAvatar } : undefined;
+          const updatedMessages = handleRealtimeTraceEvent(
+            run.messages,
+            event,
+            runId,
+            agentInfo
+          );
+          if (updatedMessages !== run.messages) {
+            get().setRunMessages(taskId, runId, updatedMessages);
+          }
+        }
+        break;
+      }
+
       case 'tool_context_started': {
         const toolContextId = event.tool_context_id;
         const toolCallId = event.tool_call_id;
@@ -622,9 +642,50 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
       }
 
       case 'model_call_completed': {
+        // First: sync stream buffer if there's streaming content
         const buffer = getStreamBuffer(runId);
         if (buffer && buffer.content.length > 0) {
           syncStreamBufferToState(runId, get());
+        } else {
+          // No streaming content - this might be an external agent
+          // Directly set the output from head.outputs
+          const run = get().taskStates[taskId]?.runs[runId];
+          if (run) {
+            const outputs = event.head?.outputs;
+            if (outputs && Array.isArray(outputs)) {
+              const textOutput = outputs.find((out: any) => out.data_type === 'text' && out.content);
+              if (textOutput?.content) {
+                // Find placeholder and update its content
+                const placeholderId = `stream-${runId}`;
+                const placeholderIdx = run.messages.findIndex(m => m.id === placeholderId);
+
+                if (placeholderIdx >= 0) {
+                  // Update placeholder with actual content
+                  const newMessages = [...run.messages];
+                  newMessages[placeholderIdx] = {
+                    ...newMessages[placeholderIdx],
+                    content: textOutput.content,
+                  };
+                  get().setRunMessages(taskId, runId, newMessages);
+                  console.log('[runSlice] model_call_completed: set placeholder content from outputs');
+                } else {
+                  // No placeholder found - create new assistant message
+                  const assistantMessage: ChatMessage = {
+                    id: `assistant-${event.event_id}`,
+                    role: 'assistant',
+                    content: textOutput.content,
+                    timestamp: event.timestamp,
+                    runId,
+                    agentId: run.agentId,
+                    agentName: run.agentName,
+                    agentAvatar: run.agentAvatar,
+                  };
+                  get().setRunMessages(taskId, runId, [...run.messages, assistantMessage]);
+                  console.log('[runSlice] model_call_completed: created assistant message from outputs');
+                }
+              }
+            }
+          }
         }
         break;
       }

@@ -22,8 +22,8 @@ use crate::config::get_workspace_root;
 
 use super::super::utils;
 use super::events::{parse_executor_event, create_event_forwarding_callback};
-use super::history::{load_history, parse_request_params, create_return_run};
-use super::prompt_build::build_prompt_for_run;
+use super::history::{parse_request_params, create_return_run};
+use super::prompt_build::{build_full_prompt, build_messages_from_result};
 use super::retry::handle_retry_after_compact;
 
 /// 执行 Run 的 Worker
@@ -71,18 +71,7 @@ pub async fn execute_run_worker(
     };
 
     // 先异步获取 last_compacted_run_id（只加载未压缩的消息）
-    let history_manager = crate::history::get_history_manager();
-    let state = history_manager.get_state(&task_id).await;
-    let after_run_id = state.last_compacted_run_id.clone();
-
-    // 加载历史消息
-    let history_messages = load_history(
-        &workspace_root,
-        &task_id,
-        &agent_id,
-        &request,
-        after_run_id.as_deref(),
-    );
+    // 注意：build_full_prompt 内部会加载历史消息，这里不需要单独加载
 
     // 创建 run 目录
     if !run_dir.exists() {
@@ -118,39 +107,46 @@ pub async fn execute_run_worker(
             return;
         }
     };
+    let agent_dir = workspace_root.join("agents").join(&agent_id);
 
     // 提取用户消息（用于 Layer 6 用户提及加分）
     let user_message = utils::extract_user_message(&request.inputs.clone().unwrap_or(serde_json::Value::Null));
 
-    // 构建系统提示词（包含 Layer 6 加分逻辑）
-    let agent_dir = workspace_root.join("agents").join(&agent_id);
+    // 读取 injection_plan.json (如果存在)
+    let injection_plan: Option<artifacttrace_core::InjectionPlan> = request.injection_plan.clone().or_else(|| {
+        // 尝试从 run_dir/input/injection_plan.json 读取
+        let run_dir = working_dir.join("runs").join(&run_id);
+        let plan_path = run_dir.join("input").join("injection_plan.json");
+        if plan_path.exists() {
+            if let Ok(content) = std::fs::read_to_string(&plan_path) {
+                if let Ok(plan) = serde_json::from_str::<artifacttrace_core::InjectionPlan>(&content) {
+                    tracing::info!("Loaded injection_plan.json from {}", plan_path.display());
+                    return Some(plan);
+                }
+            }
+        }
+        None
+    });
+
+    // 构建完整 prompt layers（使用统一的 build_full_prompt）
     let user_message_ref = if user_message.is_empty() {
         None
     } else {
         Some(user_message.as_str())
     };
-    let mut prompt_builder = build_prompt_for_run(
+    let prompt_result = build_full_prompt(
         &workspace_root,
         &working_dir,
         &task_id,
         &agent_id,
         &request,
-        agent_dir.clone(),
         user_message_ref,
-    );
-
-    // 获取 History Summary (Layer 2)
-    if let Some(summary) = history_manager.get_summary(&task_id).await {
-        prompt_builder = prompt_builder.with_history_summary(&summary);
-        tracing::debug!("Loaded history summary for task {}", task_id);
-    }
+        injection_plan.as_ref(),
+    ).await;
 
     // 获取工具定义
     let tools = Arc::new(ToolRegistry::new());
     register_builtin_tools(&tools);
-
-    // 始终注册 callagent 工具，权限由 filtered_definitions 控制
-    artifacttrace_executor::register_callagent_tool(&tools);
 
     // 注册 MCP 工具
     let mcp_manager = get_mcp_manager();
@@ -164,14 +160,14 @@ pub async fn execute_run_worker(
         tool_definitions.len(), agent_id, agent.tool_permissions.mode
     );
 
-    // 构建完整 messages 数组 (7层架构)
-    let messages = prompt_builder.build_all_layers(&user_message, &history_messages);
+    // 构建完整 messages 数组 (8层架构)
+    let messages = build_messages_from_result(&prompt_result, &user_message);
     let original_messages_count = messages.len();
-    let has_subdir_task_mds = prompt_builder.has_subdir_task_mds();
-    let has_related_files = prompt_builder.has_related_files();
+    let has_subdir_task_mds = prompt_result.has_subdir_task_mds;
+    let has_related_files = prompt_result.has_related_files;
     tracing::info!(
-        "Built {} messages for run {} (7-layer: L1=Identity, L2=HistorySummary, L3=RecentHistory, L4=TaskContext[subdirs={}], L5=Environment, L6=WorkingSet[related_files={}], L7=UserQuestion)",
-        original_messages_count, run_id, has_subdir_task_mds, has_related_files
+        "Built {} messages for run {} (8-layer: L1=Identity, L2=TeamContext[{}], L3=HistorySummary, L4=RecentHistory, L5=TaskContext[subdirs={}], L6=Environment, L7=WorkingSet[related_files={}], L8=UserQuestion)",
+        original_messages_count, run_id, prompt_result.layer_team_context.is_some(), has_subdir_task_mds, has_related_files
     );
 
     // 创建 LLM provider
@@ -229,6 +225,7 @@ pub async fn execute_run_worker(
         &agent_id,
         messages,
         Some(working_dir.clone()),
+        workspace_root.clone(),
         agent.tool_permissions.clone(),
         Some(cancelled_flag),
         // Multi-agent scheduling parameters from request and settings
@@ -245,12 +242,14 @@ pub async fn execute_run_worker(
         // Call source parameters
         request.run_mode.clone(),
         request.parent_agent_id.clone(),
-        // Inheritance parameters (for callagent)
+        // Inheritance parameters (for call_agent)
         request.history_mode.clone(),
         request.context.clone(),
         request.mode.clone(),
         // User message (for version tracking commit_message)
         Some(user_message.clone()),
+        // Injection plan
+        request.injection_plan.clone().map(|p| std::sync::Arc::new(p)),
     ).await;
     tracing::info!("[WORKER] executor.execute_with_messages returned for run {}", run_id);
 

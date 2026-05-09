@@ -1,0 +1,55 @@
+# Kimi Chat Agent 配置
+# 基于 playwright-cli 的外部智能体
+
+agent_id: "kimi_chat"
+name: "Kimi Chat"
+description: "Kimi AI 对话助手（通过 playwright-cli 操作）"
+version: "1.0.0"
+
+# 外部智能体类型
+type: "external"
+
+# 执行配置
+executor:
+  # runner 脚本路径（相对于 agent.yaml）
+  runner: "./runner.sh"
+  # 执行超时时间（秒）
+  timeout: 300
+  # 是否需要 CDP endpoint
+  requires_cdp: true
+
+# 输入/输出配置
+inputs:
+  - name: "prompt"
+    type: "string"
+    required: true
+    description: "用户输入的问题或任务"
+
+outputs:
+  - name: "response"
+    type: "string"
+    description: "Kimi 的回复（包含思维链）"
+
+# 会话配置
+session:
+  # 是否支持会话持久化
+  persistent: true
+  # 会话 ID 来源（从 URL 提取）
+  session_id_source: "url"
+
+# playwright-cli 配置
+playwright:
+  # CDP endpoint（默认本地）
+  cdp_endpoint: "http://localhost:9222"
+  # session 名称
+  session_name: "kimi_chat"
+
+# 元数据
+metadata:
+  author: "ArtifactTrace"
+  created_at: "2026-04-28"
+  tags:
+    - "kimi"
+    - "chat"
+    - "playwright"
+    - "external-agent"

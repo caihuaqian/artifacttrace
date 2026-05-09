@@ -1,8 +1,9 @@
 //! Context menu component for tree nodes
 
 import { useEditorStore } from '../../store/editorStore';
+import { useInjectionPlanStore } from '../../store/injectionPlanStore';
 import { fileDelete, fileWrite, artifactsMark, artifactsUnmark } from '../../services/api';
-import { FolderIcon, FileIcon, Trash2, Star, Copy } from '../Icons';
+import { FolderIcon, FileIcon, Trash2, Star, Copy, Plus } from '../Icons';
 import type { TreeNode } from './types';
 import { message } from 'antd';
 
@@ -28,6 +29,8 @@ export function TreeNodeContextMenu({
   t,
 }: ContextMenuProps) {
   const { openFile } = useEditorStore();
+  const injectionPlan = useInjectionPlanStore((state) => state.plan);
+  const addManualFile = useInjectionPlanStore((state) => state.addManualFile);
   const isFolder = node.type === 'folder';
 
   const handleDelete = async () => {
@@ -211,6 +214,34 @@ export function TreeNodeContextMenu({
         >
           <Star size={14} filled={isArtifact} style={{ color: 'var(--system-orange)' }} />
           {isArtifact ? t('editor.unmarkArtifact') : t('editor.markAsArtifact')}
+        </button>
+      )}
+      {/* 添加到注入上下文 - 仅文件且存在 injectionPlan */}
+      {!isFolder && injectionPlan && (
+        <button
+          onClick={() => {
+            // Add file to injection plan with estimated tokens
+            // Use rough estimate: 1 token per 4 chars, default to 100 if unknown
+            addManualFile(node.path, node.size ? Math.ceil(node.size / 4) : 100);
+            message.success(t('editor.addedToInjectionContext', { name: node.name }));
+            onClose();
+          }}
+          style={{
+            width: '100%',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 'var(--space-2)',
+            padding: 'var(--space-2) var(--space-3)',
+            border: 'none',
+            background: 'transparent',
+            cursor: 'pointer',
+            borderRadius: 'var(--radius-sm)',
+            fontSize: 'var(--text-footnote)',
+            color: 'var(--system-blue)',
+          }}
+        >
+          <Plus size={14} />
+          {t('editor.addToInjectionContext')}
         </button>
       )}
       {/* 新建文件夹 */}

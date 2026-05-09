@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use async_trait::async_trait;
-use artifacttrace_core::RunStartContext;
+use artifacttrace_core::{RunStartContext, InjectionPlan};
 
 use crate::tool::{Tool, require_str};
 use crate::tool_context::ToolContext;
@@ -33,11 +33,75 @@ pub trait CallAgentHandler: Send + Sync {
         history_mode: Option<&str>,
         ui_context: Option<&RunStartContext>,
         mode: Option<&str>,
+        injection_plan: Option<&InjectionPlan>,
     ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + '_>>;
+}
+
+/// Handler trait for external agent events.
+/// The API layer implements this to push events to frontend.
+pub trait ExternalAgentEventHandler: Send + Sync {
+    /// Handle external agent created event (after session.yaml written)
+    fn handle_created(
+        &self,
+        task_id: &str,
+        agent_id: &str,
+        template_id: &str,
+        status: &str,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + '_>>;
+
+    /// Handle external agent initialized event (after init completed)
+    fn handle_initialized(
+        &self,
+        task_id: &str,
+        agent_id: &str,
+        init_run_id: &str,
+        success: bool,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + '_>>;
+}
+
+/// Handler trait for triggering queued external agent requests.
+/// The API layer implements this to execute the next queued request.
+pub trait ExternalAgentQueueNextHandler: Send + Sync {
+    /// Handle a queued request that should be executed.
+    /// Returns the run_id if started, or queue_id if re-queued.
+    fn handle_queued_request(
+        &self,
+        task_id: &str,
+        agent_id: &str,
+        command: &str,
+        params: serde_json::Value,
+    ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + '_>>;
+}
+
+/// Handler trait for providing history data for external agent init.
+/// The API layer implements this to provide Layer 2/3 data.
+pub trait ExternalAgentHistoryProvider: Send + Sync {
+    /// Get history summary for a task (Layer 2)
+    fn get_history_summary(
+        &self,
+        task_id: &str,
+    ) -> Pin<Box<dyn Future<Output = Option<String>> + Send + '_>>;
+
+    /// Get recent conversation for a task/agent (Layer 3)
+    fn get_recent_conversation(
+        &self,
+        task_id: &str,
+        agent_id: &str,
+        max_runs: usize,
+    ) -> Pin<Box<dyn Future<Output = Option<String>> + Send + '_>>;
 }
 
 /// Global handler for callagent - set by the API layer during initialization.
 static CALL_AGENT_HANDLER: std::sync::OnceLock<Arc<dyn CallAgentHandler>> = std::sync::OnceLock::new();
+
+/// Global handler for external agent events - set by the API layer.
+static EXTERNAL_AGENT_EVENT_HANDLER: std::sync::OnceLock<Arc<dyn ExternalAgentEventHandler>> = std::sync::OnceLock::new();
+
+/// Global handler for queued request triggering - set by the API layer.
+static EXTERNAL_AGENT_QUEUE_NEXT_HANDLER: std::sync::OnceLock<Arc<dyn ExternalAgentQueueNextHandler>> = std::sync::OnceLock::new();
+
+/// Global handler for history data - set by the API layer.
+static EXTERNAL_AGENT_HISTORY_PROVIDER: std::sync::OnceLock<Arc<dyn ExternalAgentHistoryProvider>> = std::sync::OnceLock::new();
 
 /// Set the global callagent handler.
 pub fn set_call_agent_handler(handler: Arc<dyn CallAgentHandler>) {
@@ -47,6 +111,36 @@ pub fn set_call_agent_handler(handler: Arc<dyn CallAgentHandler>) {
 /// Get the global callagent handler.
 pub fn get_call_agent_handler() -> Option<Arc<dyn CallAgentHandler>> {
     CALL_AGENT_HANDLER.get().cloned()
+}
+
+/// Set the global external agent event handler.
+pub fn set_external_agent_event_handler(handler: Arc<dyn ExternalAgentEventHandler>) {
+    let _ = EXTERNAL_AGENT_EVENT_HANDLER.set(handler);
+}
+
+/// Get the global external agent event handler.
+pub fn get_external_agent_event_handler() -> Option<Arc<dyn ExternalAgentEventHandler>> {
+    EXTERNAL_AGENT_EVENT_HANDLER.get().cloned()
+}
+
+/// Set the global queue next handler.
+pub fn set_external_agent_queue_next_handler(handler: Arc<dyn ExternalAgentQueueNextHandler>) {
+    let _ = EXTERNAL_AGENT_QUEUE_NEXT_HANDLER.set(handler);
+}
+
+/// Get the global queue next handler.
+pub fn get_external_agent_queue_next_handler() -> Option<Arc<dyn ExternalAgentQueueNextHandler>> {
+    EXTERNAL_AGENT_QUEUE_NEXT_HANDLER.get().cloned()
+}
+
+/// Set the global history provider.
+pub fn set_external_agent_history_provider(handler: Arc<dyn ExternalAgentHistoryProvider>) {
+    let _ = EXTERNAL_AGENT_HISTORY_PROVIDER.set(handler);
+}
+
+/// Get the global history provider.
+pub fn get_external_agent_history_provider() -> Option<Arc<dyn ExternalAgentHistoryProvider>> {
+    EXTERNAL_AGENT_HISTORY_PROVIDER.get().cloned()
 }
 
 /// Tool for delegating tasks to other agents.
@@ -72,7 +166,7 @@ impl Default for CallAgentTool {
 #[async_trait]
 impl Tool for CallAgentTool {
     fn name(&self) -> &str {
-        "callagent"
+        "call_agent"
     }
 
     fn description(&self) -> &str {
@@ -95,6 +189,11 @@ impl Tool for CallAgentTool {
                 "context": {
                     "type": "object",
                     "description": "Optional context data to pass to the agent (key-value pairs)"
+                },
+                "injection_plan_mode": {
+                    "type": "string",
+                    "enum": ["inherit", "regenerate", "merge"],
+                    "description": "How to handle injection plan inheritance. 'inherit' = use parent's plan, 'regenerate' = generate new plan for child, 'merge' = combine parent and child plans. Default: 'inherit'"
                 }
             },
             "required": ["agent_id", "prompt"]
@@ -126,7 +225,19 @@ impl Tool for CallAgentTool {
             }
         };
         let context = params.get("context").cloned();
+        let injection_plan_mode = params.get("injection_plan_mode")
+            .and_then(|v| v.as_str())
+            .unwrap_or("inherit");
         tracing::info!("  target_agent_id: {}, prompt length: {}", target_agent_id, prompt.len());
+        tracing::info!("  injection_plan_mode: {}", injection_plan_mode);
+
+        // Determine injection_plan based on mode
+        let injection_plan_to_pass: Option<&InjectionPlan> = match injection_plan_mode {
+            "inherit" => ctx.injection_plan.as_ref().map(|arc| arc.as_ref()),
+            "regenerate" => None, // Child will generate its own
+            "merge" => ctx.injection_plan.as_ref().map(|arc| arc.as_ref()), // Pass for merging
+            _ => ctx.injection_plan.as_ref().map(|arc| arc.as_ref()),
+        };
 
         // 2. Check depth limit (use context values, not global settings)
         let max_depth = ctx.max_agent_depth;
@@ -172,6 +283,7 @@ impl Tool for CallAgentTool {
             ctx.history_mode.as_deref(),
             ctx.ui_context.as_ref().map(|arc| arc.as_ref()),
             ctx.mode.as_deref(),
+            injection_plan_to_pass,
         ).await {
             Ok(id) => id,
             Err(e) => {

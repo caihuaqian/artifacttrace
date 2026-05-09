@@ -142,9 +142,16 @@ export {
 // History API
 export {
   estimateTokens,
+  runsEstimate,
   compactHistory,
   type TokenEstimateResponse,
   type CompactResultResponse,
+  type EstimateResponse,
+  type InjectionPlan,
+  type InjectionItem,
+  type ExcludedItem,
+  type InjectMode,
+  type ExcerptStrategy,
 } from './historyApi';
 
 // Trace API

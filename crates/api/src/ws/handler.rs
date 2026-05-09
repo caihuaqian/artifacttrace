@@ -213,6 +213,15 @@ async fn ws_handler(
                         TaskMessage::RunDeleted(deleted) => {
                             ServerMessage::event(EVT_RUN_DELETED, serde_json::to_value(&deleted).unwrap_or(serde_json::Value::Null))
                         }
+                        TaskMessage::RawEvent(raw) => {
+                            // Raw JSON event from external agent operations
+                            // Use the "type" field from the JSON if present, otherwise use generic event type
+                            let event_type = raw.get("type")
+                                .and_then(|t| t.as_str())
+                                .unwrap_or("raw_event")
+                                .to_string();  // Clone the string before moving raw
+                            ServerMessage::event(&event_type, raw)
+                        }
                     };
                     if let Ok(json) = server_msg.to_json() {
                         // Log the JSON length for model_call_chunk
@@ -330,6 +339,8 @@ async fn dispatch_message(
         handle_tools(msg, event_tx).await
     } else if msg_type.starts_with("history.") {
         handle_history(msg, event_tx).await
+    } else if msg_type.starts_with("external_agents.") {
+        handle_external_agents(msg).await
     } else if msg_type == MSG_HELLO || msg_type == MSG_PING {
         handle_system(msg).await
     } else {

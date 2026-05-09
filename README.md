@@ -62,7 +62,7 @@ artifacttrace/
 │   ├── 阿工/                # 文件操作 agent
 │   ├── 阿排/                # 协调者 agent
 │   ├── 阿器/                # 浏览器操作 agent
-│   └── 阿嘴/                # 文本沟通 agent
+│   └── 阿技/                # 技能查找 agent
 ├── tasks/                  # Task 目录（工作区根目录下）
 ├── skills/                 # 技能目录（工作区根目录下）
 ├── templates/              # 模板文件（工作区根目录下）

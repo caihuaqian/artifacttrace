@@ -140,7 +140,12 @@ export function useTaskState(taskIdParam: string | undefined): TaskStateResult {
         setSelectedTaskId(id);
         artifactsList(id)
           .then((paths) => setArtifactPaths(paths))
-          .catch((e) => console.error('Failed to load artifacts:', e));
+          .catch((e) => {
+            // Don't log "WebSocket disconnected" errors - this is expected when connection closes
+            if (!(e instanceof Error && e.message === 'WebSocket disconnected')) {
+              console.error('Failed to load artifacts:', e);
+            }
+          });
       } else {
         setError(t('taskDetail.taskNotFound'));
       }
@@ -156,7 +161,10 @@ export function useTaskState(taskIdParam: string | undefined): TaskStateResult {
       const list = await agentsList();
       setAgents(list);
     } catch (e) {
-      console.error('Failed to load agents:', e);
+      // Don't log "WebSocket disconnected" errors - this is expected when connection closes
+      if (!(e instanceof Error && e.message === 'WebSocket disconnected')) {
+        console.error('Failed to load agents:', e);
+      }
     }
   }
 

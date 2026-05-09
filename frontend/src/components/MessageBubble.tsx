@@ -238,6 +238,10 @@ export interface ChatMessage {
   sourceAgentName?: string;
   /// Source agent avatar
   sourceAgentAvatar?: string;
+  /// Whether this message is external agent output (for styling)
+  isExternalOutput?: boolean;
+  /// Whether this message is external agent error output (stderr)
+  isExternalError?: boolean;
 }
 
 interface MessageBubbleProps {

@@ -10,6 +10,13 @@ export const FileType = {
   Code: 'code',
   Text: 'text',
   Binary: 'binary',
+  // 新增预览类型
+  Image: 'image',       // png, jpg, jpeg, gif, svg, webp, bmp, ico
+  Document: 'document', // pdf
+  Spreadsheet: 'spreadsheet', // xls, xlsx (P1, 暂未实现)
+  Presentation: 'presentation', // ppt, pptx (P2, 暂未实现)
+  Audio: 'audio',       // mp3, wav, ogg (P3, 暂未实现)
+  Video: 'video',       // mp4, webm, mov (P3, 暂未实现)
 } as const;
 
 export type FileType = typeof FileType[keyof typeof FileType];

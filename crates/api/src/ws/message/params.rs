@@ -84,6 +84,9 @@ pub struct TasksExportPromptParams {
     /// History message limit
     #[serde(default = "default_history_limit")]
     pub history_limit: usize,
+    /// Injection plan (for Layer 4 and Layer 6 file loading)
+    #[serde(default)]
+    pub injection_plan: Option<artifacttrace_core::InjectionPlan>,
 }
 
 fn default_history_limit() -> usize { 20 }
@@ -176,6 +179,11 @@ pub struct RunsStartParams {
     /// When run_mode is "delegate", records the delegating agent
     #[serde(default)]
     pub parent_agent_id: Option<String>,
+
+    /// 上下文注入计划（用户修改后的完整 plan）
+    /// 前端通过 runs.estimate 获取默认 plan → 用户修改 → 传递完整的修改后 plan
+    #[serde(default)]
+    pub injection_plan: Option<artifacttrace_core::InjectionPlan>,
 }
 
 impl Default for RunsStartParams {
@@ -194,6 +202,7 @@ impl Default for RunsStartParams {
             depth: 0,
             run_mode: None,
             parent_agent_id: None,
+            injection_plan: None,
         }
     }
 }
@@ -512,4 +521,56 @@ pub struct TaskHistoryStatsPayload {
     pub has_summary: bool,
     /// Recent message count
     pub recent_messages_count: usize,
+}
+
+// ============================================================================
+// External Agents request params
+// ============================================================================
+
+/// external_agents.list_templates params - list available external agent templates
+#[derive(Debug, Clone, Deserialize)]
+pub struct ExternalAgentsListTemplatesParams {
+}
+
+/// external_agents.list params - list initialized external agents for a task
+#[derive(Debug, Clone, Deserialize)]
+pub struct ExternalAgentsListParams {
+    pub task_id: String,
+}
+
+/// external_agents.init params - initialize external agent session for a task
+#[derive(Debug, Clone, Deserialize)]
+pub struct ExternalAgentsInitParams {
+    pub task_id: String,
+    pub agent_id: String,
+}
+
+/// external_agents.status params - query external agent status
+#[derive(Debug, Clone, Deserialize)]
+pub struct ExternalAgentsStatusParams {
+    pub task_id: String,
+    pub agent_id: String,
+}
+
+/// external_agents.update_context params - update external agent context
+#[derive(Debug, Clone, Deserialize)]
+pub struct ExternalAgentsUpdateContextParams {
+    pub task_id: String,
+    pub agent_id: String,
+    /// Context update content (will be written to input/context_update.md)
+    #[serde(default)]
+    pub context_update: Option<String>,
+    /// History summary content (optional, generated from trace.jsonl)
+    #[serde(default)]
+    pub history_summary: Option<String>,
+    /// Recent conversation content (optional, from trace.jsonl)
+    #[serde(default)]
+    pub recent_conversation: Option<String>,
+}
+
+/// external_agents.takeover params - takeover external agent session
+#[derive(Debug, Clone, Deserialize)]
+pub struct ExternalAgentsTakeoverParams {
+    pub task_id: String,
+    pub agent_id: String,
 }

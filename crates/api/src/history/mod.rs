@@ -224,6 +224,52 @@ impl HistoryManager {
     ) -> TokenEstimate {
         estimate::estimate_total_tokens(self, task_id, agent_id, user_input, focused_file, selection).await
     }
+
+    /// 加载最近对话的文本形式（用于外部智能体 input 目录）
+    ///
+    /// # Arguments
+    /// * `task_id` - Task ID
+    /// * `agent_id` - Agent ID（用于过滤）
+    /// * `max_runs` - 最大加载 run 数量
+    ///
+    /// Returns: 格式化的对话文本，每个消息用 `<message role="xxx">` 包裹
+    pub async fn load_recent_messages_text(
+        &self,
+        task_id: &str,
+        agent_id: &str,
+        max_runs: usize,
+    ) -> Option<String> {
+        let at_run_dir = self.workspace_root
+            .join("tasks")
+            .join(task_id)
+            .join(".at")
+            .join("run");
+
+        // 加载消息（workgroup 模式，不过滤 agent）
+        let messages = load_history_messages(
+            &at_run_dir,
+            task_id,
+            agent_id,
+            max_runs,
+            false,  // workgroup 模式
+            None,   // 不限制 after_run_id
+        );
+
+        if messages.is_empty() {
+            return None;
+        }
+
+        // 转换为文本格式
+        let mut text = String::new();
+        for msg in messages {
+            let role = msg.role.as_str();
+            if let Some(content) = &msg.content {
+                text.push_str(&format!("<message role=\"{}\">\n{}\n</message>\n", role, content));
+            }
+        }
+
+        Some(text)
+    }
 }
 
 /// 全局单例

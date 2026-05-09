@@ -3,6 +3,7 @@
 import { getWsClient } from './ws';
 import type { WsMessage } from './ws';
 import type { RunStartContext } from './runApi';
+import type { InjectionPlan } from './historyApi';
 
 export interface ExportPromptParams {
   task_id: string;
@@ -10,6 +11,7 @@ export interface ExportPromptParams {
   user_input?: string;  // 用户当前输入（Layer 7）
   context?: RunStartContext;
   history_limit?: number;
+  injection_plan?: InjectionPlan;  // 上下文注入计划
 }
 
 export interface ExportPromptResult {

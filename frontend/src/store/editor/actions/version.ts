@@ -2,8 +2,8 @@
 //!
 //! Version and diff related actions for editor store
 
-import type { Tab, SavedTab } from '../types';
-import { detectFileType, saveTabsToStorage } from '../localStorage';
+import type { Tab } from '../types';
+import { detectFileType, saveTabsToStorage, filterPersistableTabs } from '../localStorage';
 import { FileType } from '../types';
 
 //! Version actions slice
@@ -265,13 +265,7 @@ export function createVersionActions(set: any, get: any) {
       });
 
       if (currentTaskId) {
-        const savedTabs: SavedTab[] = newTabs.map((t: Tab) => ({
-          fileId: t.fileId,
-          fileName: t.fileName,
-          filePath: t.filePath,
-          fileType: t.fileType,
-          scrollPosition: t.scrollPosition,
-        }));
+        const savedTabs = filterPersistableTabs(newTabs);
         saveTabsToStorage(currentTaskId, savedTabs);
       }
     },
@@ -322,13 +316,7 @@ export function createVersionActions(set: any, get: any) {
       });
 
       if (currentTaskId) {
-        const savedTabs: SavedTab[] = newTabs.map((t: Tab) => ({
-          fileId: t.fileId,
-          fileName: t.fileName,
-          filePath: t.filePath,
-          fileType: t.fileType,
-          scrollPosition: t.scrollPosition,
-        }));
+        const savedTabs = filterPersistableTabs(newTabs);
         saveTabsToStorage(currentTaskId, savedTabs);
       }
     },

@@ -440,7 +440,10 @@ export default function TasksListPage() {
       const list = await agentsList();
       setAgents(list);
     } catch (e) {
-      console.error('Failed to load agents:', e);
+      // Don't log "WebSocket disconnected" errors - this is expected when connection closes
+      if (!(e instanceof Error && e.message === 'WebSocket disconnected')) {
+        console.error('Failed to load agents:', e);
+      }
     }
   }
 

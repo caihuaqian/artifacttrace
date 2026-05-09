@@ -15,6 +15,8 @@ pub mod trace_event;
 pub mod version;
 pub mod error;
 pub mod context;
+pub mod external_agent;
+pub mod injection_plan;
 
 pub use config::{Settings, ApiConfig, ModelProvider, ModelDefinition, ModelCost, settings, validate_token, reload_settings};
 pub use agent::{Agent, AgentMetadata, ToolPermissions, ToolPermissionMode};
@@ -35,3 +37,10 @@ pub use trace_event::{
 pub use version::{CommitType, IndexRecord, BlobInfo, FileVersion, FileVersionContent};
 pub use error::CoreError;
 pub use context::{RunStartContext, TextSelection, TabAttentionContext, TabInfo};
+pub use external_agent::{
+    ExternalAgentType, SessionStatus, RunnerEnv, ExternalCallResult, AgentStatus,
+    SessionYaml, RegistryYaml, ExternalAgentConfig,
+};
+pub use injection_plan::{
+    InjectionPlan, InjectionItem, InjectMode, ExcerptStrategy, ExcludedItem,
+};

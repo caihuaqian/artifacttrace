@@ -1,0 +1,390 @@
+# External Agent Runner 接口规范
+
+本文档定义了外部智能体 runner.sh 的接口规范，所有外部智能体实现必须遵循此规范。
+
+## 1. 文件结构
+
+每个外部智能体模板必须包含以下文件：
+
+```
+{template_name}/
+├── runner.sh            # 执行入口（必需）
+├── agent.yaml           # Agent 配置（可选）
+├── env.sh.template      # 环境变量模板（可选）
+└── README.md            # 说明文档（推荐）
+```
+
+## 2. runner.sh 命令接口
+
+runner.sh 必须支持以下五个命令：
+
+| 命令 | 说明 | MVP |
+|------|------|-----|
+| `init` | 初始化会话 | ✅ 必需 |
+| `send` | 发送消息 | ✅ 必需 |
+| `update-context` | 更新上下文 | 可选 |
+| `takeover` | 用户接管 | ✅ 必需 |
+| `status` | 查询状态 | 可选 |
+
+### 2.0 统一输出格式
+
+所有命令均输出 `$OUTPUT_DIR/return.json`，采用统一结构：
+
+```json
+{
+  "runId": "run_xxx",
+  "sessionId": "session_xxx",
+  "status": "completed | failed | takeover_ready",
+  "message": "简要描述",
+  "duration_ms": 5000,
+  "error": "错误信息（失败时）"
+}
+```
+
+**status 取值：**
+
+| 状态 | 说明 | 适用命令 |
+|------|------|----------|
+| `completed` | 执行成功 | init, send, update-context, status |
+| `failed` | 执行失败 | 所有命令 |
+| `takeover_ready` | 已生成接管入口 | takeover |
+
+---
+
+### 2.1 init
+
+**用途：** 初始化新的对话会话，返回 SESSION_ID。
+
+**调用：**
+```bash
+source $RUN_DIR/env.sh && runner.sh init
+```
+
+**输入：**
+| 来源 | 变量 | 说明 |
+|------|------|------|
+| env.sh | `$AGENT_ID` | Agent 实例 ID |
+| env.sh | `$AGENT_TEMPLATE_ID` | 模板 ID |
+| env.sh | `$CUSTOM_ENV_VARS` | 用户自定义变量 |
+
+**输出：**
+| 文件 | 说明 | 必需 |
+|------|------|------|
+| `$OUTPUT_DIR/custom_env_vars.sh` | 持久化变量（含 SESSION_ID） | ✅ |
+| `$OUTPUT_DIR/return.json` | 执行结果 | ✅ |
+
+**custom_env_vars.sh：**
+```bash
+export SESSION_ID="cqv7j8s2kq"
+export DEFAULT_MODEL="gpt-5.5"
+```
+
+**return.json：**
+```json
+{
+  "runId": "run_20260428_120000_abcd",
+  "sessionId": "cqv7j8s2kq",
+  "status": "completed",
+  "message": "会话已初始化",
+  "duration_ms": 3000
+}
+```
+
+---
+
+### 2.2 send
+
+**用途：** 向已有会话发送消息，获取回复。
+
+**调用：**
+```bash
+source $RUN_DIR/env.sh && runner.sh send
+```
+
+**输入：**
+| 来源 | 变量/文件 | 说明 |
+|------|-----------|------|
+| env.sh | `$SESSION_ID` | 会话 ID |
+| env.sh | `$MSG_FILE` | 用户消息文件路径 |
+| env.sh | `$UPLOAD_FILES` | 待上传文件列表，分号分隔（可选） |
+| env.sh | `$HISTORY_SUMMARY_FILE` | 历史摘要（可选） |
+| env.sh | `$RECENT_CONVERSATION_FILE` | 最近对话（可选） |
+
+**输出：**
+| 文件 | 说明 | 必需 |
+|------|------|------|
+| `$RUN_DIR/trace.jsonl` | model_call 事件流 | ✅ |
+| `$OUTPUT_DIR/return.json` | 执行结果 | ✅ |
+
+**return.json：**
+```json
+{
+  "runId": "run_20260428_120500_ef12",
+  "sessionId": "cqv7j8s2kq",
+  "modelCallId": "model_ext_001",
+  "status": "completed",
+  "message": "已完成代码分析，发现了3个潜在问题...",
+  "duration_ms": 5000
+}
+```
+
+---
+
+### 2.3 update-context
+
+**用途：** 向已有会话注入上下文更新。
+
+**调用：**
+```bash
+source $RUN_DIR/env.sh && runner.sh update-context
+```
+
+**输入：**
+| 来源 | 变量/文件 | 说明 |
+|------|-----------|------|
+| env.sh | `$SESSION_ID` | 会话 ID |
+| env.sh | `$CONTEXT_UPDATE_FILE` | 上下文更新文件路径 |
+
+**输出：**
+| 文件 | 说明 | 必需 |
+|------|------|------|
+| `$OUTPUT_DIR/return.json` | 执行结果 | ✅ |
+
+**return.json：**
+```json
+{
+  "runId": "run_20260428_121000_gh34",
+  "sessionId": "cqv7j8s2kq",
+  "status": "completed",
+  "message": "上下文已同步：任务 T-03 完成，开始 T-04",
+  "duration_ms": 1000
+}
+```
+
+---
+
+### 2.4 takeover
+
+**用途：** 生成用户接管入口。
+
+**调用：**
+```bash
+source $RUN_DIR/env.sh && runner.sh takeover
+```
+
+**输入：**
+| 来源 | 变量 | 说明 |
+|------|------|------|
+| env.sh | `$SESSION_ID` | 会话 ID |
+| env.sh | `$AGENT_TYPE` | Agent 类型（cli/web） |
+
+**输出：**
+| 文件 | 说明 | 必需 |
+|------|------|------|
+| `$OUTPUT_DIR/return.json` | 执行结果 | ✅ |
+
+**return.json（CLI 类型）：**
+```json
+{
+  "runId": "run_20260428_121500_ij56",
+  "sessionId": "cqv7j8s2kq",
+  "status": "takeover_ready",
+  "message": "请打开命令行，粘贴以下命令",
+  "takeoverType": "cli",
+  "takeoverCommand": "cd \"$WORKSPACE_DIR\" && claude --resume cqv7j8s2kq",
+  "duration_ms": 500
+}
+```
+
+**return.json（Web 类型）：**
+```json
+{
+  "runId": "run_20260428_121500_ij56",
+  "sessionId": "cqv7j8s2kq",
+  "status": "takeover_ready",
+  "message": "请打开浏览器，URL 已复制到剪贴板",
+  "takeoverType": "web",
+  "takeoverUrl": "https://kimi.moonshot.cn/chat/cqv7j8s2kq",
+  "duration_ms": 500
+}
+```
+
+**注意：** takeover 不写入 trace.jsonl。
+
+---
+
+### 2.5 status
+
+**用途：** 查询会话当前状态。
+
+**调用：**
+```bash
+source $RUN_DIR/env.sh && runner.sh status
+```
+
+**输入：**
+| 来源 | 变量 | 说明 |
+|------|------|------|
+| env.sh | `$SESSION_ID` | 会话 ID |
+
+**输出：**
+| 文件 | 说明 | 必需 |
+|------|------|------|
+| `$OUTPUT_DIR/return.json` | 执行结果 | ✅ |
+
+**return.json：**
+```json
+{
+  "runId": "run_20260428_122000_kl78",
+  "sessionId": "cqv7j8s2kq",
+  "status": "completed",
+  "message": "会话状态查询成功",
+  "sessionStatus": "ready",
+  "lastRunId": "run_20260428_120500_ef12",
+  "lastSummary": "已完成代码分析",
+  "canTakeover": true,
+  "duration_ms": 200
+}
+```
+
+**sessionStatus 取值：**
+| 状态 | 说明 |
+|------|------|
+| `uninitialized` | 未初始化 |
+| `ready` | 已就绪 |
+| `running` | 正在执行 |
+| `failed` | 上次执行失败 |
+
+---
+
+## 3. 核心原则
+
+### 3.1 RUN_ID 与 SESSION_ID 分离
+
+```
+RUN_ID      = 本次框架 RUN 的 ID（每次执行生成）
+SESSION_ID  = 外部智能体会话 ID（init 时创建，跨执行保持）
+```
+
+一个 session 可经历多次 RUN：
+```
+run_001 -> init -> session_a
+run_002 -> send -> session_a
+run_003 -> update-context -> session_a
+```
+
+### 3.2 大文本走文件
+
+**推荐：** 通过 `$MSG_FILE`、`$CONTEXT_UPDATE_FILE` 传递内容
+
+**不推荐：** 命令行参数传递长文本
+
+原因：避免 shell escaping、支持长上下文、方便 trace。
+
+---
+
+## 4. Trace 事件规范
+
+### 4.1 事件类型（send 命令）
+
+| 事件类型 | 说明 | 必需 |
+|----------|------|------|
+| `model_call_started` | 开始执行 | ✅ |
+| `model_call_completed` | 执行成功 | 成功时 |
+| `model_call_failed` | 执行失败 | 失败时 |
+
+### 4.2 事件字段
+
+**started：**
+```json
+{
+  "event_type": "model_call_started",
+  "run_id": "run_...",
+  "agent_id": "...",
+  "model_call_id": "model_ext_...",
+  "tail": {
+    "inputs": [{"data_type": "user_input", "content": "..."}],
+    "algorithm": {"algo_type": "external_call", "algo_id": "{template_id}"},
+    "configuration": {"session_id": "..."}
+  }
+}
+```
+
+**completed：**
+```json
+{
+  "event_type": "model_call_completed",
+  "model_call_id": "model_ext_...",
+  "head": {
+    "outputs": [{"data_type": "text", "content": "..."}],
+    "status": "success",
+    "duration_ms": 5000
+  }
+}
+```
+
+---
+
+## 5. JSON 转义要求
+
+- 每行必须是有效 JSON
+- **禁止**未转义换行符
+- 使用 Python `json.dumps()` 或 jq 转义
+
+```bash
+python3 -c "import json; print(json.dumps({'content': '$content'}, ensure_ascii=False))"
+jq -n --arg c "$content" '{"content": $c}'
+```
+
+---
+
+## 6. 错误处理
+
+1. 使用 `set -e` 遇错即退
+2. 写入 `$LOG_DIR/debug.log`
+3. 返回非零退出码
+
+---
+
+## 7. Agent 类型
+
+| 类型 | 说明 | 特点 |
+|------|------|------|
+| `cli` | 命令行工具 | 无浏览器，适合代码生成 |
+| `web` | 浏览器自动化 | 需要 CDP endpoint，适合对话网站 |
+
+**Web 类型注意：**
+- 检测当前页面状态
+- 使用 SESSION_ID 判断导航
+
+---
+
+## 8. registry.yaml 配置
+
+```yaml
+templates:
+  - template_id: kimi_chat
+    name: Kimi Chat
+    description: Kimi 对话助手
+    agent_type: web
+    runner_path: external_agents/kimi-chat/runner.sh
+    default_timeout_secs: 300
+    custom_env_vars:
+      - name: DEFAULT_MODEL
+        description: 默认模型
+        default: "moonshot-v1"
+        required: false
+    capabilities:
+      - chat
+      - long_context
+```
+
+---
+
+## 9. 最佳实践
+
+1. **trace_writer.py** 复用 Python 脚本处理 JSON
+2. **检测状态** send 前检查页面，避免重复导航
+3. **debug.log** 关键步骤写日志
+4. **TIMEOUT_SECS** 使用超时变量
+5. **跨平台** 用 awk 替代不兼容 sed

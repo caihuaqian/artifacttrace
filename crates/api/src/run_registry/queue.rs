@@ -11,7 +11,7 @@ impl RunRegistry {
     // 队列相关方法
     // ========================================================================
 
-    /// 内部入队方法
+    /// 内部入队方法（带 wakeup）
     pub(super) async fn enqueue_internal(&self, task_id: &str, agent_id: &str, request: crate::ws::message::RunsStartParams) -> String {
         let key = (task_id.to_string(), agent_id.to_string());
         let queue_id = format!("queue-{}", chrono::Utc::now().timestamp_millis());
@@ -23,93 +23,27 @@ impl RunRegistry {
         };
 
         let mut queues = self.agent_queues.write().await;
-        let queue = queues.entry(key).or_insert_with(VecDeque::new);
-        queue.push_back(queued_request);
+        queues.entry(key).or_default().push_back(queued_request);
 
         tracing::info!("Enqueued request for ({}, {}), queue_id={}", task_id, agent_id, queue_id);
-        queue_id
-    }
-
-    /// 将请求加入队列
-    pub async fn enqueue(&self, task_id: &str, agent_id: &str, request: crate::ws::message::RunsStartParams) -> String {
-        let queue_id = self.enqueue_internal(task_id, agent_id, request).await;
-        self.wakeup.notify_one();
-        queue_id
-    }
-
-    /// 将请求加入队列（不检查 agent 是否忙碌）
-    pub async fn enqueue_only(&self, task_id: &str, agent_id: &str, request: crate::ws::message::RunsStartParams) -> String {
-        let key = (task_id.to_string(), agent_id.to_string());
-        let queue_id = format!("queue-{}", chrono::Utc::now().timestamp_millis());
-
-        // 先提取 prompt_summary（在移动 request 之前）
-        let prompt_summary = utils::extract_prompt_summary(&request.inputs);
-
-        let queued_request = QueuedRunRequest {
-            queue_id: queue_id.clone(),
-            request,
-            enqueued_at: chrono::Utc::now().timestamp_millis(),
-        };
-
-        let mut queues = self.agent_queues.write().await;
-        let queue = queues.entry(key.clone()).or_insert_with(VecDeque::new);
-        queue.push_back(queued_request);
-
-        tracing::info!("Enqueued request (enqueue_only) for ({}, {}), queue_id={}", task_id, agent_id, queue_id);
         drop(queues);
 
-        // 发送 run_queued 事件通知前端
-        let queued_event = TraceEvent::run_queued(&queue_id, task_id, agent_id, &prompt_summary);
-        self.publish(task_id, agent_id, queued_event).await;
-
-        self.wakeup.notify_one();
+        self.wakeup.notify_one();  // 统一 wakeup
         queue_id
     }
 
-    /// 原子操作：检查是否忙碌并入队
-    pub async fn check_and_enqueue(&self, task_id: &str, agent_id: &str, request: crate::ws::message::RunsStartParams) -> EnqueueResult {
-        let key = (task_id.to_string(), agent_id.to_string());
+    /// 入队并发送事件（对外接口）
+    pub async fn enqueue_only(&self, task_id: &str, agent_id: &str, request: crate::ws::message::RunsStartParams) -> String {
+        // 先提取 prompt_summary（在 request 被移动之前）
+        let prompt_summary = utils::extract_prompt_summary(&request.inputs);
 
-        let runs = self.runs.read().await;
-        if runs.contains_key(&key) {
-            drop(runs);
-            let queue_id = self.enqueue_internal(task_id, agent_id, request).await;
-            EnqueueResult::Queued { queue_id }
-        } else {
-            drop(runs);
-            EnqueueResult::StartImmediately
-        }
-    }
-
-    /// 原子操作：先入队，再尝试出队启动
-    pub async fn enqueue_and_try_start(&self, task_id: &str, agent_id: &str, request: crate::ws::message::RunsStartParams) -> EnqueueResult {
         let queue_id = self.enqueue_internal(task_id, agent_id, request).await;
 
-        let key = (task_id.to_string(), agent_id.to_string());
-        let runs = self.runs.write().await;
+        // 发送 run_queued 事件通知前端（直接发送到 task subscribers）
+        let queued_event = TraceEvent::run_queued(&queue_id, task_id, agent_id, &prompt_summary);
+        self.publish_event_to_task(task_id, queued_event).await;
 
-        if runs.contains_key(&key) {
-            drop(runs);
-            EnqueueResult::Queued { queue_id }
-        } else {
-            drop(runs);
-
-            let mut queues = self.agent_queues.write().await;
-            if let Some(queue) = queues.get_mut(&key) {
-                if let Some(front) = queue.front() {
-                    if front.queue_id == queue_id {
-                        queue.pop_front();
-                        if queue.is_empty() {
-                            queues.remove(&key);
-                        }
-                        tracing::info!("Dequeued for immediate start: ({}, {}), queue_id={}", task_id, agent_id, queue_id);
-                        return EnqueueResult::StartImmediately;
-                    }
-                }
-            }
-
-            EnqueueResult::Queued { queue_id }
-        }
+        queue_id
     }
 
     /// 尝试从队列取出请求（仅当 agent 空闲时）
@@ -251,13 +185,19 @@ impl RunRegistry {
         let mut queues = self.agent_queues.write().await;
         let mut runs = self.runs.write().await;
 
-        // Filter keys that are ready: not running AND not compacting
+        // Filter keys that are ready: not running AND not compacting (or compact completed/failed)
         let ready_keys: Vec<(String, String)> = queues.iter()
             .filter(|((task_id, agent_id), _)| {
                 // Check if this agent is running
                 let agent_running = runs.contains_key(&(task_id.clone(), agent_id.clone()));
-                // Check if task is compacting
-                let compact_running = runs.contains_key(&(task_id.clone(), "compact".to_string()));
+                // Check if task is compacting (but allow if compact is completed/failed)
+                let compact_running = runs.get(&(task_id.clone(), "compact".to_string()))
+                    .map(|r| {
+                        r.compact_state.as_ref()
+                            .map(|s| s.status != super::CompactStatus::Completed && s.status != super::CompactStatus::Failed)
+                            .unwrap_or(true)  // If no compact_state, consider it running
+                    })
+                    .unwrap_or(false);  // If no compact key, not running
                 !agent_running && !compact_running
             })
             .filter(|(_, queue)| !queue.is_empty())

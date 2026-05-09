@@ -98,7 +98,7 @@ impl DpmlDataRef {
         }
     }
 
-    /// 创建 Agent 委托请求引用（来自其他 agent 的 callagent 调用）
+    /// 创建 Agent 委托请求引用（来自其他 agent 的 call_agent 调用）
     pub fn agent_request(run_id: impl Into<String>, caller_agent_id: Option<&str>) -> Self {
         Self {
             data_type: DataType::AgentRequest,
@@ -178,6 +178,16 @@ impl AlgorithmRef {
         Self {
             algo_type: AlgorithmType::ModelCall,
             algo_id: model_name.into(),
+            version: None,
+            signature: None,
+        }
+    }
+
+    /// 创建外部调用引用（如 Claude CLI）
+    pub fn external_call(call_id: impl Into<String>) -> Self {
+        Self {
+            algo_type: AlgorithmType::ExternalCall,
+            algo_id: call_id.into(),
             version: None,
             signature: None,
         }

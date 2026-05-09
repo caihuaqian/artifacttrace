@@ -128,7 +128,7 @@ Tools API 提供可用工具列表，包括内置工具和 MCP 工具。
 | `search_file` | 搜索文件内容 |
 | `glob` | 文件名匹配 |
 | `run_shell` | 执行 Shell 命令 |
-| `callagent` | 委托给其他 Agent |
+| `call_agent` | 委托给其他 Agent |
 
 ---
 

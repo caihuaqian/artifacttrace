@@ -553,7 +553,7 @@ fn handle_tasks_delete(msg: &ClientMessage) -> ServerMessage {
 /// tasks.export_prompt - 导出提示词
 ///
 /// 使用统一的 build_export_prompt 构建各层内容。
-/// 各层内容已自带 markdown 标题格式，直接输出并用分隔线组织。
+/// 输出格式便于直接粘贴使用：引导语 + <context> 包裹 layer2-6 + layer7 请求说明。
 async fn handle_tasks_export_prompt(msg: &ClientMessage) -> ServerMessage {
     let params: Result<TasksExportPromptParams, _> = msg.parse_payload();
 
@@ -568,16 +568,13 @@ async fn handle_tasks_export_prompt(msg: &ClientMessage) -> ServerMessage {
 
             let mut markdown = String::new();
 
-            // Header
-            let now = chrono::Local::now();
-            markdown.push_str("# Task Context Export\n\n");
-            markdown.push_str(&format!("**Task ID**: {}\n", p.task_id));
-            if let Some(ref agent_id) = p.agent_id {
-                markdown.push_str(&format!("**Agent**: {}\n", agent_id));
-            }
-            markdown.push_str(&format!("**Exported at**: {}\n\n", now.format("%Y-%m-%d %H:%M:%S %Z")));
+            // 引导语
+            markdown.push_str("你处理一个多智能体框架里的某些任务。请先仔细读该任务的上下文。\n\n");
 
-            // 使用统一的 build_export_prompt
+            // Context wrapper begins
+            markdown.push_str("<context>\n");
+
+            // Build export prompt using unified function
             let agent_id = p.agent_id.clone().unwrap_or_default();
 
             let request = RunsStartParams {
@@ -585,6 +582,7 @@ async fn handle_tasks_export_prompt(msg: &ClientMessage) -> ServerMessage {
                 agent_id: p.agent_id.clone(),
                 mode: Some("task".to_string()),
                 context: p.context.clone(),
+                injection_plan: p.injection_plan.clone(),
                 ..Default::default()
             };
 
@@ -594,74 +592,89 @@ async fn handle_tasks_export_prompt(msg: &ClientMessage) -> ServerMessage {
                 &p.task_id,
                 &agent_id,
                 Some(&request),
-                p.user_input.as_deref(),  // 传入用户输入作为 Layer 7
+                p.user_input.as_deref(),
+                p.injection_plan.as_ref(),
             ).await;
 
-            // 各层之间用分隔线组织
-            // Layer 2: History Summary (已包含 "# History Summary" 标题)
+            // Layer 2: History Summary (XML format)
             if let Some(ref summary) = result.layer_history_summary {
-                markdown.push_str("\n---\n\n");
-                // 将一级标题降为二级，避免与主标题冲突
-                let adjusted = summary.replace("# History Summary", "## Layer 2: History Summary");
-                markdown.push_str(&adjusted);
+                // Remove any markdown headers from the content, keep only the body
+                let content = summary.lines()
+                    .skip_while(|line| line.starts_with('#'))
+                    .skip(1)  // Skip the empty line after header
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                markdown.push_str(&format!(
+                    "<layer2_history_summary>\n{}\n</layer2_history_summary>\n\n",
+                    content.trim()
+                ));
             }
 
-            // Layer 3: Recent Conversation (原始消息，需要添加标题)
+            // Layer 3: Recent Conversation (XML format)
             if !result.layer_recent_messages.is_empty() {
-                markdown.push_str("\n---\n\n");
-                markdown.push_str("## Layer 3: Recent Conversation\n\n");
+                markdown.push_str("<layer3_recent_conversation>\n");
                 for msg in &result.layer_recent_messages {
-                    let role = match msg.role.as_str() {
-                        "user" => "User",
-                        "assistant" => "Assistant",
-                        "system" => "System",
-                        _ => &msg.role,
-                    };
+                    let role = msg.role.as_str();
                     if let Some(content) = &msg.content {
-                        markdown.push_str(&format!("### {}\n", role));
-                        markdown.push_str(content);
-                        markdown.push_str("\n\n");
+                        markdown.push_str(&format!(
+                            "<message role=\"{}\">\n{}\n</message>\n",
+                            role, content
+                        ));
                     }
                 }
+                markdown.push_str("</layer3_recent_conversation>\n\n");
             }
 
-            // Layer 4: Task Context (已包含 "# Task Context" 标题)
+            // Layer 4: Task Context (XML format)
             if let Some(ref task_context) = result.layer_task_context {
-                markdown.push_str("\n---\n\n");
-                // 将一级标题降为二级
-                let adjusted = task_context.replace("# Task Context", "## Layer 4: Task Context");
-                markdown.push_str(&adjusted);
+                // Remove any markdown headers from the content, keep only the body
+                let content = task_context.lines()
+                    .skip_while(|line| line.starts_with('#'))
+                    .skip(1)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                markdown.push_str(&format!(
+                    "<layer4_task_context>\n{}\n</layer4_task_context>\n\n",
+                    content.trim()
+                ));
             }
 
-            // Layer 5: Environment (不带标题，需要添加)
+            // Layer 5: Environment (XML format)
             if let Some(ref environment) = result.layer_environment {
                 if !environment.is_empty() {
-                    markdown.push_str("\n---\n\n");
-                    markdown.push_str("## Layer 5: Current Environment\n\n");
-                    markdown.push_str(environment);
+                    markdown.push_str(&format!(
+                        "<layer5_environment>\n{}\n</layer5_environment>\n\n",
+                        environment.trim()
+                    ));
                 }
             }
 
-            // Layer 6: Working Set (已包含 "# Current Working Set" 标题)
+            // Layer 6: Working Set (XML format)
             if let Some(ref working_set) = result.layer_working_set {
-                markdown.push_str("\n---\n\n");
-                // 将一级标题降为二级
-                let adjusted = working_set.replace("# Current Working Set", "## Layer 6: Working Set");
-                markdown.push_str(&adjusted);
+                // Remove any markdown headers from the content, keep only the body
+                let content = working_set.lines()
+                    .skip_while(|line| line.starts_with('#'))
+                    .skip(1)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                markdown.push_str(&format!(
+                    "<layer6_working_set>\n{}\n</layer6_working_set>\n\n",
+                    content.trim()
+                ));
             }
 
-            // Layer 7: User Request
-            markdown.push_str("\n---\n\n");
-            markdown.push_str("## Layer 7: User Request\n\n");
+            // Context wrapper ends
+            markdown.push_str("</context>\n\n");
+
+            // Layer 7: User Request - with引导语
+            markdown.push_str("基于以上任务上下文，继续完成用户的以下请求：\n\n");
+            markdown.push_str("<layer7_user_request>\n");
             if let Some(ref user_question) = result.layer_user_question {
                 markdown.push_str(user_question);
-                markdown.push_str("\n");
             } else {
-                markdown.push_str("*User input would be added here during actual run.*\n");
+                markdown.push_str("*（用户请求会在实际运行时添加）*");
             }
-
-            // Footer
-            markdown.push_str("\n---\n\n*Exported from ArtifactTrace*\n");
+            markdown.push_str("\n</layer7_user_request>\n");
 
             let bytes = markdown.len();
 
