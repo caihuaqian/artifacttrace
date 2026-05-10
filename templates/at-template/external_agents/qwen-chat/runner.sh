@@ -14,7 +14,8 @@
 #   takeover       - 用户接管
 #   status         - 查询状态（可选）
 #
-# 注意：千问的输入框是 contenteditable，不能用 fill，必须用 keyboard.type
+# 注意：千问的输入框是 contenteditable (Slate.js)，可以使用 fill 命令
+# fill 会正确处理换行符，不会触发 Enter 发送消息
 
 set -e
 
@@ -131,27 +132,13 @@ debug_log() {
   fi
 }
 
-# 千问输入：使用 keyboard.type（不能用 fill）
+# 千问输入：使用 fill 命令（contenteditable 支持 fill，且正确处理换行）
 qwen_input() {
   local text="$1"
 
-  # 先清空输入框
-  pw_cli eval "() => {
-    const input = document.querySelector('[contenteditable=\"true\"][role=\"textbox\"]');
-    if (!input) return 'no input';
-    input.focus();
-    const range = document.createRange();
-    range.selectNodeContents(input);
-    window.getSelection().removeAllRanges();
-    window.getSelection().addRange(range);
-    document.execCommand('delete', false, null);
-    return 'cleared';
-  }" 2>&1 || true
-
-  sleep 0.5
-
-  # 用 keyboard.type 输入文本
-  pw_cli type "$text" 2>&1 || true
+  # 使用 playwright fill 命令输入文本
+  # 注意：需要用 ANSI-C quoting ($'...\n...') 传递真正的换行符
+  pw_cli fill "[contenteditable=\"true\"][role=\"textbox\"]" "$text" 2>&1 || true
 }
 
 # ==================== 命令处理 ====================
@@ -520,28 +507,57 @@ PYEOF
   debug_log "model_call_started written to trace.jsonl"
 
   # ==================== 等待回复完成 ====================
-  # 千问：输入内容后，发送按钮变成 enabled 表示回复完成
+  # 千问：按钮变灰(disabled) + 内容长度稳定
   local max_wait=60
   local waited=0
 
-  # 先输入一些文字触发发送按钮状态检测
-  sleep 2
+  # 先等待一段时间让 AI 开始生成
+  sleep 3
+
+  # 双重条件检测：按钮变灰 + 内容稳定
+  local last_len=0
+  local stable_count=0
+  local btn_disabled_count=0
 
   while [[ $waited -lt $max_wait ]]; do
-    # 检测发送按钮是否可用
-    local send_btn_enabled=$(pw_cli eval "() => {
+    # 检测发送按钮状态
+    local send_btn_disabled=$(pw_cli eval "() => {
       const sendBtn = document.querySelector('button[aria-label=\"发送消息\"]');
       if (!sendBtn) return 'false';
-      return sendBtn.disabled ? 'false' : 'true';
+      return sendBtn.disabled ? 'true' : 'false';
     }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "false")
 
-    # 如果发送按钮可用（有输入内容的情况下），说明回复完成
-    if [[ "$send_btn_enabled" == "true" ]]; then
-      debug_log "Reply completed: send button enabled"
+    # 检测内容长度
+    local current_len=$(pw_cli eval "() => {
+      const chatRound = document.querySelector('.chat-round.last-message-item');
+      if (!chatRound) return '0';
+      const answerWrapper = chatRound.querySelector('[class*=\"answer\"]');
+      if (!answerWrapper) return '0';
+      return String(answerWrapper.innerText.length);
+    }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "0")
+
+    # 按钮变灰计数
+    if [[ "$send_btn_disabled" == "true" ]]; then
+      btn_disabled_count=$((btn_disabled_count + 1))
+    else
+      btn_disabled_count=0
+    fi
+
+    # 内容稳定计数
+    if [[ "$current_len" == "$last_len" ]] && [[ "$current_len" -gt 10 ]]; then
+      stable_count=$((stable_count + 1))
+    else
+      stable_count=0
+      last_len="$current_len"
+    fi
+
+    # 双重条件满足：按钮持续变灰(>=2次) + 内容稳定(>=2次)
+    if [[ $btn_disabled_count -ge 2 ]] && [[ $stable_count -ge 2 ]]; then
+      debug_log "AI response complete: btn disabled ($btn_disabled_count times), content stable ($stable_count times, len=$current_len)"
       break
     fi
 
-    debug_log "Waiting for reply... ($waited seconds)"
+    debug_log "Waiting... btn_disabled=$send_btn_disabled (count=$btn_disabled_count), len=$current_len (stable=$stable_count)"
     sleep 1
     waited=$((waited + 1))
   done
@@ -702,19 +718,45 @@ $files_desc
   sleep 0.5
   pw_cli click "button[aria-label=\"发送消息\"]" 2>&1 || true
 
-  # 等待回复完成
+  # 等待回复完成：按钮变灰 + 内容稳定
   local max_wait=60
   local waited=0
-  sleep 2
+  sleep 3
+
+  local last_len=0
+  local stable_count=0
+  local btn_disabled_count=0
 
   while [[ $waited -lt $max_wait ]]; do
-    local send_btn_enabled=$(pw_cli eval "() => {
+    local send_btn_disabled=$(pw_cli eval "() => {
       const sendBtn = document.querySelector('button[aria-label=\"发送消息\"]');
-      return sendBtn ? (sendBtn.disabled ? 'false' : 'true') : 'false';
+      if (!sendBtn) return 'false';
+      return sendBtn.disabled ? 'true' : 'false';
     }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "false")
 
-    if [[ "$send_btn_enabled" == "true" ]]; then
-      debug_log "Reply completed"
+    local current_len=$(pw_cli eval "() => {
+      const chatRound = document.querySelector('.chat-round.last-message-item');
+      if (!chatRound) return '0';
+      const answerWrapper = chatRound.querySelector('[class*=\"answer\"]');
+      if (!answerWrapper) return '0';
+      return String(answerWrapper.innerText.length);
+    }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "0")
+
+    if [[ "$send_btn_disabled" == "true" ]]; then
+      btn_disabled_count=$((btn_disabled_count + 1))
+    else
+      btn_disabled_count=0
+    fi
+
+    if [[ "$current_len" == "$last_len" ]] && [[ "$current_len" -gt 10 ]]; then
+      stable_count=$((stable_count + 1))
+    else
+      stable_count=0
+      last_len="$current_len"
+    fi
+
+    if [[ $btn_disabled_count -ge 2 ]] && [[ $stable_count -ge 2 ]]; then
+      debug_log "AI response complete"
       break
     fi
 

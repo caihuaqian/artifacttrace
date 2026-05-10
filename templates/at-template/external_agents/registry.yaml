@@ -31,6 +31,26 @@ templates:
       - thinking_chain
       - web_automation
 
+  - template_id: qwen_chat
+    name: Qwen Chat (通义千问)
+    description: 通义千问对话智能体（基于 playwright-cli）
+    agent_type: web
+    runner_path: external_agents/qwen-chat/runner.sh
+    default_timeout_secs: 300
+    custom_env_vars:
+      - name: CDP_ENDPOINT
+        description: Chrome DevTools Protocol 端点（如 http://localhost:9222）
+        default: "http://localhost:9222"
+        required: true
+      - name: DEFAULT_MODEL
+        description: 默认模型名称（如 qwen-max），如不设置则需手动选择
+        default: ""
+        required: false
+    capabilities:
+      - chat
+      - web_automation
+      - playwright
+
   - template_id: opl_chat
     name: OPL Chat (科创数据空间)
     description: OPL 科创数据空间对话智能体（基于 playwright-cli）
