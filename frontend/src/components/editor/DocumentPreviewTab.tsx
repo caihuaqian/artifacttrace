@@ -18,7 +18,7 @@ interface Props {
   taskId: string;
 }
 
-export default function DocumentPreviewTab({ fileId, filePath, fileName, taskId }: Props) {
+export default function DocumentPreviewTab({ fileId: _fileId, filePath, fileName, taskId }: Props) {
   const { t } = useTranslation();
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -71,9 +71,6 @@ export default function DocumentPreviewTab({ fileId, filePath, fileName, taskId 
     );
   }
 
-  //! Get file extension
-  const ext = fileName.split('.').pop()?.toLowerCase() || '';
-
   return (
     <div style={{
       display: 'flex',
@@ -81,33 +78,6 @@ export default function DocumentPreviewTab({ fileId, filePath, fileName, taskId 
       height: '100%',
       background: '#f5f5f5',
     }}>
-      {/* Toolbar */}
-      <div style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 8,
-        padding: '8px 16px',
-        borderBottom: '1px solid #d9d9d9',
-        background: '#fafafa',
-        flexShrink: 0,
-      }}>
-        <span style={{ fontSize: 13, color: '#666' }}>
-          {fileName}
-        </span>
-        <a
-          href={fileUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          style={{
-            marginLeft: 'auto',
-            fontSize: 13,
-            color: '#1890ff',
-          }}
-        >
-          {t('preview.openInNewTab') || 'Open in new tab'}
-        </a>
-      </div>
-
       {/* PDF viewer */}
       <div style={{
         flex: 1,

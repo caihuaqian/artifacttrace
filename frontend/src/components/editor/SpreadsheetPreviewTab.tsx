@@ -18,7 +18,7 @@ interface Props {
   taskId: string;
 }
 
-export default function SpreadsheetPreviewTab({ fileId, filePath, fileName, taskId }: Props) {
+export default function SpreadsheetPreviewTab({ fileId: _fileId, filePath, fileName, taskId }: Props) {
   const { t } = useTranslation();
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

@@ -28,6 +28,12 @@ export default function EditorStatusBar({ onSave }: Props) {
       [FileType.Code]: 'Code',
       [FileType.Text]: 'Text',
       [FileType.Binary]: 'Binary',
+      [FileType.Image]: 'Image',
+      [FileType.Document]: 'Document',
+      [FileType.Spreadsheet]: 'Spreadsheet',
+      [FileType.Presentation]: 'Presentation',
+      [FileType.Audio]: 'Audio',
+      [FileType.Video]: 'Video',
     };
     return typeNames[type] || 'Text';
   };

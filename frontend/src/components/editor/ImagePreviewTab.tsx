@@ -17,7 +17,7 @@ interface Props {
   taskId: string;
 }
 
-export default function ImagePreviewTab({ fileId, filePath, taskId }: Props) {
+export default function ImagePreviewTab({ fileId: _fileId, filePath, taskId }: Props) {
   const { t } = useTranslation();
   const [scale, setScale] = useState(1);
   const [isLoading, setIsLoading] = useState(true);

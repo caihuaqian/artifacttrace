@@ -6,7 +6,7 @@
 import { useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Spin, message, Modal } from 'antd';
-import { EditOutlined, EyeOutlined, SaveOutlined, ExclamationCircleOutlined, HistoryOutlined, BranchesOutlined } from '@ant-design/icons';
+import { EditOutlined, EyeOutlined, SaveOutlined, ExclamationCircleOutlined, HistoryOutlined, BranchesOutlined, ExportOutlined } from '@ant-design/icons';
 import { useEditorStore, FileType } from '../../store/editor';
 import { TabBar, EditorArea, MarkdownPreview, EditorStatusBar, EmptyState } from './index';
 import { TerminalTab } from '../TerminalTab';
@@ -239,6 +239,39 @@ export default function MultiTabEditor({
               </Button>
             )}
 
+            {/* Document/PDF open in new tab */}
+            {activeTab.fileType === FileType.Document && (
+              <Button
+                size="small"
+                icon={<ExportOutlined />}
+                onClick={() => window.open(`/api/files/${taskId}/${activeTab.filePath}`, '_blank')}
+              >
+                {t('preview.openInNewTab') || '新标签页中打开'}
+              </Button>
+            )}
+
+            {/* Image open in new tab */}
+            {activeTab.fileType === FileType.Image && (
+              <Button
+                size="small"
+                icon={<ExportOutlined />}
+                onClick={() => window.open(`/api/files/${taskId}/${activeTab.filePath}`, '_blank')}
+              >
+                {t('preview.openInNewTab') || '新标签页中打开'}
+              </Button>
+            )}
+
+            {/* Spreadsheet open in new tab */}
+            {activeTab.fileType === FileType.Spreadsheet && (
+              <Button
+                size="small"
+                icon={<ExportOutlined />}
+                onClick={() => window.open(`/api/files/${taskId}/${activeTab.filePath}`, '_blank')}
+              >
+                {t('preview.downloadFile') || '下载文件'}
+              </Button>
+            )}
+
             {/* Version history button - opens version history tab */}
             {!activeTab.isVersionView && !activeTab.isDiffTab && !activeTab.isVersionHistoryTab && (
               <Button
@@ -250,8 +283,11 @@ export default function MultiTabEditor({
               </Button>
             )}
 
-            {/* Save button - hidden for version history tab (has its own save button) */}
-            {!activeTab.isVersionHistoryTab && (
+            {/* Save button - hidden for version history tab and preview-only types */}
+            {!activeTab.isVersionHistoryTab &&
+             activeTab.fileType !== FileType.Document &&
+             activeTab.fileType !== FileType.Image &&
+             activeTab.fileType !== FileType.Spreadsheet && (
               <Button
                 size="small"
                 type="primary"

@@ -313,7 +313,7 @@ export function AgentChatPanel({
         inputs: { prompt: userMessage.content },
       });
 
-      setRunning(effectiveTaskId, agentId, true, result.run_id);
+      setRunning(effectiveTaskId, agentId, true, result.run_id || null);
       // Only subscribe in agent mode (task mode already has task-level subscription)
       if (mode === 'agent') {
         await agentsSubscribe(agent.id);
