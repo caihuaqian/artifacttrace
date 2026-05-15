@@ -279,7 +279,7 @@ pub async fn call_llm_for_summary(
     use crate::ws::methods::run::utils::create_llm_provider;
 
     // 创建 LLM provider
-    let provider = create_llm_provider(workspace_root)?;
+    let provider = create_llm_provider(workspace_root, None)?;
 
     tracing::info!("Calling LLM for history summary, messages count: {}, tools count: {}", messages.len(), tools.len());
 

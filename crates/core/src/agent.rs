@@ -17,7 +17,7 @@ pub struct Agent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
     /// 默认使用的模型 (格式: provider/modelId)
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "defaultModel", skip_serializing_if = "Option::is_none")]
     pub default_model: Option<String>,
     /// 工具权限配置
     #[serde(default)]

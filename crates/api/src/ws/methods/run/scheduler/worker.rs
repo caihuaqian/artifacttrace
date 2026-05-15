@@ -170,8 +170,12 @@ pub async fn execute_run_worker(
         original_messages_count, run_id, prompt_result.layer_team_context.is_some(), has_subdir_task_mds, has_related_files
     );
 
-    // 创建 LLM provider
-    let llm = match utils::create_llm_provider(&workspace_root) {
+    // 使用已加载的 agent 的 defaultModel（优先于全局 defaultModel）
+    let agent_model = agent.default_model.clone();
+    tracing::info!("Agent {} defaultModel: {:?}", agent_id, agent_model);
+
+    // 创建 LLM provider（优先使用 agent 的 defaultModel）
+    let llm = match utils::create_llm_provider(&workspace_root, agent_model.as_deref()) {
         Ok(l) => l,
         Err(e) => {
             tracing::error!("Failed to create LLM provider: {}", e);

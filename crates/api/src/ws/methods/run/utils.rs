@@ -104,9 +104,10 @@ pub fn extract_user_message(inputs: &serde_json::Value) -> String {
 /// 加载 Agent
 pub fn load_agent(workspace_root: &PathBuf, agent_id: &str) -> Result<Agent, String> {
     let agent_json = workspace_root.join("agents").join(agent_id).join("agent.json");
+    tracing::info!("load_agent: reading from {:?}", agent_json);
 
     if !agent_json.exists() {
-        return Err(format!("Agent {} not found", agent_id));
+        return Err(format!("Agent {} not found at {:?}", agent_id, agent_json));
     }
 
     let content = std::fs::read_to_string(&agent_json)
@@ -115,11 +116,15 @@ pub fn load_agent(workspace_root: &PathBuf, agent_id: &str) -> Result<Agent, Str
     let agent: Agent = serde_json::from_str(&content)
         .map_err(|e| format!("Failed to parse agent.json: {}", e))?;
 
+    tracing::info!("load_agent: agent {} defaultModel={:?}", agent_id, agent.default_model);
+
     Ok(agent)
 }
 
 /// 创建 LLM Provider
-pub fn create_llm_provider(workspace_root: &PathBuf) -> Result<Arc<dyn LlmProvider>, String> {
+///
+/// 优先使用 agent 的 defaultModel，如果没有则回退到全局 defaultModel。
+pub fn create_llm_provider(workspace_root: &PathBuf, agent_model: Option<&str>) -> Result<Arc<dyn LlmProvider>, String> {
     use artifacttrace_core::Settings;
 
     // settings.json 应该在 workspace_root/.at/ 目录下
@@ -131,13 +136,14 @@ pub fn create_llm_provider(workspace_root: &PathBuf) -> Result<Arc<dyn LlmProvid
     let settings = Settings::from_file(&settings_path)
         .map_err(|e| format!("Failed to load settings: {}", e))?;
 
-    let default_model = settings.default_model
-        .as_ref()
+    // 优先使用 agent 级别的 defaultModel，回退到全局 defaultModel
+    let model_spec = agent_model
+        .or(settings.default_model.as_deref())
         .ok_or("No default model configured in settings.json")?;
 
-    let parts: Vec<&str> = default_model.splitn(2, '/').collect();
+    let parts: Vec<&str> = model_spec.splitn(2, '/').collect();
     if parts.len() != 2 {
-        return Err(format!("Invalid default model format: {}. Expected: provider/modelId", default_model));
+        return Err(format!("Invalid default model format: {}. Expected: provider/modelId", model_spec));
     }
 
     let provider_name = parts[0];
