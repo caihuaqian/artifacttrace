@@ -70,3 +70,19 @@ templates:
       - chat
       - web_automation
       - playwright
+
+  - template_id: gpt_chat
+    name: GPT Chat (ChatGPT)
+    description: ChatGPT 对话智能体（基于 playwright-cli）
+    agent_type: web
+    runner_path: external_agents/gpt-chat/runner.sh
+    default_timeout_secs: 300
+    custom_env_vars:
+      - name: CDP_ENDPOINT
+        description: Chrome DevTools Protocol 端点（如 http://localhost:9222）
+        default: "http://localhost:9222"
+        required: true
+    capabilities:
+      - chat
+      - web_automation
+      - playwright

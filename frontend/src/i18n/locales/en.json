@@ -301,6 +301,16 @@
     "newFolder": "New Folder",
     "newFile": "New File",
     "delete": "Delete",
+    "rename": "Rename",
+    "move": "Move",
+    "newNamePrompt": "Enter new name:",
+    "renameSuccess": "Renamed successfully",
+    "renameFailed": "Rename failed",
+    "moveDestRequired": "Please enter destination path",
+    "moveDestPlaceholder": "Destination path (e.g., outputs/file.txt)",
+    "moveConfirm": "Confirm Move",
+    "moveSuccess": "Moved successfully",
+    "moveFailed": "Move failed",
     "copyFileName": "Copy File Name",
     "copyFilePath": "Copy File Path",
     "copied": "Copied",
@@ -382,6 +392,15 @@
     "copyTakeoverCommand": "Copy Takeover Command",
     "copied": "Copied",
     "openTakeoverUrl": "Open Takeover URL"
+  },
+  "agentModel": {
+    "selectModel": "Select model",
+    "selectModelFor": "Select model for",
+    "current": "Current",
+    "useGlobalDefault": "Use global default",
+    "updateFailed": "Failed to update model",
+    "searchPlaceholder": "Search models...",
+    "noModelsFound": "No matching models found"
   },
   "docs": {
     "quick-start": "Quick Start",

@@ -17,24 +17,36 @@ mod registry;
 mod run_dir;
 mod trace_reader;
 mod runner_caller;
-mod external_runner_driver;
 mod queue;
+
+// 拆分后的模块
+mod types;
+mod execute;
+mod trace_watcher;
+mod pty_executor;
+mod legacy;
 
 pub use registry::ExternalAgentRegistry;
 pub use run_dir::RunDir;
 pub use trace_reader::read_trace_result;
 pub use runner_caller::build_runner_command;
-pub use external_runner_driver::{
-    // 五个公开函数
-    execute_init, execute_send, execute_update_context, execute_takeover, execute_status,
-    // 兼容旧 API
-    external_agent_loop,
-    // 类型定义
-    OutputCallback, TraceEventCallback, RunnerResult, InputFiles,
+
+// 从 types.rs 导出类型
+pub use types::{
+    OutputCallback, TraceEventCallback, RunnerResult, InputFiles, RunDirConfig,
 };
+
+// 从 execute.rs 导出五个公开函数
+pub use execute::{
+    execute_init, execute_send, execute_update_context, execute_takeover, execute_status,
+};
+
+// 从 legacy.rs 导出兼容旧 API
+pub use legacy::external_agent_loop;
+
+// 从 queue.rs 导出队列管理
 pub use queue::{
-    // 队列管理
-    ExternalAgentQueue, RunningSession, QueuedRequest, ExecuteResult, QueuedRequestInfo,
+    ExternalAgentQueue, RunningSession, QueuedRequest, QueuedRequestInfo,
     get_external_agent_queue,
     QueueNextCallback,
 };

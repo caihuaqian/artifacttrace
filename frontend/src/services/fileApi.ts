@@ -77,3 +77,16 @@ export async function fileCheckExternal(taskId: string, filePath: string): Promi
   }
   return response.json();
 }
+
+export async function fileMove(taskId: string, source: string, dest: string): Promise<{ success: boolean; source: string; dest: string }> {
+  const response = await fetch(`/api/files/${taskId}/move`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source, dest }),
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({ message: response.statusText }));
+    throw new Error(error.message || `Failed to move file: ${response.statusText}`);
+  }
+  return response.json();
+}

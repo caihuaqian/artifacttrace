@@ -2,6 +2,8 @@ import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { ConfigProvider, App as AntdApp, Spin } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { DndProvider } from 'react-dnd';
+import { HTML5Backend } from 'react-dnd-html5-backend';
 import MainLayout from './layouts/MainLayout';
 import TasksListPage from './pages/Tasks';
 import TaskDetailPage from './pages/TaskDetail';
@@ -92,17 +94,19 @@ const queryClient = new QueryClient({
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <ConfigProvider
-        theme={{
-          token: {
-            colorPrimary: '#1677ff',
-          },
-        }}
-      >
-        <AntdApp>
-          <AppContent />
-        </AntdApp>
-      </ConfigProvider>
+      <DndProvider backend={HTML5Backend}>
+        <ConfigProvider
+          theme={{
+            token: {
+              colorPrimary: '#1677ff',
+            },
+          }}
+        >
+          <AntdApp>
+            <AppContent />
+          </AntdApp>
+        </ConfigProvider>
+      </DndProvider>
     </QueryClientProvider>
   );
 }

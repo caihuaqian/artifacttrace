@@ -195,16 +195,6 @@ async fn ws_handler(
                     // 根据 TaskMessage 类型构造不同的 ServerMessage
                     let server_msg = match msg {
                         TaskMessage::TraceEvent(event) => {
-                            // Log model_call_chunk events for debugging
-                            if event.event_type == TraceEventType::ModelCallChunk {
-                                tracing::debug!(
-                                    event_id = %event.event_id,
-                                    run_id = %event.run_id,
-                                    agent_id = ?event.agent_id,
-                                    content_len = event.content.as_ref().map(|c| c.len()).unwrap_or(0),
-                                    "Sending model_call_chunk event"
-                                );
-                            }
                             ServerMessage::event(EVT_RUN_EVENT, serde_json::to_value(&event).unwrap_or(serde_json::Value::Null))
                         }
                         TaskMessage::HistoryStats(stats) => {
@@ -224,10 +214,6 @@ async fn ws_handler(
                         }
                     };
                     if let Ok(json) = server_msg.to_json() {
-                        // Log the JSON length for model_call_chunk
-                        if json.contains("model_call_chunk") {
-                            tracing::debug!(json_len = json.len(), "model_call_chunk JSON sent");
-                        }
                         if session.text(json).await.is_err() {
                             tracing::error!("Failed to send event");
                             break;
@@ -316,7 +302,12 @@ async fn dispatch_message(
     event_tx: &mpsc::Sender<TaskMessage>,
     subscription_tracker: &SubscriptionTracker,
 ) -> ServerMessage {
-    tracing::info!("Dispatching message: type={}, id={:?}", msg.msg_type, msg.id);
+    // ping 消息不打印 INFO，改为 DEBUG
+    if msg.msg_type == "ping" {
+        tracing::debug!("Dispatching message: type={}, id={:?}", msg.msg_type, msg.id);
+    } else {
+        tracing::info!("Dispatching message: type={}, id={:?}", msg.msg_type, msg.id);
+    }
 
     let msg_type = msg.msg_type.as_str();
 

@@ -351,5 +351,16 @@ export function createTabActions(set: any, get: any) {
       const { tabs } = get();
       return tabs.filter((t: Tab) => t.isUnsaved);
     },
+
+    //! Set preview mode for a tab
+    setPreviewMode: (fileId: string, mode: 'edit' | 'preview' | 'split') => {
+      const { tabs } = get();
+      set({
+        tabs: tabs.map((t: Tab) => ({
+          ...t,
+          previewMode: t.fileId === fileId ? mode : t.previewMode,
+        })),
+      });
+    },
   };
 }

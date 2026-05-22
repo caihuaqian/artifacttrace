@@ -36,10 +36,6 @@ impl AgenticLoop {
                 let mut current_tool_args = String::new();
 
                 loop {
-                    let count = check_count_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    if count % 10 == 0 {  // 每 1 秒打印一次
-                        tracing::info!("[STREAM-LOOP] Iteration {}, checking cancelled flag...", count);
-                    }
                     if self.is_cancelled() {
                         tracing::info!("[STREAM-LOOP] Run cancelled during streaming! Emitting run_cancelled event");
                         self.emit_event("model_call_failed", &serde_json::json!({
@@ -56,7 +52,6 @@ impl AgenticLoop {
 
                     match timeout(cancellation_check_interval, stream.next()).await {
                         Ok(Some(chunk)) => {
-                            tracing::debug!("[STREAM-LOOP] Got chunk within timeout");
                             match chunk {
                                 LlmStreamChunk::TextDelta(delta) => {
                                     accumulated_text.push_str(&delta);
@@ -76,7 +71,6 @@ impl AgenticLoop {
                                         // LLM sent a new id - this is either a new tool call or the first delta
                                         // Generate a new UUID for this tool call
                                         let new_uuid = uuid::Uuid::new_v4().to_string();
-                                        tracing::debug!("New tool call started: llm_id={}, uuid={}", id, new_uuid);
 
                                         // Save the previous tool call if exists
                                         if !current_tool_id.is_empty() && !current_tool_name.is_empty() {
@@ -153,7 +147,6 @@ impl AgenticLoop {
                             }
                         }
                         Ok(None) => {
-                            tracing::info!("[STREAM-LOOP] Stream ended (None), returning accumulated response");
                             if !accumulated_tool_calls.is_empty() {
                                 return Ok(LlmResponse::tool_calls(accumulated_tool_calls, if accumulated_text.is_empty() { None } else { Some(accumulated_text.clone()) }));
                             } else {
@@ -161,7 +154,6 @@ impl AgenticLoop {
                             }
                         }
                         Err(_) => {
-                            tracing::debug!("[STREAM-LOOP] stream.next() timed out after 100ms, continuing loop to check cancelled");
                             continue;
                         }
                     }

@@ -21,6 +21,8 @@ export function getMonacoLanguage(fileType: FileTypeType, fileName: string): str
   switch (fileType) {
     case FileType.Markdown:
       return 'markdown';
+    case FileType.Html:
+      return 'html';
     case FileType.Yaml:
       return 'yaml';
     case FileType.Json:

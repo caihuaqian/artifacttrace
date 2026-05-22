@@ -98,13 +98,13 @@ pub fn build_llm_messages(messages_text: &str, previous_summary: Option<&History
     // 1. 系统提示词
     llm_messages.push(ChatMessage::system(get_compact_system_prompt()));
 
-    // 2. Assistant 调用"查询历史的工具"
+    // 2. Assistant 调用"query_history"工具
     let tool_call_id = "call_history_tool";
     llm_messages.push(ChatMessage::assistant_with_tool_calls(
         "",
         vec![artifacttrace_llm::ToolCallRequest {
             id: tool_call_id.to_string(),
-            name: "查询历史的工具".to_string(),
+            name: "query_history".to_string(),
             arguments: serde_json::json!({}),
         }],
     ));
@@ -112,7 +112,7 @@ pub fn build_llm_messages(messages_text: &str, previous_summary: Option<&History
     // 3. 工具返回历史消息
     llm_messages.push(ChatMessage::tool_result(
         tool_call_id,
-        "查询历史的工具",
+        "query_history",
         messages_text,
     ));
 
@@ -123,13 +123,13 @@ pub fn build_llm_messages(messages_text: &str, previous_summary: Option<&History
             "",
             vec![artifacttrace_llm::ToolCallRequest {
                 id: prev_tool_call_id.to_string(),
-                name: "查询上一次摘要".to_string(),
+                name: "query_previous_summary".to_string(),
                 arguments: serde_json::json!({}),
             }],
         ));
         llm_messages.push(ChatMessage::tool_result(
             prev_tool_call_id,
-            "查询上一次摘要",
+            "query_previous_summary",
             &prev.summary,
         ));
     }
@@ -150,9 +150,9 @@ pub fn build_llm_messages(messages_text: &str, previous_summary: Option<&History
 pub fn build_mock_tool_definitions(previous_summary: Option<&HistorySummary>) -> Vec<artifacttrace_llm::ToolDefinition> {
     let mut tools = Vec::new();
 
-    // 查询历史的工具
+    // query_history 工具
     tools.push(artifacttrace_llm::ToolDefinition {
-        name: "查询历史的工具".to_string(),
+        name: "query_history".to_string(),
         description: "查询历史消息记录".to_string(),
         parameters: serde_json::json!({
             "type": "object",
@@ -160,10 +160,10 @@ pub fn build_mock_tool_definitions(previous_summary: Option<&HistorySummary>) ->
         }),
     });
 
-    // 查询上一次摘要（仅在需要时添加）
+    // query_previous_summary（仅在需要时添加）
     if previous_summary.is_some() {
         tools.push(artifacttrace_llm::ToolDefinition {
-            name: "查询上一次摘要".to_string(),
+            name: "query_previous_summary".to_string(),
             description: "查询上一次的压缩摘要".to_string(),
             parameters: serde_json::json!({
                 "type": "object",

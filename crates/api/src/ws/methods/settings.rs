@@ -204,32 +204,15 @@ fn handle_settings_update(msg: &ClientMessage) -> ServerMessage {
 // 辅助函数
 // ============================================================================
 
-/// Settings 转 JSON（隐藏敏感信息）
+/// Settings 转 JSON（不再隐藏 API Key）
+/// 用户自己粘贴的 Key，没必要遮蔽
 fn settings_to_json(settings: &Settings) -> serde_json::Value {
-    // 隐藏 API Key 的中间部分
-    let mut model_providers = serde_json::Map::new();
-    for (name, provider) in &settings.model_providers {
-        let mut provider_json = serde_json::to_value(provider).unwrap_or(serde_json::Value::Null);
-        if let Some(obj) = provider_json.as_object_mut() {
-            if let Some(api_key) = obj.get("apiKey").and_then(|v| v.as_str()) {
-                // 保留前4位和后4位
-                let masked = if api_key.len() > 8 {
-                    format!("{}****{}", &api_key[..4], &api_key[api_key.len()-4..])
-                } else {
-                    "****".to_string()
-                };
-                obj.insert("apiKey".to_string(), serde_json::Value::String(masked));
-            }
-        }
-        model_providers.insert(name.clone(), provider_json);
-    }
-
     serde_json::json!({
         "token": settings.token,
         "workspacePath": settings.workspace_path,
         "defaultModel": settings.default_model,
         "api": settings.api,
-        "modelProviders": model_providers,
+        "modelProviders": settings.model_providers,
         "mcpServers": settings.mcp_servers,
         "trace": settings.trace,
         "compactKeepRecent": settings.compact_keep_recent,

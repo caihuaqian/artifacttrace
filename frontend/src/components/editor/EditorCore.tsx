@@ -81,6 +81,7 @@ export default function EditorCore({ onSave, onLoad, onSelectionChange }: Props)
     //! Register Markdown header folding provider
     //! Monaco's default Markdown folding only supports code blocks (```)
     //! We need custom provider for header folding (# ## ### etc.)
+    //! IMPORTANT: Headers inside code blocks should NOT be treated as Markdown headers
     const foldingModel = editor.getModel();
     if (foldingModel && language === 'markdown') {
       monaco.languages.registerFoldingRangeProvider('markdown', {
@@ -88,9 +89,52 @@ export default function EditorCore({ onSave, onLoad, onSelectionChange }: Props)
           const ranges: any[] = [];
           const lines = model.getLineCount();
 
-          //! Find all headers and their levels
+          //! First: Identify all code block ranges (```)
+          //! We need this to exclude headers inside code blocks
+          const codeBlockRanges: { start: number; end: number }[] = [];
+          let codeLine = 1;
+          while (codeLine <= lines) {
+            const lineContent = model.getLineContent(codeLine);
+            if (lineContent.startsWith('```')) {
+              //! Find closing ```
+              for (let j = codeLine + 1; j <= lines; j++) {
+                const endLineContent = model.getLineContent(j);
+                if (endLineContent.startsWith('```')) {
+                  codeBlockRanges.push({ start: codeLine, end: j });
+                  //! Add folding range for code block
+                  ranges.push({
+                    start: codeLine,
+                    end: j,
+                    kind: monaco.languages.FoldingRangeKind.Region,
+                  });
+                  //! Skip to after the closing ```
+                  codeLine = j + 1;
+                  break;
+                }
+              }
+              //! If no closing found, move to next line
+              if (codeLine === codeLine) codeLine++;
+            } else {
+              codeLine++;
+            }
+          }
+
+          //! Helper: Check if a line is inside any code block
+          const isInCodeBlock = (lineNumber: number): boolean => {
+            for (const range of codeBlockRanges) {
+              if (lineNumber >= range.start && lineNumber <= range.end) {
+                return true;
+              }
+            }
+            return false;
+          };
+
+          //! Find all headers and their levels (excluding those in code blocks)
           const headers: { line: number; level: number }[] = [];
           for (let i = 1; i <= lines; i++) {
+            //! Skip lines inside code blocks
+            if (isInCodeBlock(i)) continue;
+
             const lineContent = model.getLineContent(i);
             const headerMatch = lineContent.match(/^(#{1,6})\s/);
             if (headerMatch) {
@@ -121,41 +165,10 @@ export default function EditorCore({ onSave, onLoad, onSelectionChange }: Props)
             }
           }
 
-          //! Also add folding for code blocks (```)
-          //! Use while loop to properly skip matched pairs
-          let codeLine = 1;
-          while (codeLine <= lines) {
-            const lineContent = model.getLineContent(codeLine);
-            if (lineContent.startsWith('```')) {
-              //! Find closing ```
-              let foundEnd = false;
-              for (let j = codeLine + 1; j <= lines; j++) {
-                const endLineContent = model.getLineContent(j);
-                if (endLineContent.startsWith('```')) {
-                  ranges.push({
-                    start: codeLine,
-                    end: j,
-                    kind: monaco.languages.FoldingRangeKind.Region,
-                  });
-                  //! Skip to after the closing ```
-                  codeLine = j + 1;
-                  foundEnd = true;
-                  break;
-                }
-              }
-              //! If no closing found, move to next line
-              if (!foundEnd) {
-                codeLine++;
-              }
-            } else {
-              codeLine++;
-            }
-          }
-
           return ranges;
         },
       });
-      console.log('[EditorCore] Markdown header folding provider registered');
+      console.log('[EditorCore] Markdown header folding provider registered (with code block exclusion)');
     }
 
     //! Track scroll position changes

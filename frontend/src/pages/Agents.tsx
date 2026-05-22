@@ -104,6 +104,15 @@ export default function AgentsPage() {
     window.history.replaceState(null, '', `#${agent.id}`);
   }
 
+  async function handleModelUpdated(updatedAgent: Agent) {
+    // Update local agents list
+    setAgents(prev => prev.map(a => a.id === updatedAgent.id ? updatedAgent : a));
+    // If this agent is selected, update the selected agent info too
+    if (selectedAgent?.id === updatedAgent.id) {
+      setSelectedAgent(toAgentInfo(updatedAgent));
+    }
+  }
+
   async function handleCreateAgent() {
     if (!createName.trim()) return;
 
@@ -282,6 +291,7 @@ export default function AgentsPage() {
                   agent={agent}
                   isSelected={selectedAgent?.id === agent.id}
                   onClick={() => handleSelectAgent(agent)}
+                  onModelUpdated={handleModelUpdated}
                 />
               ))}
             </div>

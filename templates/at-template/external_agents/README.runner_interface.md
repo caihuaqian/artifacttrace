@@ -2,6 +2,26 @@
 
 本文档定义了外部智能体 runner.sh 的接口规范，所有外部智能体实现必须遵循此规范。
 
+## 0. 核心设计原则
+
+### trace.jsonl 输出原则
+
+**trace.jsonl 是用户可见的执行过程，会出现在外部智能体的对话框架中。**
+
+| 命令 | 输出 trace.jsonl | 原因 |
+|------|------------------|------|
+| `init` | ❌ 不输出 | 后台创建 session，用户不参与 |
+| `send` | ✅ 输出 | 用户对话过程，需要实时展示 |
+| `update-context` | ✅ 输出 | 上下文同步是重要的模型调用，需要追踪 |
+| `takeover` | ❌ 不输出 | 生成接管入口，用户只需要 URL/命令 |
+| `status` | ❌ 不输出 | 简单查询，用户不关心执行过程 |
+
+**send 和 update-context 命令需要输出 trace.jsonl。**
+
+其他命令只输出 `$OUTPUT_DIR/return.json`，用于框架内部状态管理。
+
+---
+
 ## 1. 文件结构
 
 每个外部智能体模板必须包含以下文件：
@@ -72,6 +92,7 @@ source $RUN_DIR/env.sh && runner.sh init
 |------|------|------|
 | `$OUTPUT_DIR/custom_env_vars.sh` | 持久化变量（含 SESSION_ID） | ✅ |
 | `$OUTPUT_DIR/return.json` | 执行结果 | ✅ |
+| `$RUN_DIR/trace.jsonl` | **不输出**（后台创建，用户不参与） | ❌ |
 
 **custom_env_vars.sh：**
 ```bash
@@ -148,6 +169,7 @@ source $RUN_DIR/env.sh && runner.sh update-context
 **输出：**
 | 文件 | 说明 | 必需 |
 |------|------|------|
+| `$RUN_DIR/trace.jsonl` | model_call 事件流（context_update 类型） | ✅ |
 | `$OUTPUT_DIR/return.json` | 执行结果 | ✅ |
 
 **return.json：**
@@ -182,6 +204,7 @@ source $RUN_DIR/env.sh && runner.sh takeover
 | 文件 | 说明 | 必需 |
 |------|------|------|
 | `$OUTPUT_DIR/return.json` | 执行结果 | ✅ |
+| `$RUN_DIR/trace.jsonl` | **不输出**（后台同步，用户不参与） | ❌ |
 
 **return.json（CLI 类型）：**
 ```json
@@ -231,6 +254,7 @@ source $RUN_DIR/env.sh && runner.sh status
 | 文件 | 说明 | 必需 |
 |------|------|------|
 | `$OUTPUT_DIR/return.json` | 执行结果 | ✅ |
+| `$RUN_DIR/trace.jsonl` | **不输出**（后台同步，用户不参与） | ❌ |
 
 **return.json：**
 ```json

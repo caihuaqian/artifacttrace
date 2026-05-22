@@ -5,6 +5,7 @@
 //! File type classification
 export const FileType = {
   Markdown: 'markdown',
+  Html: 'html',       // html (支持编辑+预览切换)
   Yaml: 'yaml',
   Json: 'json',
   Code: 'code',
@@ -41,6 +42,8 @@ export interface Tab {
   loadedAt: number;
   //! Scroll position (first visible line number, 1-based)
   scrollPosition?: number;
+  //! Preview mode for Markdown/HTML files: 'edit' | 'preview' | 'split'
+  previewMode?: 'edit' | 'preview' | 'split';
   //! Is this a version view (read-only historical version)
   isVersionView?: boolean;
   //! Version run ID (if viewing historical version)
@@ -169,6 +172,8 @@ export interface EditorActions {
   openVersion: (filePath: string, runId: string, versionMessage: string, timestampStr: string, content: string) => void;
   //! Open a diff comparison tab
   openDiffTab: (filePath: string, fileName: string, fileType: FileType, originalRunId: string, modifiedRunId: string, originalLabel: string, modifiedLabel: string, originalContent: string, modifiedContent: string) => void;
+  //! Open a file diff tab (compare two different files)
+  openFileDiffTab: (originalPath: string, originalName: string, modifiedPath: string, modifiedName: string, fileType: FileType, originalContent: string, modifiedContent: string) => void;
   //! Open a version history tab
   openVersionHistoryTab: (filePath: string, fileName: string, fileType: FileType) => void;
   //! Close a tab
@@ -203,6 +208,8 @@ export interface EditorActions {
   clearExternallyModified: (fileId: string) => void;
   //! Reload tab content
   reloadTab: (fileId: string, content: string) => void;
+  //! Set preview mode for a tab
+  setPreviewMode: (fileId: string, mode: 'edit' | 'preview' | 'split') => void;
   //! Close all tabs
   closeAllTabs: () => void;
   //! Close other tabs

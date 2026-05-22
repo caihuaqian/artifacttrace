@@ -377,11 +377,6 @@ impl RunExecutor {
             "parent_run_id": parent_run_id,
         }).to_string());
 
-        tracing::info!(
-            "[Executor] execute_with_messages: user_message={:?}",
-            user_message
-        );
-
         // Build runner context with tool permissions and multi-agent fields
         let ctx = RunnerContext::new(
             run_id,

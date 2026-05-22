@@ -79,14 +79,19 @@ pub fn extract_prompt_summary(inputs: &Option<serde_json::Value>) -> String {
 ///
 /// 支持多种格式：
 /// - `{"prompt": "..."}` - 普通用户消息
-/// - `{"child_result": "..."}` - call_agent 返回的结果
+/// - `{"content": "..."}` - delegate/return run 的结果（XML 格式）
+/// - `{"child_result": "..."}` - call_agent 返回的结果（旧格式）
 /// - 直接字符串
 pub fn extract_user_message(inputs: &serde_json::Value) -> String {
     // 普通用户消息
     if let Some(prompt) = inputs.get("prompt").and_then(|p| p.as_str()) {
         return prompt.to_string();
     }
-    // call_agent 返回的结果
+    // delegate/return run 的结果（XML 格式）
+    if let Some(content) = inputs.get("content").and_then(|c| c.as_str()) {
+        return content.to_string();
+    }
+    // call_agent 返回的结果（旧格式）
     if let Some(child_result) = inputs.get("child_result").and_then(|r| r.as_str()) {
         return child_result.to_string();
     }
@@ -123,8 +128,8 @@ pub fn load_agent(workspace_root: &PathBuf, agent_id: &str) -> Result<Agent, Str
 
 /// 创建 LLM Provider
 ///
-/// 优先使用 agent 的 defaultModel，如果没有则回退到全局 defaultModel。
-pub fn create_llm_provider(workspace_root: &PathBuf, agent_model: Option<&str>) -> Result<Arc<dyn LlmProvider>, String> {
+/// 优先使用 agent 的 default_model，如果没有则使用全局 settings.default_model
+pub fn create_llm_provider(workspace_root: &PathBuf, agent: Option<&Agent>) -> Result<Arc<dyn LlmProvider>, String> {
     use artifacttrace_core::Settings;
 
     // settings.json 应该在 workspace_root/.at/ 目录下
@@ -136,14 +141,16 @@ pub fn create_llm_provider(workspace_root: &PathBuf, agent_model: Option<&str>) 
     let settings = Settings::from_file(&settings_path)
         .map_err(|e| format!("Failed to load settings: {}", e))?;
 
-    // 优先使用 agent 级别的 defaultModel，回退到全局 defaultModel
-    let model_spec = agent_model
-        .or(settings.default_model.as_deref())
-        .ok_or("No default model configured in settings.json")?;
+    // 优先使用 agent 的 default_model（非空字符串）
+    let model_key = agent
+        .and_then(|a| a.default_model.as_ref())
+        .filter(|m| !m.is_empty())  // 过滤空字符串
+        .or(settings.default_model.as_ref())
+        .ok_or("No default model configured (neither agent nor settings)")?;
 
-    let parts: Vec<&str> = model_spec.splitn(2, '/').collect();
+    let parts: Vec<&str> = model_key.splitn(2, '/').collect();
     if parts.len() != 2 {
-        return Err(format!("Invalid default model format: {}. Expected: provider/modelId", model_spec));
+        return Err(format!("Invalid model format: {}. Expected: provider/modelId", model_key));
     }
 
     let provider_name = parts[0];

@@ -5,14 +5,17 @@
 //! - Shows running agents with stop button
 //! - Shows queued count with expandable queue list and cancel button
 //! - Shows external agents (initialized for current task) with dropdown menu
+//! - Model selector dropdown for each agent (set default model)
 
 import { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Agent, QueueItem } from '../services/api';
+import type { ModelProvider } from '../types/settings';
 import { useTaskChannelStore } from '../store/taskChannelStore';
 import { runsStop, runsCancelQueued } from '../services/api';
 import { externalAgentsList, subscribeExternalAgentCreated, subscribeExternalAgentInitialized, subscribeExternalAgentDeleted, subscribeExternalAgentQueueUpdated, type InitializedExternalAgent } from '../services/agentApi';
 import { ExternalAgentMenu } from './ExternalAgentMenu';
+import { ModelSelectorButton } from './ModelSelectorButton';
 import { StopCircle, Clock, X, ChevronDown } from './Icons';
 
 /// Active agent item for status bar
@@ -29,8 +32,14 @@ interface AgentStatusBarProps {
   taskId: string;
   /// All available agents
   agents: Agent[];
+  /// All model providers from settings (for model selector)
+  modelProviders?: Record<string, ModelProvider>;
+  /// Global default model
+  globalDefaultModel?: string;
   /// Callback when agent is selected (click on agent button)
   onSelectAgent: (agentName: string) => void;
+  /// Callback when agent model is updated
+  onAgentModelUpdated?: (agent: Agent) => void;
 }
 
 /// Default empty task state
@@ -44,12 +53,13 @@ const DEFAULT_TASK_STATE = {
   agentQueues: {} as Record<string, { items: QueueItem[]; updatedAt: number }>,
 };
 
-export function AgentStatusBar({ taskId, agents, onSelectAgent }: AgentStatusBarProps) {
+export function AgentStatusBar({ taskId, agents, modelProviders, globalDefaultModel, onSelectAgent, onAgentModelUpdated }: AgentStatusBarProps) {
   const { t } = useTranslation();
   const taskState = useTaskChannelStore((state) => state.taskStates[taskId] || DEFAULT_TASK_STATE);
   const removeQueueItem = useTaskChannelStore((state) => state.removeQueueItem);
   const [expandedQueue, setExpandedQueue] = useState<string | null>(null);
   const [externalAgents, setExternalAgents] = useState<InitializedExternalAgent[]>([]);
+  // External agent menu state
   const [menuOpen, setMenuOpen] = useState<string | null>(null);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const menuButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -258,6 +268,14 @@ export function AgentStatusBar({ taskId, agents, onSelectAgent }: AgentStatusBar
                 @{agent.name}
                 {isRunning && ` (${t('agentStatus.working')})`}
               </button>
+              {/* Model selector dropdown */}
+              <ModelSelectorButton
+                agent={agent}
+                modelProviders={modelProviders || {}}
+                globalDefaultModel={globalDefaultModel}
+                onModelUpdated={onAgentModelUpdated}
+                size={10}
+              />
               {/* Queue count badge */}
               {queueCount > 0 && (
                 <button

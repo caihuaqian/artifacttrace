@@ -135,6 +135,9 @@ export function detectFileType(fileName: string): FileType {
   // Markdown
   if (['md', 'markdown'].includes(ext)) return 'markdown';
 
+  // HTML (支持编辑+预览)
+  if (['html', 'htm'].includes(ext)) return 'html';
+
   // YAML
   if (['yaml', 'yml'].includes(ext)) return 'yaml';
 
@@ -142,7 +145,7 @@ export function detectFileType(fileName: string): FileType {
   if (['json'].includes(ext)) return 'json';
 
   // 代码类型
-  if (['ts', 'tsx', 'js', 'jsx', 'py', 'rs', 'go', 'java', 'c', 'cpp', 'h', 'css', 'scss', 'html', 'sql', 'sh'].includes(ext)) return 'code';
+  if (['ts', 'tsx', 'js', 'jsx', 'py', 'rs', 'go', 'java', 'c', 'cpp', 'h', 'css', 'scss', 'sql', 'sh'].includes(ext)) return 'code';
 
   // 其他二进制
   if (['zip', 'tar', 'gz', 'rar', '7z', 'exe', 'dll', 'so', 'dylib'].includes(ext)) return 'binary';

@@ -25,6 +25,7 @@ pub trait CallAgentHandler: Send + Sync {
         target_agent_id: &str,
         prompt: &str,
         context: Option<serde_json::Value>,
+        injected_files: Option<Vec<String>>,  // 新增：注入文件列表
         current_depth: u32,
         run_id: &str,
         root_run_id: Option<&str>,
@@ -190,6 +191,11 @@ impl Tool for CallAgentTool {
                     "type": "object",
                     "description": "Optional context data to pass to the agent (key-value pairs)"
                 },
+                "injected_files": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Optional list of file paths to inject into the agent's working set. These files will be included in the agent's context. Paths relative to task directory."
+                },
                 "injection_plan_mode": {
                     "type": "string",
                     "enum": ["inherit", "regenerate", "merge"],
@@ -225,6 +231,12 @@ impl Tool for CallAgentTool {
             }
         };
         let context = params.get("context").cloned();
+        let injected_files = params.get("injected_files")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter()
+                .filter_map(|item| item.as_str().map(|s| s.to_string()))
+                .collect::<Vec<String>>()
+            );
         let injection_plan_mode = params.get("injection_plan_mode")
             .and_then(|v| v.as_str())
             .unwrap_or("inherit");
@@ -275,6 +287,7 @@ impl Tool for CallAgentTool {
             target_agent_id,
             prompt,
             context,
+            injected_files,  // 新增：注入文件列表
             current_depth,
             &ctx.run_id,
             ctx.root_run_id.as_deref(),

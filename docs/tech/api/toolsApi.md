@@ -129,6 +129,94 @@ Tools API 提供可用工具列表，包括内置工具和 MCP 工具。
 | `glob` | 文件名匹配 |
 | `run_shell` | 执行 Shell 命令 |
 | `call_agent` | 委托给其他 Agent |
+| `external_agent` | 操作外部智能体 |
+
+---
+
+## call_agent 工具
+
+内置智能体委托任务给其他智能体（内置或外部）执行。
+
+### 参数
+
+```json
+{
+  "agent_id": "数据分析助手",
+  "prompt": "请分析这个 CSV 文件...",
+  "injection_plan": {
+    "working_items": [...]
+  }
+}
+```
+
+### 执行流程
+
+1. 检查目标智能体类型
+2. 如果是内置智能体：
+   - 创建子 Run
+   - 继承父 Run 的上下文
+   - 执行 Agentic Loop
+   - 返回结果到父智能体
+3. 如果是外部智能体：
+   - 推送 `call_agent.request` 事件到前端
+   - 前端确认后入队 ExternalAgentQueue
+   - Worker 执行 runner.sh send
+   - 创建 return_run 返回结果
+
+### Return Run 机制
+
+子智能体完成后，自动创建一个 return_run：
+- 父智能体通过 model_call 获取子智能体结果
+- return_run 包含子智能体的输出摘要
+- 支持嵌套调用（depth 递增）
+
+---
+
+## external_agent 工具
+
+内置智能体操作外部智能体（init/send/status/takeover/update_context/delete）。
+
+### 参数
+
+```json
+{
+  "agent_id": "akou",
+  "command": "send",
+  "prompt": "请完成代码重构...",
+  "context_update": "...",
+  "injection_plan": {...}
+}
+```
+
+### 命令类型
+
+| command | 说明 |
+|---------|------|
+| `init` | 初始化外部智能体会话 |
+| `send` | 发送消息执行任务 |
+| `status` | 查询会话状态 |
+| `takeover` | 接管会话 |
+| `update_context` | 更新上下文 |
+| `delete` | 删除实例 |
+
+### 执行流程
+
+1. 构造 QueuedRequest（包含 command、params）
+2. 入队 ExternalAgentQueue（基于 SESSION_ID）
+3. 返回 `{status: "queued"}`
+4. Worker 监听 Notify 执行
+5. PTY 执行 `runner.sh <command>`
+6. 推送完成事件
+7. 创建 return_run（如果有 parent_run_id）
+
+### 与 call_agent 的区别
+
+| 特性 | call_agent | external_agent |
+|------|------------|----------------|
+| 目标 | 内置或外部智能体 | 仅外部智能体 |
+| 交互 | 自动执行 | 可选前端确认 |
+| 命令 | 只有 send | 五种命令 |
+| 返回 | 自动 return_run | 仅 send 有 return_run |
 
 ---
 

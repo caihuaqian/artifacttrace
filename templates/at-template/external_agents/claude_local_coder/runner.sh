@@ -201,7 +201,7 @@ cmd_init() {
   if [[ -f "$HISTORY_SUMMARY_FILE" ]]; then
     prompt_parts+=("")
     prompt_parts+=("<history_summary>")
-    prompt_parts+=($(cat "$HISTORY_SUMMARY_FILE"))
+    prompt_parts+=("$(cat "$HISTORY_SUMMARY_FILE")")
     prompt_parts+=("</history_summary>")
   fi
 
@@ -209,7 +209,7 @@ cmd_init() {
   if [[ -f "$RECENT_CONVERSATION_FILE" ]]; then
     prompt_parts+=("")
     prompt_parts+=("<recent_conversation>")
-    prompt_parts+=($(cat "$RECENT_CONVERSATION_FILE"))
+    prompt_parts+=("$(cat "$RECENT_CONVERSATION_FILE")")
     prompt_parts+=("</recent_conversation>")
   fi
 
@@ -217,13 +217,13 @@ cmd_init() {
   if [[ -f "$TASK_FILE" ]]; then
     prompt_parts+=("")
     prompt_parts+=("<task_context>")
-    prompt_parts+=($(cat "$TASK_FILE"))
+    prompt_parts+=("$(cat "$TASK_FILE")")
     prompt_parts+=("</task_context>")
   fi
   if [[ -f "$SKILLS_FILE" ]]; then
     prompt_parts+=("")
     prompt_parts+=("<skills>")
-    prompt_parts+=($(cat "$SKILLS_FILE"))
+    prompt_parts+=("$(cat "$SKILLS_FILE")")
     prompt_parts+=("</skills>")
   fi
 
@@ -328,7 +328,7 @@ cmd_send() {
   if [[ -f "$SELECTED_CONTENT_FILE" ]] && [[ -s "$SELECTED_CONTENT_FILE" ]]; then
     prompt_parts+=("")
     prompt_parts+=("<selected_content>")
-    prompt_parts+=($(cat "$SELECTED_CONTENT_FILE"))
+    prompt_parts+=("$(cat "$SELECTED_CONTENT_FILE")")
     prompt_parts+=("</selected_content>")
   fi
 
@@ -554,7 +554,7 @@ cmd_update_context() {
   # Layer 2: 历史摘要
   if [[ -f "$history_file" ]]; then
     prompt_parts+=("<history_summary>")
-    prompt_parts+=($(cat "$history_file"))
+    prompt_parts+=("$(cat "$history_file")")
     prompt_parts+=("</history_summary>")
     prompt_parts+=("")
   fi
@@ -562,7 +562,7 @@ cmd_update_context() {
   # Layer 3: 最近对话
   if [[ -f "$recent_file" ]]; then
     prompt_parts+=("<recent_conversation>")
-    prompt_parts+=($(cat "$recent_file"))
+    prompt_parts+=("$(cat "$recent_file")")
     prompt_parts+=("</recent_conversation>")
     prompt_parts+=("")
   fi
@@ -570,7 +570,7 @@ cmd_update_context() {
   # Layer 4: 任务信息
   if [[ -f "$task_file" ]]; then
     prompt_parts+=("<task_context>")
-    prompt_parts+=($(cat "$task_file"))
+    prompt_parts+=("$(cat "$task_file")")
     prompt_parts+=("</task_context>")
     prompt_parts+=("")
   fi

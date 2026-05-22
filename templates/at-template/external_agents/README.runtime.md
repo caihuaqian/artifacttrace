@@ -615,6 +615,63 @@ runner.sh: 收到 SIGTERM → 优雅退出
 
 ## 4. Runner.sh 最佳实践
 
+### 4.0 跨平台兼容性：避免使用行为不一致的工具
+
+**重要原则：runner.sh 必须在 macOS 和 Linux 上都能正常运行**
+
+以下 shell 工具在 macOS 和 Linux 上行为不一致，**不要使用**：
+
+| 工具 | 问题 | 替代方案 |
+|------|------|----------|
+| `grep -o '- pattern'` | macOS 上 `-` 被误当作选项 | 使用 Python `re.search()` |
+| `sed -i` | macOS 需要 `sed -i ''`，Linux 直接用 `sed -i` | 使用 Python 文件读写 |
+| `date +%s%3N` | macOS 不支持 `%3N` 毫秒 | 使用 `perl -MTime::HiRes` 或 Python |
+| `echo -e` | macOSBSD echo 与 Linux GNU echo 行为不同 | 使用 `printf` 或 Python |
+| `read -d` | macOS 不支持 `-d` 选项 | 使用 Python |
+
+**推荐：复杂解析逻辑使用 Python**
+
+```bash
+# ❌ 不要使用 grep/sed 解析复杂格式
+target_tab_index=$(echo "$tab_list" | grep "$target_url" | sed -n 's/.*- \([0-9]*\):.*/\1/p')
+
+# ✅ 使用 Python 解析（跨平台稳定）
+target_tab_index=$(python3 << PYEOF
+import re
+tab_list = '''$tab_list'''
+target_url = '$target_url'
+for line in tab_list.split('\n'):
+    if target_url in line:
+        match = re.search(r'- (\d+):', line)
+        if match:
+            print(match.group(1))
+            break
+PYEOF
+)
+```
+
+**runner.sh 中已提供的跨平台兼容函数：**
+
+```bash
+# 获取毫秒时间戳（已处理 macOS/Linux 差异）
+get_timestamp_ms() {
+  if [[ "$OSTYPE" == "darwin"* ]]; then
+    perl -MTime::HiRes=time -e 'printf "%.0f\n", time * 1000'
+  else
+    date +%s%3N
+  fi
+}
+
+# 生成 UUID（已处理 macOS/Linux 差异）
+generate_uuid() {
+  if [[ "$OSTYPE" == "darwin"* ]]; then
+    uuidgen | tr '[:upper:]' '[:lower:]'
+  else
+    python3 -c "import uuid; print(str(uuid.uuid4()))"
+  fi
+}
+```
+
 ### 4.1 回复完成检测
 
 **❌ 不可靠的方式：**

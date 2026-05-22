@@ -3,6 +3,7 @@
   "name": "阿工",
   "description": "专门输出文件的智能体",
   "avatar": "📄",
+  "default_model": "dashscope/qwen3.6-max-preview",
   "tool_permissions": {
     "mode": "whitelist",
     "allowed": [
@@ -19,7 +20,8 @@
       "write_file",
       "http"
     ],
-    "denied": []
+    "denied": [],
+    "canCallAgent": false
   },
   "metadata": {
     "version": "1.0.0"

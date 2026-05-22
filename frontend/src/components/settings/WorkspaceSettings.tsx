@@ -3,7 +3,7 @@
 //! Manage settings.json configuration
 //! Includes Chrome/Chromium browser management
 
-import { useEffect, useCallback, useState } from 'react';
+import { useEffect, useCallback, useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Card,
@@ -35,7 +35,7 @@ import {
 } from '@ant-design/icons';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useChromeStore } from '../../store/chromeStore';
-import ModelProviderForm from './ModelProviderForm';
+import ModelProviderForm, { type ModelProviderFormRef } from './ModelProviderForm';
 import McpServerForm from './McpServerForm';
 import { toolsList } from '../../services/api';
 import type { ToolInfo } from '../../services/api';
@@ -306,6 +306,9 @@ export default function WorkspaceSettings() {
 
   const [form] = Form.useForm();
 
+  /// Ref for ModelProviderForm to trigger add provider
+  const modelProviderFormRef = useRef<ModelProviderFormRef>(null);
+
   // MCP Tools testing state
   const [mcpToolsLoading, setMcpToolsLoading] = useState(false);
   const [mcpTools, setMcpTools] = useState<ToolInfo[]>([]);
@@ -519,12 +522,18 @@ export default function WorkspaceSettings() {
           title={t('settings.modelProviders')}
           style={{ marginBottom: '16px' }}
           extra={
-            <Button type="primary" icon={<PlusOutlined />} size="small">
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              size="small"
+              onClick={() => modelProviderFormRef.current?.handleAddProvider()}
+            >
               {t('settings.addProvider')}
             </Button>
           }
         >
           <ModelProviderForm
+            ref={modelProviderFormRef}
             providers={settings.modelProviders}
             onSave={async (name, provider) => {
               const updated = { ...settings.modelProviders, [name]: provider };

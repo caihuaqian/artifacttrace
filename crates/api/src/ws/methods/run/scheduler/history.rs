@@ -58,6 +58,7 @@ pub async fn create_return_run(
     parent_agent_id: &str,
     child_agent_id: &str,  // 子智能体 ID
     child_run_id: &str,
+    queue_id: &str,  // call_agent 返回给 LLM 的 ID，用于关联
     request: &RunsStartParams,
     output: &str,
     status: artifacttrace_core::RunStatus,
@@ -76,7 +77,7 @@ pub async fn create_return_run(
         return Ok(());
     }
 
-    // 构建 return run 请求
+    // 构建 return run 请求，使用 XML 格式让 LLM 清晰理解来源
     let return_request = RunsStartParams {
         task_id: Some(task_id.to_string()),
         agent_id: Some(parent_agent_id.to_string()),
@@ -84,8 +85,12 @@ pub async fn create_return_run(
         inputs: Some(serde_json::json!({
             "child_run_id": child_run_id,
             "child_agent_id": child_agent_id,
-            "child_result": output,
+            "queue_id": queue_id,
             "child_status": format!("{:?}", status),
+            "content": format!(
+                "<delegate_result queue_id=\"{}\" agent_id=\"{}\" run_id=\"{}\" status=\"{:?}\">\n{}\n</delegate_result>",
+                queue_id, child_agent_id, child_run_id, status, output
+            ),
         })),
         depth: child_depth + 1,
         parent_run_id: None,  // return run 不需要 parent_run_id
@@ -101,8 +106,8 @@ pub async fn create_return_run(
     registry.enqueue_only(task_id, parent_agent_id, return_request).await;
 
     tracing::info!(
-        "Created return run for agent {} with depth {} (from child agent {})",
-        parent_agent_id, child_depth + 1, child_agent_id
+        "Created return run for agent {} with depth {} (from child agent {}, queue_id={}, child_run_id={})",
+        parent_agent_id, child_depth + 1, child_agent_id, queue_id, child_run_id
     );
 
     Ok(())

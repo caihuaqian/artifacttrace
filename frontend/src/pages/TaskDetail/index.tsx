@@ -14,6 +14,7 @@ import { Panel, Group, Separator } from 'react-resizable-panels';
 import { artifactsList } from '../../services/api';
 import { useTaskChannelStore } from '../../store/taskChannelStore';
 import { useFolderStatusStore } from '../../store/folderStatusStore';
+import { useSettingsStore } from '../../store/settingsStore';
 import { TaskBrowseTree } from '../../components/TaskBrowseTree';
 import { TaskChannel, type TaskChannelMode } from '../../components/TaskChannel';
 import { TaskDetailView } from '../../components/TaskDetailView';
@@ -54,6 +55,9 @@ export default function TaskDetailPage() {
     setArtifactPaths,
     isArtifact,
   } = useFolderStatusStore();
+
+  // Settings store - for model providers
+  const { settings } = useSettingsStore();
 
   // Detail view state
   const [selectedRunId, setSelectedRunId] = useState<string | undefined>(undefined);
@@ -306,6 +310,8 @@ export default function TaskDetailPage() {
             taskId={task.id}
             agents={agents}
             onSelectAgent={handleSelectAgentFromStatusBar}
+            modelProviders={settings?.modelProviders}
+            globalDefaultModel={settings?.defaultModel}
           />
         }
       />

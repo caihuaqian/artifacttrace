@@ -23,6 +23,7 @@ export default function EditorStatusBar({ onSave }: Props) {
   const formatFileType = (type: FileType): string => {
     const typeNames: Record<FileType, string> = {
       [FileType.Markdown]: 'Markdown',
+      [FileType.Html]: 'HTML',
       [FileType.Yaml]: 'YAML',
       [FileType.Json]: 'JSON',
       [FileType.Code]: 'Code',

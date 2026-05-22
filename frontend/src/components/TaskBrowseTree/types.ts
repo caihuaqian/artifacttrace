@@ -1,5 +1,15 @@
 //! Task browse tree types
 
+/// Drag item type for react-dnd
+export const DRAG_TYPE = 'TREE_NODE';
+
+/// Drag item data
+export interface DragItem {
+  type: typeof DRAG_TYPE;
+  node: TreeNode;
+  taskId: string;
+}
+
 /// Tree node data structure
 export interface TreeNode {
   name: string;

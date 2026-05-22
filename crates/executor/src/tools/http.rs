@@ -1,7 +1,7 @@
 //! HTTP request tool.
 
 use std::sync::Arc;
-
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use async_trait::async_trait;
@@ -71,14 +71,14 @@ impl Tool for HttpTool {
     async fn execute(
         &self,
         params: serde_json::Value,
-        _ctx: Arc<ToolContext>,
+        ctx: Arc<ToolContext>,
     ) {
         let start = Instant::now();
 
         let url = match require_str(&params, "url") {
             Ok(u) => u,
             Err(e) => {
-                _ctx.fail(e.to_string());
+                ctx.fail(e.to_string());
                 return;
             }
         };
@@ -92,6 +92,13 @@ impl Tool for HttpTool {
 
         tracing::info!(method, url, timeout = timeout_secs, "Making HTTP request");
 
+        // Check cancelled before starting
+        if ctx.is_cancelled() {
+            tracing::info!("HTTP request cancelled before execution");
+            ctx.fail("HTTP request cancelled".to_string());
+            return;
+        }
+
         // Build request
         let client = match reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(timeout_secs))
@@ -100,7 +107,7 @@ impl Tool for HttpTool {
         {
             Ok(c) => c,
             Err(e) => {
-                _ctx.fail(format!("Failed to create HTTP client: {}", e));
+                ctx.fail(format!("Failed to create HTTP client: {}", e));
                 return;
             }
         };
@@ -111,7 +118,7 @@ impl Tool for HttpTool {
             "PUT" => client.put(url),
             "DELETE" => client.delete(url),
             _ => {
-                _ctx.fail(format!("Unsupported HTTP method: {}", method));
+                ctx.fail(format!("Unsupported HTTP method: {}", method));
                 return;
             }
         };
@@ -130,11 +137,36 @@ impl Tool for HttpTool {
             request = request.body(body.to_string());
         }
 
-        // Execute request
-        let response = match request.send().await {
+        // Execute request with cancel check using tokio::select!
+        // HTTP requests can't be truly "killed" - we just ignore the result when cancelled
+        let cancel_flag = ctx.cancel_flag.clone();
+
+        // Create a cancel waiter that polls the flag
+        let cancel_waiter = async {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                if cancel_flag.load(Ordering::SeqCst) {
+                    return ();
+                }
+            }
+        };
+
+        let response = tokio::select! {
+            result = request.send() => Some(result),
+            _ = cancel_waiter => None,
+        };
+
+        // Check if cancelled
+        if response.is_none() || ctx.is_cancelled() {
+            tracing::info!("HTTP request cancelled during request");
+            ctx.fail("HTTP request cancelled".to_string());
+            return;
+        }
+
+        let response = match response.unwrap() {
             Ok(r) => r,
             Err(e) => {
-                _ctx.fail(format!("HTTP request failed: {}", e));
+                ctx.fail(format!("HTTP request failed: {}", e));
                 return;
             }
         };
@@ -142,10 +174,33 @@ impl Tool for HttpTool {
         let status = response.status();
         let status_code = status.as_u16();
 
-        let response_body = match response.text().await {
+        // Read response with cancel check
+        let cancel_flag = ctx.cancel_flag.clone();
+        let cancel_waiter = async {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                if cancel_flag.load(Ordering::SeqCst) {
+                    return ();
+                }
+            }
+        };
+
+        let response_body = tokio::select! {
+            result = response.text() => Some(result),
+            _ = cancel_waiter => None,
+        };
+
+        // Check if cancelled during response reading
+        if response_body.is_none() || ctx.is_cancelled() {
+            tracing::info!("HTTP request cancelled during response reading");
+            ctx.fail("HTTP request cancelled".to_string());
+            return;
+        }
+
+        let response_body = match response_body.unwrap() {
             Ok(t) => t,
             Err(e) => {
-                _ctx.fail(format!("Failed to read response: {}", e));
+                ctx.fail(format!("Failed to read response: {}", e));
                 return;
             }
         };
@@ -161,7 +216,7 @@ impl Tool for HttpTool {
             response_body
         };
 
-        _ctx.complete(serde_json::json!({
+        ctx.complete(serde_json::json!({
             "url": url,
             "method": method,
             "status_code": status_code,

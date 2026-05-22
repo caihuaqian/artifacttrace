@@ -4,20 +4,23 @@
 //! - Click folder to expand/collapse (in-place)
 //! - Nested folder support
 //! - Lazy loading of subfolders
-//! - 使用 FolderStatusStore 管理展开状态，支持 hash 恢复
+//! - 使用 FolderStatusStore 理展开状态，支持 hash 恢复
 //! - 右键菜单支持复制文件名/路径
 //! - 空区域右键可在根目录创建文件/文件夹
+//! - 拖拽移动文件（react-dnd）
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useDrop } from 'react-dnd';
 import { message } from 'antd';
-import { fileWrite } from '../../services/api';
+import { fileWrite, fileMove } from '../../services/api';
 import { useFolderStatusStore } from '../../store/folderStatusStore';
 import { useEditorStore } from '../../store/editorStore';
 import { FolderIcon, FileIcon, Loader2 } from '../Icons';
 import { TreeNodeView } from './TreeNodeView';
 import { loadNodeChildren, updateNodeInTree } from './nodeLoading';
-import type { TreeNode, TaskBrowseTreeProps } from './types';
+import type { TreeNode, TaskBrowseTreeProps, DragItem } from './types';
+import { DRAG_TYPE } from './types';
 
 export function TaskBrowseTree({ taskId, selectedFilePath, onFileSelect, onArtifactChange, refreshKey }: TaskBrowseTreeProps) {
   const { t } = useTranslation();
@@ -37,6 +40,33 @@ export function TaskBrowseTree({ taskId, selectedFilePath, onFileSelect, onArtif
 
   // 从 store 获取展开状态
   const { isFolderExpanded } = useFolderStatusStore();
+
+  //! Drop target for root directory
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [{ isOverRoot }, dropRoot] = useDrop<DragItem, unknown, { isOverRoot: boolean }>(() => ({
+    accept: DRAG_TYPE,
+    drop: async (item, monitor) => {
+      // If a nested drop target (folder node) already handled this, skip
+      if (monitor.didDrop()) {
+        return;
+      }
+      if (!taskId || item.node.path === '') return; // Cannot move root
+      // Move to root (keep original name)
+      const destPath = item.node.name;
+      try {
+        await fileMove(taskId, item.node.path, destPath);
+        message.success(t('editor.moveSuccess'));
+      } catch (e) {
+        console.error('Failed to move:', e);
+        message.error(t('editor.moveFailed'));
+      }
+    },
+    collect: (monitor) => ({
+      isOverRoot: monitor.isOver(),
+    }),
+  }), [taskId, t]);
+
+  dropRoot(containerRef);
 
   // Reset root node when taskId changes
   useEffect(() => {
@@ -143,11 +173,14 @@ export function TaskBrowseTree({ taskId, selectedFilePath, onFileSelect, onArtif
   };
 
   return (
-    <div style={{
-      height: '100%',
-      overflow: 'auto',
-      padding: 'var(--space-2) 0',
-    }}
+    <div
+      ref={containerRef}
+      style={{
+        height: '100%',
+        overflow: 'auto',
+        padding: 'var(--space-2) 0',
+        background: isOverRoot ? 'rgba(0, 122, 255, 0.05)' : 'transparent',
+      }}
       onContextMenu={handleRootContextMenu}
     >
       {rootNode.loading ? (

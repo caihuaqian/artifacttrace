@@ -81,6 +81,50 @@ extract_session_id() {
   echo "$url" | awk '{split($0, a, "/c/"); split(a[2], b, "?"); print b[1]}'
 }
 
+# 导航到目标对话：检测是否已有目标标签，有则切换，无则新开
+navigate_to_session() {
+  local target_url="$1"
+  local target_session="$2"
+
+  # 获取当前标签列表
+  local tab_list=$(pw_cli tab-list 2>&1)
+  debug_log "Checking tabs for target URL: $target_url"
+
+  # 用 Python 解析 tab index（避免 grep/sed 的跨平台问题）
+  local target_tab_index=$(python3 << PYEOF
+import re
+tab_list = '''$tab_list'''
+target_url = '$target_url'
+
+# 找包含 target_url 的行，提取 "- N:" 中的 N
+for line in tab_list.split('\n'):
+    if target_url in line:
+        match = re.search(r'- (\d+):', line)
+        if match:
+            print(match.group(1))
+            break
+PYEOF
+)
+
+  if [[ -n "$target_tab_index" ]] && [[ "$target_tab_index" =~ ^[0-9]+$ ]]; then
+    debug_log "Found existing tab at index $target_tab_index, selecting it"
+    pw_cli tab-select "$target_tab_index" 2>&1 || true
+    sleep 1
+    # 验证切换是否成功
+    local new_url=$(get_page_url)
+    if [[ "$new_url" != *"$target_session"* ]]; then
+      debug_log "Tab select failed, falling back to new tab"
+      pw_cli tab-new "$target_url" 2>&1 || true
+      sleep 2
+    fi
+  else
+    # 目标标签不存在或解析失败，新开标签
+    debug_log "Target tab not found or parse failed, opening new tab"
+    pw_cli tab-new "$target_url" 2>&1 || true
+    sleep 2
+  fi
+}
+
 # 写入 return.json（统一格式）
 write_return_json() {
   local status="$1"
@@ -225,10 +269,10 @@ cmd_init() {
   local attach_output=$(pw_attach 2>&1)
   debug_log "Attach output: $attach_output"
 
-  # Step 2: 导航到 OPL 网站
-  debug_log "Navigating to OPL website"
-  pw_cli goto "https://lds.opl.chat/" 2>&1 || true
-  sleep 2
+  # Step 2: 新开一个标签页，然后导航到 OPL 网站
+  debug_log "Opening new tab for OPL"
+  pw_cli tab-new "https://lds.opl.chat/" 2>&1 || true
+  sleep 3
 
   # Step 2.5: 选择默认模型（使用搜索框筛选）
   # 方法：点击选择模型按钮 -> 在搜索框输入模型名 -> 点击第一个匹配项
@@ -371,9 +415,9 @@ for items in [plan.get("working_items", []), plan.get("manual_items", [])]:
         if item.get("inject_mode") == "full":
             path = item["path"]
             full_path = os.path.join(cwd, path) if not path.startswith("/") else path
+            # 不限制大小，只要是 full 模式就上传
             try:
-                size = os.path.getsize(full_path)
-                if size > 10240:
+                if os.path.exists(full_path):
                     upload_files.append(full_path)
             except:
                 pass
@@ -420,13 +464,7 @@ cmd_send() {
   local start_ts=$(get_timestamp_ms)
 
   # ==================== 构建 send prompt（使用 XML 标签分隔）====================
-  # Layer 4: 任务上下文
-  local task_context=""
-  if [[ -f "$TASK_FILE" ]]; then
-    task_context=$'<task_context>\n'
-    task_context+=$(head -50 "$TASK_FILE")
-    task_context+=$'\n</task_context>\n\n'
-  fi
+  # 注意：send 不带 task_context，只在 update-context 时带
 
   # Layer 6: 注入文件（从 injection_plan 加载）
   local injected_files=""
@@ -451,20 +489,15 @@ cmd_send() {
   fi
 
   # 构建完整 prompt：按 Layer 顺序拼接，XML 标签自动分隔
-  local full_prompt="$task_context$injected_files$user_request$selected"
+  local full_prompt="$injected_files$user_request$selected"
 
   # Attach 到 CDP
   pw_attach 2>&1 || true
 
   # 检查当前页面是否已经是目标对话
-  local current_url=$(get_page_url)
-  local current_session_id=$(extract_session_id "$current_url")
-
-  if [[ "$current_session_id" != "$session_id" ]]; then
-    debug_log "Navigating to target conversation"
-    pw_cli goto "https://lds.opl.chat/c/$session_id" 2>&1 || true
-    sleep 2
-  fi
+  # 导航到目标对话（检测已有标签或新开）
+  local target_url="https://lds.opl.chat/c/$session_id"
+  navigate_to_session "$target_url" "$session_id"
 
   # ==================== 文件上传（从 injection_plan 中的大文件）====================
   if [[ -f "$INJECTION_PLAN_FILE" ]]; then
@@ -475,80 +508,89 @@ cmd_send() {
   send_message "$full_prompt"
 
   # ==================== 等待回复完成 ====================
-  # 方案：检测 assistant 数量增加 + 内容长度稳定
+  # Open WebUI: 检测发送按钮状态 + 内容长度稳定
+  # AI 回复时发送按钮会变灰(disabled)，回复完成后恢复
   local max_wait=60
   local waited=0
 
-  # 记录当前 assistant 数量
-  local initial_count=$(pw_cli eval "() => {
-    const assistantEls = document.querySelectorAll('[class*=\"assistant\"], .response');
-    return String(assistantEls.length);
-  }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "0")
+  # 先等待一段时间让 AI 开始生成
+  sleep 2
 
-  debug_log "Initial assistant count: $initial_count"
-
-  # 等待新的 assistant 回复出现
-  while [[ $waited -lt $max_wait ]]; do
-    local current_count=$(pw_cli eval "() => {
-      const assistantEls = document.querySelectorAll('[class*=\"assistant\"], .response');
-      return String(assistantEls.length);
-    }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "0")
-
-    if [[ "$current_count" -gt "$initial_count" ]]; then
-      debug_log "New assistant appeared: $current_count"
-      break
-    fi
-
-    debug_log "Waiting for new assistant... ($waited seconds)"
-    sleep 2
-    waited=$((waited + 2))
-  done
-
-  # 等待内容长度稳定（生成完成）
+  # 双重条件检测：发送按钮可用 + 内容稳定
   local last_len=0
   local stable_count=0
-  waited=0
+  local btn_enabled_count=0
 
   while [[ $waited -lt $max_wait ]]; do
+    # 检测停止按钮是否消失（Open WebUI 生成时显示"停止"按钮）
+    local btn_enabled=$(pw_cli eval "() => {
+      const chatInput = document.querySelector('#chat-input');
+      let container = chatInput;
+      for (let i = 0; i < 5 && container; i++) { container = container.parentElement; }
+      // 检查是否有停止按钮（包含 'stop' 或 '停止' 文字/aria-label）
+      const stopBtn = container ? Array.from(container.querySelectorAll('button')).find(b =>
+        b.innerText.includes('停止') || b.getAttribute('aria-label')?.includes('stop') || b.className.includes('stop')
+      ) : null;
+      // 停止按钮不存在表示完成
+      return stopBtn ? 'false' : 'true';
+    }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "false")
+
+    # 检测 assistant 内容长度
     local current_len=$(pw_cli eval "() => {
-      const assistantEls = document.querySelectorAll('[class*=\"assistant\"], .response');
-      if (assistantEls.length > 0) {
-        return String(assistantEls[assistantEls.length - 1].innerText.length);
+      // Open WebUI 的回复内容在 [class*=\"prose\"] 元素中
+      const proseEls = document.querySelectorAll('[class*=\"prose\"]');
+      if (proseEls.length > 0) {
+        // 找最后一个有内容的 prose 元素
+        for (let i = proseEls.length - 1; i >= 0; i--) {
+          const len = proseEls[i].innerText.trim().length;
+          if (len > 10) {
+            return String(len);
+          }
+        }
       }
       return '0';
     }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "0")
 
+    # 发送按钮恢复可用计数
+    if [[ "$btn_enabled" == "true" ]]; then
+      btn_enabled_count=$((btn_enabled_count + 1))
+    else
+      btn_enabled_count=0
+    fi
+
+    # 内容稳定计数
     if [[ "$current_len" == "$last_len" ]] && [[ "$current_len" -gt 10 ]]; then
       stable_count=$((stable_count + 1))
-      if [[ $stable_count -ge 2 ]]; then
-        debug_log "AI response complete, length stable: $current_len"
-        break
-      fi
     else
       stable_count=0
       last_len="$current_len"
     fi
 
-    debug_log "Waiting for content stability... ($waited seconds, len: $current_len)"
-    sleep 2
-    waited=$((waited + 2))
+    # 双重条件满足：发送按钮可用(>=2次) + 内容稳定(>=2次)
+    if [[ $btn_enabled_count -ge 2 ]] && [[ $stable_count -ge 2 ]]; then
+      debug_log "AI response complete: btn enabled ($btn_enabled_count times), content stable ($stable_count times, len=$current_len)"
+      break
+    fi
+
+    debug_log "Waiting... btn_enabled=$btn_enabled (count=$btn_enabled_count), len=$current_len (stable=$stable_count)"
+    sleep 1
+    waited=$((waited + 1))
   done
 
   # 等待一下确保完全渲染
   sleep 1
 
-  # 提取回复内容（Open WebUI 的回复结构）
+  # 提取回复内容（Open WebUI 的回复在 prose 元素中）
   local reply_content=$(pw_cli eval "() => {
-    // Open WebUI 的 AI 回复在 assistant 相关的 class 区域
-    const assistantEls = document.querySelectorAll('[class*=\"assistant\"], .response');
-    if (assistantEls.length > 0) {
-      return assistantEls[assistantEls.length - 1].innerText;
-    }
-    // 尝试其他方式
-    const allMessages = document.querySelectorAll('.user-message, .message');
-    for (let i = allMessages.length - 1; i >= 0; i--) {
-      if (!allMessages[i].className.includes('user')) {
-        return allMessages[i].innerText;
+    // Open WebUI 的 AI 回复在 [class*=\"prose\"] 元素中
+    const proseEls = document.querySelectorAll('[class*=\"prose\"]');
+    if (proseEls.length > 0) {
+      // 找最后一个有内容的 prose 元素
+      for (let i = proseEls.length - 1; i >= 0; i--) {
+        const text = proseEls[i].innerText.trim();
+        if (text.length > 10) {
+          return text;
+        }
       }
     }
     return '';
@@ -718,38 +760,70 @@ cmd_update_context() {
   pw_attach 2>&1 || true
 
   # 检查当前页面是否已经是目标对话
-  local current_url=$(get_page_url)
-  local current_session_id=$(extract_session_id "$current_url")
-
-  if [[ "$current_session_id" != "$session_id" ]]; then
-    debug_log "Navigating to target conversation"
-    pw_cli goto "https://lds.opl.chat/c/$session_id" 2>&1 || true
-    sleep 2
-  fi
+  # 导航到目标对话（检测已有标签或新开）
+  local target_url="https://lds.opl.chat/c/$session_id"
+  navigate_to_session "$target_url" "$session_id"
 
   # 输入消息并发送
   send_message "$full_prompt"
 
-  # 等待回复完成（检测 AI 回复区域是否有内容且无生成动画）
+  # 等待回复完成：发送按钮可用 + 内容稳定
   local max_wait=60
   local waited=0
+  sleep 2
+
+  local last_len=0
+  local stable_count=0
+  local btn_enabled_count=0
 
   while [[ $waited -lt $max_wait ]]; do
-    local status=$(pw_cli eval "() => {
-      const assistantEls = document.querySelectorAll('[class*=\"assistant\"], .response');
-      const hasAI = assistantEls.length > 0 && assistantEls[assistantEls.length - 1].innerText.length > 10;
-      const aiGenerating = document.querySelector('[class*=\"assistant\"] .animate-pulse, .response .animate-pulse');
-      return hasAI && aiGenerating === null;
+    local btn_enabled=$(pw_cli eval "() => {
+      const chatInput = document.querySelector('#chat-input');
+      let container = chatInput;
+      for (let i = 0; i < 5 && container; i++) { container = container.parentElement; }
+      // 检查是否有停止按钮（包含 'stop' 或 '停止' 文字/aria-label）
+      const stopBtn = container ? Array.from(container.querySelectorAll('button')).find(b =>
+        b.innerText.includes('停止') || b.getAttribute('aria-label')?.includes('stop') || b.className.includes('stop')
+      ) : null;
+      // 停止按钮不存在表示完成
+      return stopBtn ? 'false' : 'true';
     }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "false")
 
-    if [[ "$status" == *"true"* ]]; then
+    local current_len=$(pw_cli eval "() => {
+      // Open WebUI 的回复内容在 [class*=\"prose\"] 元素中
+      const proseEls = document.querySelectorAll('[class*=\"prose\"]');
+      if (proseEls.length > 0) {
+        // 找最后一个有内容的 prose 元素
+        for (let i = proseEls.length - 1; i >= 0; i--) {
+          const len = proseEls[i].innerText.trim().length;
+          if (len > 10) {
+            return String(len);
+          }
+        }
+      }
+      return '0';
+    }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "0")
+
+    if [[ "$btn_enabled" == "true" ]]; then
+      btn_enabled_count=$((btn_enabled_count + 1))
+    else
+      btn_enabled_count=0
+    fi
+
+    if [[ "$current_len" == "$last_len" ]] && [[ "$current_len" -gt 10 ]]; then
+      stable_count=$((stable_count + 1))
+    else
+      stable_count=0
+      last_len="$current_len"
+    fi
+
+    if [[ $btn_enabled_count -ge 2 ]] && [[ $stable_count -ge 2 ]]; then
       debug_log "AI response complete"
       break
     fi
 
-    debug_log "Waiting for AI response... ($waited seconds)"
-    sleep 2
-    waited=$((waited + 2))
+    sleep 1
+    waited=$((waited + 1))
   done
 
   sleep 1

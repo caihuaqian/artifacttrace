@@ -83,6 +83,50 @@ extract_session_id() {
   echo "$url" | awk '{split($0, a, "/chat/"); split(a[2], b, "?"); print b[1]}'
 }
 
+# 导航到目标对话：检测是否已有目标标签，有则切换，无则新开
+navigate_to_session() {
+  local target_url="$1"
+  local target_session="$2"
+
+  # 获取当前标签列表
+  local tab_list=$(pw_cli tab-list 2>&1)
+  debug_log "Checking tabs for target URL: $target_url"
+
+  # 用 Python 解析 tab index（避免 grep/sed 的跨平台问题）
+  local target_tab_index=$(python3 << PYEOF
+import re
+tab_list = '''$tab_list'''
+target_url = '$target_url'
+
+# 找包含 target_url 的行，提取 "- N:" 中的 N
+for line in tab_list.split('\n'):
+    if target_url in line:
+        match = re.search(r'- (\d+):', line)
+        if match:
+            print(match.group(1))
+            break
+PYEOF
+)
+
+  if [[ -n "$target_tab_index" ]] && [[ "$target_tab_index" =~ ^[0-9]+$ ]]; then
+    debug_log "Found existing tab at index $target_tab_index, selecting it"
+    pw_cli tab-select "$target_tab_index" 2>&1 || true
+    sleep 1
+    # 验证切换是否成功
+    local new_url=$(get_page_url)
+    if [[ "$new_url" != *"$target_session"* ]]; then
+      debug_log "Tab select failed, falling back to new tab"
+      pw_cli tab-new "$target_url" 2>&1 || true
+      sleep 2
+    fi
+  else
+    # 目标标签不存在或解析失败，新开标签
+    debug_log "Target tab not found or parse failed, opening new tab"
+    pw_cli tab-new "$target_url" 2>&1 || true
+    sleep 2
+  fi
+}
+
 # 写入 return.json（统一格式）
 write_return_json() {
   local status="$1"
@@ -150,17 +194,14 @@ cmd_init() {
   local start_ts=$(get_timestamp_ms)
 
   # ==================== 构建完整 init prompt（使用 XML 标签分隔）====================
-  # Layer 1: 身份信息
-  local identity="<identity>
-你的昵称是 $AGENT_ID（模板: $AGENT_TEMPLATE_ID）。
-
-你正在参与多智能体框架 ArtifactTrace 的协作。
-@阿排 是内置主智能体，负责规划和协调。
-当阿排需要你的专业能力时，会通过 @$AGENT_ID 调用你。
-
-注意：你是 Web 智能体，无法直接访问本地文件系统。
-框架会通过上传文件和提示词同步的方式传递文件给你。
-</identity>"
+  # Layer 1: 身份信息（使用拼接方式确保变量正确替换）
+  local identity=$'<identity>\n你的昵称是 '
+  identity+="$AGENT_ID"
+  identity+=$'（模板: '
+  identity+="$AGENT_TEMPLATE_ID"
+  identity+=$'）。\n\n你正在参与多智能体框架 ArtifactTrace 的协作。\n@阿排 是内置主智能体，负责规划和协调。\n当阿排需要你的专业能力时，会通过 @'
+  identity+="$AGENT_ID"
+  identity+=$' 调用你。\n\n注意：你是 Web 智能体，无法直接访问本地文件系统。\n框架会通过上传文件和提示词同步的方式传递文件给你。\n</identity>'
 
   # Layer 2: 历史摘要（如有）
   local history_summary=""
@@ -228,10 +269,10 @@ $injected_files$init_msg"
   local attach_output=$(pw_attach 2>&1)
   debug_log "Attach output: $attach_output"
 
-  # Step 2: 打开千问新聊天页面
-  debug_log "Opening Qwen new chat page"
-  pw_cli goto "https://www.qianwen.com/chat" 2>&1 || true
-  sleep 2
+  # Step 2: 新开标签页打开千问新聊天页面
+  debug_log "Opening new tab for Qwen"
+  pw_cli tab-new "https://www.qianwen.com/chat" 2>&1 || true
+  sleep 3
 
   # Step 3: 上传文件（如有 injection_plan 中的 full 模式大文件）
   if [[ -f "$INJECTION_PLAN_FILE" ]]; then
@@ -354,9 +395,9 @@ for items in [plan.get("working_items", []), plan.get("manual_items", [])]:
         if item.get("inject_mode") == "full":
             path = item["path"]
             full_path = os.path.join(cwd, path) if not path.startswith("/") else path
+            # 不限制大小，只要是 full 模式就上传
             try:
-                size = os.path.getsize(full_path)
-                if size > 10240:
+                if os.path.exists(full_path):
                     upload_files.append(full_path)
             except:
                 pass
@@ -372,13 +413,66 @@ PYEOF
       if [[ ! -f "$file_path" ]]; then continue; fi
       debug_log "Uploading: $file_path"
 
-      # 点击添加附件按钮
-      pw_cli click "button[aria-label=\"添加附件\"]" 2>&1 || true
-      sleep 0.5
+      # 尝试触发 file chooser，最多重试 3 次
+      local retry_count=0
+      local max_retry=3
+      local upload_success=false
 
-      # 上传文件
-      pw_cli upload "$file_path" 2>&1 || true
-      sleep 2
+      while [[ $retry_count -lt $max_retry ]] && [[ "$upload_success" == "false" ]]; do
+        # 触发隐藏的 input[type="file"] 元素打开文件选择对话框
+        pw_cli eval "() => {
+          const input = document.querySelectorAll('input[type=\"file\"][name=\"file\"]')[0];
+          input.click();
+        }" 2>&1 || true
+
+        # 等待 file chooser modal 打开
+        sleep 1.5
+
+        # 检查 modal state 是否为 file chooser
+        local modal_state=$(pw_cli eval "() => {
+          // 检查是否有 file chooser modal
+          return 'checking';
+        }" 2>&1 | grep -o "File chooser" || echo "")
+
+        # 直接尝试上传，如果成功则退出循环
+        local upload_result=$(pw_cli upload "$file_path" 2>&1)
+        if echo "$upload_result" | grep -q "setFiles"; then
+          debug_log "Upload successful"
+          upload_success=true
+        else
+          debug_log "Upload attempt $((retry_count + 1)) failed, modal state not ready"
+          retry_count=$((retry_count + 1))
+          sleep 2
+        fi
+      done
+
+      if [[ "$upload_success" == "false" ]]; then
+        debug_log "Failed to upload $file_path after $max_retry attempts"
+      fi
+
+      # 等待文件解析完成：检测发送按钮是否变为可用
+      # 千问上传文件后会有"解析文件"过程，此时发送按钮 disabled
+      local parse_wait=0
+      local max_parse_wait=30
+      while [[ $parse_wait -lt $max_parse_wait ]]; do
+        local send_btn_disabled=$(pw_cli eval "() => {
+          const sendBtn = document.querySelector('button[aria-label=\"发送消息\"]');
+          if (!sendBtn) return 'unknown';
+          return sendBtn.disabled ? 'true' : 'false';
+        }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "unknown")
+
+        if [[ "$send_btn_disabled" == "false" ]]; then
+          debug_log "File parsing complete, send button enabled"
+          break
+        fi
+
+        debug_log "Waiting for file parsing... (btn_disabled=$send_btn_disabled)"
+        sleep 1
+        parse_wait=$((parse_wait + 1))
+      done
+
+      # 等待 modal 完全关闭
+      sleep 1
     done
   fi
 }
@@ -403,15 +497,6 @@ cmd_send() {
   local start_ts=$(get_timestamp_ms)
 
   # ==================== 构建 send prompt（使用 XML 标签分隔）====================
-  # Layer 4: 任务上下文
-  local task_context=""
-  if [[ -f "$TASK_FILE" ]]; then
-    task_context="<task_context>
-$(cat "$TASK_FILE")
-</task_context>
-"
-  fi
-
   # Layer 6: 注入文件（从 injection_plan 加载）
   local injected_files=""
   if [[ -f "$INJECTION_PLAN_FILE" ]]; then
@@ -439,7 +524,7 @@ $(cat "$SELECTED_CONTENT_FILE")
   fi
 
   # 构建完整 prompt
-  local full_prompt="$task_context$injected_files$user_request$selected"
+  local full_prompt="$injected_files$user_request$selected"
 
   # 设置环境变量供后续 Python 使用
   export _START_TS="$start_ts"
@@ -450,14 +535,9 @@ $(cat "$SELECTED_CONTENT_FILE")
   pw_attach 2>&1 || true
 
   # 检查当前页面是否已经是目标对话
-  local current_url=$(get_page_url)
-  local current_session_id=$(extract_session_id "$current_url")
-
-  if [[ "$current_session_id" != "$session_id" ]]; then
-    debug_log "Navigating to target conversation"
-    pw_cli goto "https://www.qianwen.com/chat/$session_id" 2>&1 || true
-    sleep 2
-  fi
+  # 导航到目标对话（检测已有标签或新开）
+  local target_url="https://www.qianwen.com/chat/$session_id"
+  navigate_to_session "$target_url" "$session_id"
 
   # ==================== 文件上传（从 injection_plan）====================
   if [[ -f "$INJECTION_PLAN_FILE" ]]; then
@@ -566,21 +646,125 @@ PYEOF
   sleep 1
 
   # ==================== 提取回复内容 ====================
+  # 千问的回复提取需要注意：
+  # - 如果是代码块，innerText 会包含行号（如 "1\n{...}\n2\n...")
+  # - 如果直接取 markdown 的 innerText，会包含 "json\n编辑" 等 UI 元素
+  # - 需要处理三种情况：纯文本、纯代码、混合内容（文本+代码）
   local reply_content=$(pw_cli eval "() => {
     const chatRound = document.querySelector('.chat-round.last-message-item');
     if (!chatRound) return '';
     const answerWrapper = chatRound.querySelector('[class*=\"answer\"]');
     if (!answerWrapper) return '';
-    const contentEl = answerWrapper.querySelector('[class*=\"content\"]');
-    return contentEl ? contentEl.innerText.trim() : '';
+    const markdownEl = answerWrapper.querySelector('.qk-markdown');
+    if (!markdownEl) return '';
+
+    // 检查是否有代码块
+    const codeBlocks = markdownEl.querySelectorAll('pre code');
+    if (codeBlocks.length === 0) {
+      // 情况1：纯文本 - 直接取 innerText，过滤常见 UI 元素
+      const text = markdownEl.innerText;
+      // 移除可能的 UI 元素文本（如 "编辑"、"复制" 等）
+      return text.replace(/\\b编辑\\b/g, '').replace(/\\b复制\\b/g, '').trim();
+    }
+
+    // 情况2/3：有代码块 - 需要构建完整内容
+    // 遍历所有子元素，保留文本和代码
+    let result = '';
+    const children = markdownEl.children;
+
+    for (const child of children) {
+      if (child.tagName === 'PRE') {
+        // 代码块：提取代码内容，过滤行号
+        const codeEl = child.querySelector('code');
+        if (codeEl) {
+          const codeText = codeEl.innerText;
+          const lines = codeText.split('\\n');
+          // 过滤纯数字行（行号）
+          const cleanedLines = lines.filter(line => !/^\\d+$/.test(line.trim()));
+          result += cleanedLines.join('\\n');
+        }
+      } else if (child.tagName === 'P' || child.tagName === 'DIV') {
+        // 文本段落：直接取 innerText
+        const text = child.innerText;
+        if (text && !text.match(/^(编辑|复制|\\d+)$/)) {
+          result += text.trim() + '\\n';
+        }
+      } else {
+        // 其他元素：尝试取 innerText
+        const text = child.innerText;
+        if (text) {
+          result += text.trim();
+        }
+      }
+    }
+
+    return result.trim();
   }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "")
 
   # 清理内容
   reply_content=$(echo "$reply_content" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 
+  # ==================== 提取引用信息 ====================
+  # 千问的引用在 .source-item 元素中，URL 在 data-click-extra JSON 的 ref_url 字段
+  local references_content=""
+  local has_ref=$(pw_cli eval "() => {
+    const chatRound = document.querySelector('.chat-round.last-message-item');
+    if (!chatRound) return 'no';
+    const answerWrapper = chatRound.querySelector('[class*=\"answer\"]');
+    if (!answerWrapper) return 'no';
+    const refWrap = answerWrapper.querySelector('[class*=\"reference-wrap\"]');
+    return refWrap ? 'yes' : 'no';
+  }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "no")
+
+  if [[ "$has_ref" == "yes" ]]; then
+    debug_log "Found reference button, clicking to expand"
+    # 点击引用按钮展开
+    pw_cli click "[class*=\"reference-wrap\"]" 2>&1 || true
+    sleep 2
+
+    # 提取引用链接（URL 在 data-click-extra 或 data-exposure-extra 的 JSON 中）
+    references_content=$(pw_cli eval "() => {
+      const sourceItems = document.querySelectorAll('.source-item-mqZd08, [class*=\"source-item\"]');
+      const refs = [];
+
+      for (const item of sourceItems) {
+        // 从 data-click-extra 或 data-exposure-extra 解析 JSON
+        const clickExtra = item.getAttribute('data-click-extra') || '';
+        const exposureExtra = item.getAttribute('data-exposure-extra') || '';
+
+        let refUrl = '';
+        try {
+          if (clickExtra) {
+            const data = JSON.parse(clickExtra);
+            refUrl = data.ref_url || '';
+          }
+          if (!refUrl && exposureExtra) {
+            const data = JSON.parse(exposureExtra);
+            refUrl = data.ref_url || '';
+          }
+        } catch (e) {}
+
+        // 获取标题和来源名称
+        const titleEl = item.querySelector('[class*=\"title\"]');
+        const nameEl = item.querySelector('[class*=\"name\"]');
+        const title = (titleEl?.innerText || '').trim().substring(0, 100);
+        const name = (nameEl?.innerText || '').trim().substring(0, 50);
+
+        if (refUrl && refUrl.startsWith('http')) {
+          refs.push(title + '\\n' + name + '\\n' + refUrl);
+        }
+      }
+
+      return refs.join('\\n\\n');
+    }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "")
+
+    debug_log "Extracted references: ${references_content:0:100}..."
+  fi
+
   local end_ts=$(get_timestamp_ms)
   export _END_TS="$end_ts"
   export _REPLY_CONTENT="$reply_content"
+  export _REFERENCES_CONTENT="$references_content"
 
   # ==================== 写入 model_call_completed ====================
   python3 << 'PYEOF'
@@ -595,9 +779,15 @@ model_call_id = os.environ.get("MODEL_CALL_ID", "")
 trace_file = os.environ.get("RUN_DIR", "") + "/trace.jsonl"
 output_dir = os.environ.get("OUTPUT_DIR", "")
 reply_content = os.environ.get("_REPLY_CONTENT", "")
+references_content = os.environ.get("_REFERENCES_CONTENT", "")
 start_ts = int(os.environ.get("_START_TS", "0"))
 end_ts = int(os.environ.get("_END_TS", "0"))
 duration = end_ts - start_ts
+
+# 构建 outputs 数组
+outputs = [{"data_type": "text", "data_id": model_call_id, "ref_type": "context_pass", "size": len(reply_content), "content": reply_content}]
+if references_content:
+    outputs.append({"data_type": "references", "data_id": model_call_id + "_references", "ref_type": "context_pass", "size": len(references_content), "content": references_content})
 
 completed_event = {
     "event_id": str(uuid.uuid4()),
@@ -609,10 +799,10 @@ completed_event = {
     "tail": {
         "inputs": [],
         "algorithm": {"algo_type": "external_call", "algo_id": "qwen_chat"},
-        "configuration": {"session_id": session_id}
+        "configuration": {"session_id": session_id, "has_references": bool(references_content)}
     },
     "head": {
-        "outputs": [{"data_type": "text", "data_id": model_call_id, "ref_type": "context_pass", "size": len(reply_content), "content": reply_content}],
+        "outputs": outputs,
         "status": "success",
         "duration_ms": duration
     }
@@ -628,15 +818,19 @@ return_data = {
     "message": "消息已发送",
     "duration_ms": duration,
     "modelCallId": model_call_id,
-    "replyContent": reply_content
+    "hasReferences": bool(references_content)
 }
+if references_content:
+    return_data["referencesContent"] = references_content
+if reply_content:
+    return_data["replyContent"] = reply_content
 with open(output_dir + "/return.json", "w") as f:
     json.dump(return_data, f, ensure_ascii=False, indent=2)
 
 print("[INFO] Task completed")
 PYEOF
 
-  unset _START_TS _END_TS _SESSION_ID _PROMPT _REPLY_CONTENT
+  unset _START_TS _END_TS _SESSION_ID _PROMPT _REPLY_CONTENT _REFERENCES_CONTENT
 }
 
 cmd_update_context() {
@@ -705,14 +899,9 @@ $files_desc
 
   pw_attach 2>&1 || true
 
-  local current_url=$(get_page_url)
-  local current_session_id=$(extract_session_id "$current_url")
-
-  if [[ "$current_session_id" != "$session_id" ]]; then
-    debug_log "Navigating to target conversation"
-    pw_cli goto "https://www.qianwen.com/chat/$session_id" 2>&1 || true
-    sleep 2
-  fi
+  # 导航到目标对话（检测已有标签或新开）
+  local target_url="https://www.qianwen.com/chat/$session_id"
+  navigate_to_session "$target_url" "$session_id"
 
   qwen_input "$full_prompt"
   sleep 0.5

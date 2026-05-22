@@ -301,6 +301,16 @@
     "newFolder": "新建文件夹",
     "newFile": "新建文件",
     "delete": "删除",
+    "rename": "重命名",
+    "move": "移动",
+    "newNamePrompt": "请输入新名称:",
+    "renameSuccess": "重命名成功",
+    "renameFailed": "重命名失败",
+    "moveDestRequired": "请输入目标路径",
+    "moveDestPlaceholder": "目标路径 (如: outputs/file.txt)",
+    "moveConfirm": "确认移动",
+    "moveSuccess": "移动成功",
+    "moveFailed": "移动失败",
     "copyFileName": "复制文件名",
     "copyFilePath": "复制文件路径",
     "copied": "已复制",
@@ -382,6 +392,15 @@
     "copyTakeoverCommand": "复制接管命令",
     "copied": "已复制",
     "openTakeoverUrl": "打开接管链接"
+  },
+  "agentModel": {
+    "selectModel": "选择模型",
+    "selectModelFor": "为选择模型",
+    "current": "当前",
+    "useGlobalDefault": "使用全局默认",
+    "updateFailed": "更新模型失败",
+    "searchPlaceholder": "搜索模型...",
+    "noModelsFound": "未找到匹配的模型"
   },
   "docs": {
     "quick-start": "快速开始",

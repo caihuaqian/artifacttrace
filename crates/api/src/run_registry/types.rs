@@ -121,12 +121,3 @@ pub struct TaskSubscriber {
     /// 事件转发通道（发送 TaskMessage）
     pub event_tx: mpsc::Sender<TaskMessage>,
 }
-
-/// 入队结果
-#[derive(Debug)]
-pub enum EnqueueResult {
-    /// Agent 空闲，可以直接启动
-    StartImmediately,
-    /// Agent 忙碌，已入队等待
-    Queued { queue_id: String },
-}

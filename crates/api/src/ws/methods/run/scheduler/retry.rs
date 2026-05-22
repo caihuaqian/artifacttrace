@@ -114,8 +114,8 @@ pub async fn handle_retry_after_compact(
             retry_messages.len(), original_messages_count
         );
 
-        // Re-create LLM, tools, executor for retry
-        let retry_llm = utils::create_llm_provider(workspace_root, agent.default_model.as_deref()).ok()?;
+// Re-create LLM, tools, executor for retry
+        let retry_llm = utils::create_llm_provider(workspace_root, Some(agent)).ok()?;
         let retry_tools = Arc::new(ToolRegistry::new());
         register_builtin_tools(&retry_tools);
         let mcp_manager = get_mcp_manager();

@@ -1,11 +1,13 @@
 //! Tree node view component
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { useDrag, useDrop } from 'react-dnd';
 import { message } from 'antd';
-import { tasksBrowse } from '../../services/api';
+import { tasksBrowse, fileMove } from '../../services/api';
 import { useFolderStatusStore } from '../../store/folderStatusStore';
 import { FolderIcon, FileIcon, ChevronRight, Star, Loader2 } from '../Icons';
-import type { TreeNodeViewProps } from './types';
+import type { TreeNodeViewProps, DragItem } from './types';
+import { DRAG_TYPE } from './types';
 import { isViewableFile, formatSize } from './utils';
 import { buildChildrenFromResult } from './nodeLoading';
 import { TreeNodeContextMenu } from './ContextMenu';
@@ -24,12 +26,58 @@ export function TreeNodeView({
   const [hovered, setHovered] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
   const [menuPos, setMenuPos] = useState({ x: 0, y: 0 });
+  const ref = useRef<HTMLDivElement>(null);
 
   const { setFolderExpanded, isFolderExpanded, isArtifact: checkIsArtifact } = useFolderStatusStore();
 
   const isFolder = node.type === 'folder';
   const isArtifact = node.is_artifact || checkIsArtifact(node.path);
   const isSelected = selectedFilePath === node.path;
+
+  //! Drag source - all nodes can be dragged
+  const [{ isDragging }, drag] = useDrag<DragItem, unknown, { isDragging: boolean }>(() => ({
+    type: DRAG_TYPE,
+    item: { type: DRAG_TYPE, node, taskId },
+    collect: (monitor) => ({
+      isDragging: monitor.isDragging(),
+    }),
+  }), [node, taskId]);
+
+  //! Drop target - only folders can receive drops
+  const [{ isOver, canDrop }, drop] = useDrop<DragItem, unknown, { isOver: boolean; canDrop: boolean }>(() => ({
+    accept: DRAG_TYPE,
+    canDrop: (item) => {
+      // Cannot drop on itself
+      if (item.node.path === node.path) return false;
+      // Cannot drop a folder into its own subtree
+      if (item.node.type === 'folder' && node.path.startsWith(item.node.path + '/')) return false;
+      // Only folders can receive drops
+      return isFolder;
+    },
+    drop: async (item) => {
+      if (!taskId) return;
+      // Calculate destination path
+      const destPath = node.path ? `${node.path}/${item.node.name}` : item.node.name;
+      try {
+        await fileMove(taskId, item.node.path, destPath);
+        message.success(t('editor.moveSuccess'));
+      } catch (e) {
+        console.error('Failed to move:', e);
+        message.error(t('editor.moveFailed'));
+      }
+    },
+    collect: (monitor) => ({
+      isOver: monitor.isOver(),
+      canDrop: monitor.canDrop(),
+    }),
+  }), [node, isFolder, taskId, t]);
+
+  //! Connect drag and drop refs
+  if (isFolder) {
+    drop(drag(ref));
+  } else {
+    drag(ref);
+  }
 
   // Auto-load children when folder is expanded but not loaded
   useEffect(() => {
@@ -122,6 +170,7 @@ export function TreeNodeView({
     <div>
       {/* Node row */}
       <div
+        ref={ref}
         data-node
         onClick={handleClick}
         onMouseEnter={() => setHovered(true)}
@@ -134,12 +183,20 @@ export function TreeNodeView({
           padding: '2px 4px',
           paddingLeft: 4 + indent,
           cursor: 'pointer',
-          background: isSelected ? 'var(--system-blue-muted)' : hovered ? 'var(--fill-tertiary)' : 'transparent',
+          background: isOver && canDrop
+            ? 'rgba(0, 122, 255, 0.15)'
+            : isSelected
+              ? 'var(--system-blue-muted)'
+              : hovered
+                ? 'var(--fill-tertiary)'
+                : 'transparent',
           borderRadius: 'var(--radius-sm)',
           transition: 'background 0.1s',
           whiteSpace: 'nowrap',
           userSelect: 'none',
           position: 'relative',
+          opacity: isDragging ? 0.5 : 1,
+          border: isOver && canDrop ? '2px dashed var(--system-blue)' : 'none',
         }}
       >
         {/* Indent guides */}

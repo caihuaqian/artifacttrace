@@ -77,19 +77,48 @@ pub fn read_trace_result(trace_path: &Path) -> Result<ExternalCallResult, Execut
                 .map(|s| s.to_string())
         });
 
-    // summary/error 从 head 获取
-    let summary = head["summary"]
-        .as_str()
-        .or_else(|| head["error"].as_str())
-        .unwrap_or("")
-        .to_string();
+    // summary 从 head.outputs 获取完整执行结果
+    // outputs 数组可能包含多种类型：thinking_chain, text, references
+    // 取 text 和 references 作为主要输出（用于 return_run 的 child_result）
+    // thinking_chain 不传递给父 agent（内部思考过程）
+    let outputs = head["outputs"].as_array();
+
+    // 查找 text 类型的输出（主要回复内容）
+    let text_output = outputs
+        .and_then(|arr| arr.iter().find(|out| out["data_type"] == "text"))
+        .and_then(|out| out["content"].as_str())
+        .map(|s| s.to_string());
+
+    // 查找 references 类型的输出（参考文献）
+    let references_output = outputs
+        .and_then(|arr| arr.iter().find(|out| out["data_type"] == "references"))
+        .and_then(|out| out["content"].as_str())
+        .map(|s| s.to_string());
+
+    // 拼接 text + references（父 agent 需要看到回复和来源）
+    let summary = if let Some(text) = text_output {
+        if let Some(references) = references_output {
+            format!("{}\n\n---\n\n## 参考来源\n\n{}", text, references)
+        } else {
+            text
+        }
+    } else {
+        // fallback: 如果没有 text，取第一个 output
+        outputs
+            .and_then(|arr| arr.first())
+            .and_then(|output| output["content"].as_str())
+            .map(|s| s.to_string())
+            .or_else(|| head["summary"].as_str().map(|s| s.to_string()))
+            .or_else(|| head["error"].as_str().map(|s| s.to_string()))
+            .unwrap_or_default()
+    };
 
     let duration_ms = head["duration_ms"]
         .as_u64()
         .unwrap_or(0);
 
-    tracing::info!("read_trace_result: parsed result status={}, session_id={:?}, duration_ms={}",
-        status, session_id, duration_ms);
+    tracing::info!("read_trace_result: parsed result status={}, session_id={:?}, duration_ms={}, summary_len={}",
+        status, session_id, duration_ms, summary.len());
 
     Ok(ExternalCallResult {
         status,

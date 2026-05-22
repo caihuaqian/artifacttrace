@@ -104,6 +104,35 @@ Starting ArtifactTrace WebSocket API server at 127.0.0.1:9090/ws
 
 ## Changelog
 
+### v0.7.0 (2026-05-22)
+
+**文件树拖拽移动**
+- 新增拖拽移动功能，支持文件/文件夹拖拽到目标目录
+- 拖拽时源节点半透明，目标文件夹蓝色虚线边框高亮
+- 支持拖拽到根目录、嵌套文件夹
+- 防止非法操作（拖到自己子树、同名冲突等）
+- 移除右键菜单中的"移动"选项（使用拖拽替代）
+
+**智能体模型选择器**
+- 每个智能体可独立选择默认模型
+- AgentListItem 和 ExternalAgentMenu 新增模型选择下拉按钮
+- 修复下拉菜单同时打开多个的 bug（全局协调机制）
+- 后端优先使用智能体的 default_model，空字符串时回退到全局设置
+
+**代码重构**
+- 大文件拆分以符合项目规范（单文件 <800 行）：
+  - external_runner_driver.rs (1319行) → 5 个文件
+  - prompt_build.rs (1018行) → 3 个文件
+  - external_agents.rs (918行) → 5 个文件
+  - callagent_handler.rs (901行) → 5 个文件
+
+**后端优化**
+- 新增 HTTP 文件移动 API：POST /api/files/{task_id}/move
+- 优化日志输出，减少冗余 DEBUG 日志（16184 条降至合理数量）
+- ping 消息改为 DEBUG 级别
+
+---
+
 ### v0.6.0 (2026-05-09)
 
 **文件预览支持**

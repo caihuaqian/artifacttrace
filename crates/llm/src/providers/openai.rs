@@ -382,8 +382,6 @@ impl LlmProvider for OpenAiProvider {
                                 }
                             };
 
-                            tracing::debug!("SSE line: {}", line);
-
                             if line.is_empty() {
                                 continue;
                             }
@@ -404,8 +402,6 @@ impl LlmProvider for OpenAiProvider {
 
                                 match serde_json::from_str::<OpenAiStreamResponse>(json_str) {
                                     Ok(chunk) => {
-                                        tracing::debug!("Parsed OpenAiStreamResponse: {:?}", chunk);
-
                                         // Track usage if present (comes in a separate chunk after finish_reason)
                                         if let Some(usage) = &chunk.usage {
                                             tracing::info!("Stream usage received: prompt={}, completion={}", usage.prompt_tokens, usage.completion_tokens);
@@ -418,7 +414,6 @@ impl LlmProvider for OpenAiProvider {
                                             if let Some(delta) = &choice.delta {
                                                 if let Some(content) = &delta.content {
                                                     if !content.is_empty() {
-                                                        tracing::debug!("TextDelta: {}", content);
                                                         chunks.push(LlmStreamChunk::TextDelta(content.clone()));
                                                     }
                                                 }

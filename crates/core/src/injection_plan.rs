@@ -233,6 +233,49 @@ impl InjectionPlan {
         // 重新计算摘要
         self.calculate_summary();
     }
+
+    /// 批量注入文件（来自 call_agent 的 injected_files）
+    ///
+    /// 这些文件会被添加到 working_items，标记为 "call_agent注入"
+    /// score = 8（高优先级，仅次于手动添加和当前焦点文件）
+    pub fn add_injected_files(&mut self, files: &[String], task_dir: &std::path::Path) {
+        for path in files {
+            // 检查是否已存在（避免重复）
+            if self.task_items.iter().any(|i| &i.path == path)
+                || self.working_items.iter().any(|i| &i.path == path)
+                || self.manual_items.iter().any(|i| &i.path == path)
+            {
+                continue;
+            }
+
+            // 从 removed_items 中移除（如果存在）
+            self.removed_items.retain(|p| p != path);
+
+            // 估算 token 数（读取文件内容）
+            let full_path = task_dir.join(path);
+            let estimated_tokens = if full_path.exists() {
+                std::fs::read_to_string(&full_path)
+                    .map(|content| (content.len() / 4) as u64)
+                    .unwrap_or(0)
+            } else {
+                // 文件不存在，估算为 0（实际注入时会跳过）
+                0
+            };
+
+            // 添加到 working_items
+            self.working_items.push(InjectionItem {
+                path: path.clone(),
+                inject_mode: InjectMode::Full,
+                reason: "call_agent注入".to_string(),
+                estimated_tokens,
+                excerpt_strategy: None,
+                score: 8,  // 高优先级，仅次于手动添加(10)和当前焦点(5)
+            });
+        }
+
+        // 重新计算摘要
+        self.calculate_summary();
+    }
 }
 
 impl InjectionItem {

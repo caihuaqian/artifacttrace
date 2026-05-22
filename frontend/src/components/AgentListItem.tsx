@@ -1,11 +1,14 @@
 //! Agent list item component
 
+import { useSettingsStore } from '../store/settingsStore';
+import { ModelSelectorButton } from './ModelSelectorButton';
 import type { Agent } from '../services/api';
 
 interface AgentListItemProps {
   agent: Agent;
   isSelected: boolean;
   onClick: () => void;
+  onModelUpdated?: (agent: Agent) => void;
 }
 
 /// Get avatar border color based on agent id (same as MessageBubble)
@@ -25,13 +28,12 @@ function getAvatarBorderColor(agentId: string): string {
   return colors[Math.abs(hash) % colors.length];
 }
 
-export function AgentListItem({ agent, isSelected, onClick }: AgentListItemProps) {
+export function AgentListItem({ agent, isSelected, onClick, onModelUpdated }: AgentListItemProps) {
   const avatarBorderColor = getAvatarBorderColor(agent.id);
+  const { settings } = useSettingsStore();
 
   return (
-    <button
-      onClick={onClick}
-      className="focus-ring"
+    <div
       style={{
         width: '100%',
         padding: 'var(--space-3) var(--space-4)',
@@ -39,11 +41,10 @@ export function AgentListItem({ agent, isSelected, onClick }: AgentListItemProps
         alignItems: 'center',
         gap: 'var(--space-3)',
         background: isSelected ? 'var(--accent-fill)' : 'transparent',
-        border: 'none',
         borderBottom: '1px solid var(--separator)',
         cursor: 'pointer',
-        textAlign: 'left',
       }}
+      onClick={onClick}
     >
       <div style={{
         width: 32,
@@ -80,6 +81,14 @@ export function AgentListItem({ agent, isSelected, onClick }: AgentListItemProps
           {agent.description || agent.id}
         </div>
       </div>
-    </button>
+      {/* Model selector button */}
+      <ModelSelectorButton
+        agent={agent}
+        modelProviders={settings?.modelProviders || {}}
+        globalDefaultModel={settings?.defaultModel}
+        onModelUpdated={onModelUpdated}
+        size={10}
+      />
+    </div>
   );
 }

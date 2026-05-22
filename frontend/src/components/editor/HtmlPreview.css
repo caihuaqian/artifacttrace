@@ -1,0 +1,12 @@
+/* HTML Preview Styles */
+
+.html-preview {
+  height: 100%;
+  overflow: hidden;
+}
+
+.html-preview iframe {
+  width: 100%;
+  height: 100%;
+  border: none;
+}

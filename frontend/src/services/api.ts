@@ -63,6 +63,7 @@ export {
   fileDelete,
   fileInfo,
   fileCheckExternal,
+  fileMove,
 } from './fileApi';
 
 // Version API

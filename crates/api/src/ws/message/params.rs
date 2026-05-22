@@ -184,6 +184,12 @@ pub struct RunsStartParams {
     /// 前端通过 runs.estimate 获取默认 plan → 用户修改 → 传递完整的修改后 plan
     #[serde(default)]
     pub injection_plan: Option<artifacttrace_core::InjectionPlan>,
+
+    /// 注入文件列表（call_agent 可选参数）
+    /// 这些文件会被注入到子智能体的 Working Set (Layer 7)
+    /// 路径相对于 task 目录
+    #[serde(default)]
+    pub injected_files: Option<Vec<String>>,
 }
 
 impl Default for RunsStartParams {
@@ -203,6 +209,7 @@ impl Default for RunsStartParams {
             run_mode: None,
             parent_agent_id: None,
             injection_plan: None,
+            injected_files: None,
         }
     }
 }

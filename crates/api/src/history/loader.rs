@@ -39,7 +39,6 @@ pub fn load_history_messages(
     after_run_id: Option<&str>,
 ) -> Vec<ChatMessage> {
     if !at_run_dir.exists() {
-        tracing::debug!("load_history_messages: at_run_dir does not exist: {:?}", at_run_dir);
         return Vec::new();
     }
 
@@ -54,14 +53,6 @@ pub fn load_history_messages(
                 if trace_path.exists() {
                     let (_, trace_agent_id) = parse_task_agent_from_trace(&trace_path);
 
-                    tracing::debug!(
-                        "load_history_messages: checking run {}, trace_agent_id={}, current_agent_id={}, filter_by_agent={}",
-                        run_dir.file_name().unwrap().to_string_lossy(),
-                        trace_agent_id,
-                        current_agent_id,
-                        filter_by_agent
-                    );
-
                     if !filter_by_agent || trace_agent_id == current_agent_id {
                         let run_id = run_dir.file_name().unwrap().to_string_lossy().to_string();
                         let created_at = get_run_created_at(&trace_path);
@@ -71,12 +62,6 @@ pub fn load_history_messages(
             }
         }
     }
-
-    tracing::debug!(
-        "load_history_messages: collected {} runs, after_run_id={:?}",
-        run_dirs.len(),
-        after_run_id
-    );
 
     // 按创建时间正序（旧的在前）
     run_dirs.sort_by(|a, b| {
@@ -89,16 +74,7 @@ pub fn load_history_messages(
     if let Some(after_id) = after_run_id {
         let after_index = run_dirs.iter().position(|(id, _, _, _)| id == after_id);
         if let Some(idx) = after_index {
-            tracing::debug!(
-                "load_history_messages: filtering runs after {} (index {}), keeping {} runs",
-                after_id, idx, run_dirs.len() - idx - 1
-            );
             run_dirs.drain(0..idx + 1);
-        } else {
-            tracing::debug!(
-                "load_history_messages: after_run_id {} not found, keeping all {} runs",
-                after_id, run_dirs.len()
-            );
         }
     }
 
@@ -131,11 +107,6 @@ pub fn load_history_messages(
         }
     }
 
-    tracing::debug!(
-        "load_history_messages: loaded {} messages from {} runs",
-        messages.len(), run_dirs_count
-    );
-
     messages
 }
 
@@ -151,10 +122,6 @@ pub fn load_agent_history_messages(
     max_runs: usize,
 ) -> Vec<ChatMessage> {
     if !agent_run_dir.exists() {
-        tracing::debug!(
-            "load_agent_history_messages: agent_run_dir does not exist: {:?}",
-            agent_run_dir
-        );
         return Vec::new();
     }
 
@@ -174,11 +141,6 @@ pub fn load_agent_history_messages(
             }
         }
     }
-
-    tracing::debug!(
-        "load_agent_history_messages: collected {} runs from {:?}, max_runs={}",
-        run_dirs.len(), agent_run_dir, max_runs
-    );
 
     // 按创建时间正序
     run_dirs.sort_by(|a, b| {
@@ -209,11 +171,6 @@ pub fn load_agent_history_messages(
             break;
         }
     }
-
-    tracing::debug!(
-        "load_agent_history_messages: loaded {} messages from {} runs",
-        messages.len(), run_dirs_count
-    );
 
     messages
 }

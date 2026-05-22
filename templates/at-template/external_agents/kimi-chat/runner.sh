@@ -79,6 +79,50 @@ extract_session_id() {
   echo "$url" | awk '{split($0, a, "/chat/"); split(a[2], b, "?"); print b[1]}'
 }
 
+# 导航到目标对话：检测是否已有目标标签，有则切换，无则新开
+navigate_to_session() {
+  local target_url="$1"
+  local target_session="$2"
+
+  # 获取当前标签列表
+  local tab_list=$(pw_cli tab-list 2>&1)
+  debug_log "Checking tabs for target URL: $target_url"
+
+  # 用 Python 解析 tab index（避免 grep/sed 的跨平台问题）
+  local target_tab_index=$(python3 << PYEOF
+import re
+tab_list = '''$tab_list'''
+target_url = '$target_url'
+
+# 找包含 target_url 的行，提取 "- N:" 中的 N
+for line in tab_list.split('\n'):
+    if target_url in line:
+        match = re.search(r'- (\d+):', line)
+        if match:
+            print(match.group(1))
+            break
+PYEOF
+)
+
+  if [[ -n "$target_tab_index" ]] && [[ "$target_tab_index" =~ ^[0-9]+$ ]]; then
+    debug_log "Found existing tab at index $target_tab_index, selecting it"
+    pw_cli tab-select "$target_tab_index" 2>&1 || true
+    sleep 1
+    # 验证切换是否成功
+    local new_url=$(get_page_url)
+    if [[ "$new_url" != *"$target_session"* ]]; then
+      debug_log "Tab select failed, falling back to new tab"
+      pw_cli tab-new "$target_url" 2>&1 || true
+      sleep 2
+    fi
+  else
+    # 目标标签不存在或解析失败，新开标签
+    debug_log "Target tab not found or parse failed, opening new tab"
+    pw_cli tab-new "$target_url" 2>&1 || true
+    sleep 2
+  fi
+}
+
 # 写入 return.json（统一格式）
 write_return_json() {
   local status="$1"
@@ -137,19 +181,14 @@ cmd_init() {
   local start_ts=$(get_timestamp_ms)
 
   # ==================== 构建完整 init prompt（使用 XML 标签分隔）====================
-  # Layer 1: 身份信息
-  local identity="<identity>
-你的昵称是 $AGENT_ID（模板: $AGENT_TEMPLATE_ID）。
-
-你正在参与一个多智能体框架（ArtifactTrace）的协作任务。
-在这个框架中：
-- @阿排 是内置的主智能体，负责任务规划、工具调用和结果汇总
-- 当阿排需要你的专业能力时，会通过 @你的昵称 调用你
-- 你的回复会被阿排整合到整体任务流程中。
-
-注意：你是 Web 智能体，无法直接访问本地文件系统。
-框架会通过上传文件和提示词同步的方式传递文件给你。
-</identity>"
+  # Layer 1: 身份信息（使用拼接方式确保变量正确替换）
+  local identity=$'<identity>\n你的昵称是 '
+  identity+="$AGENT_ID"
+  identity+=$'（模板: '
+  identity+="$AGENT_TEMPLATE_ID"
+  identity+=$'）。\n\n你正在参与一个多智能体框架（ArtifactTrace）的协作任务。\n在这个框架中：\n- @阿排 是内置的主智能体，负责任务规划、工具调用和结果汇总\n- 当阿排需要你的专业能力时，会通过 @'
+  identity+="$AGENT_ID"
+  identity+=$' 调用你\n- 你的回复会被阿排整合到整体任务流程中。\n\n注意：你是 Web 智能体，无法直接访问本地文件系统。\n框架会通过上传文件和提示词同步的方式传递文件给你。\n</identity>'
 
   # Layer 2: 历史摘要（如有）
   local history_summary=""
@@ -198,10 +237,10 @@ Workspace 根目录: $WORKSPACE_DIR
   local attach_output=$(pw_attach 2>&1)
   debug_log "Attach output: $attach_output"
 
-  # Step 2: 打开 Kimi 新聊天页面
-  debug_log "Opening Kimi new chat page"
-  pw_cli goto "https://www.kimi.com/?chat_enter_method=new_chat" 2>&1 || true
-  sleep 2
+  # Step 2: 新开标签页打开 Kimi 新聊天页面
+  debug_log "Opening new tab for Kimi"
+  pw_cli tab-new "https://www.kimi.com/?chat_enter_method=new_chat" 2>&1 || true
+  sleep 3
 
   # Step 3: 上传文件（如有 injection_plan 中的 full 模式大文件）
   if [[ -f "$INJECTION_PLAN_FILE" ]]; then
@@ -326,9 +365,9 @@ for items in [plan.get("working_items", []), plan.get("manual_items", [])]:
         if item.get("inject_mode") == "full":
             path = item["path"]
             full_path = os.path.join(cwd, path) if not path.startswith("/") else path
+            # 不限制大小，只要是 full 模式就上传
             try:
-                size = os.path.getsize(full_path)
-                if size > 10240:  # > 10KB
+                if os.path.exists(full_path):
                     upload_files.append(full_path)
             except:
                 pass
@@ -358,18 +397,12 @@ cmd_send() {
   local start_ts=$(get_timestamp_ms)
 
   # ==================== 构建 send prompt（使用 XML 标签分隔）====================
-  # Layer 4: 任务上下文
-  local task_context=""
-  if [[ -f "$TASK_FILE" ]]; then
-    task_context="<task_context>\n$(cat "$TASK_FILE")\n</task_context>\n"
-  fi
-
-  # Layer 6: 注入文件（从 injection_plan 加载）
+  # Layer 6: 注入文件（从 injection_plan 加载，只生成描述）
   local injected_files=""
   if [[ -f "$INJECTION_PLAN_FILE" ]]; then
-    local injected_content=$(load_injection_plan_files_inline)
-    if [[ -n "$injected_content" ]]; then
-      injected_files="<injected_files>\n$injected_content\n</injected_files>\n"
+    local files_desc=$(generate_injection_files_description)
+    if [[ -n "$files_desc" ]]; then
+      injected_files="<injected_files>\n$files_desc\n</injected_files>\n"
     fi
   fi
 
@@ -384,7 +417,7 @@ cmd_send() {
   fi
 
   # 构建完整 prompt：按 Layer 顺序拼接，XML 标签自动分隔
-  local full_prompt="$task_context$injected_files$user_request$selected"
+  local full_prompt="$injected_files$user_request$selected"
 
   # 设置环境变量供后续 Python 使用
   export _START_TS=$(get_timestamp_ms)
@@ -394,15 +427,9 @@ cmd_send() {
   # Attach 到 CDP
   pw_attach 2>&1 || true
 
-  # 检查当前页面是否已经是目标对话
-  local current_url=$(get_page_url)
-  local current_session_id=$(extract_session_id "$current_url")
-
-  if [[ "$current_session_id" != "$session_id" ]]; then
-    debug_log "Navigating to target conversation"
-    pw_cli goto "https://www.kimi.com/chat/$session_id" 2>&1 || true
-    sleep 2
-  fi
+  # 导航到目标对话（检测已有标签或新开）
+  local target_url="https://www.kimi.com/chat/$session_id"
+  navigate_to_session "$target_url" "$session_id"
 
   # ==================== 文件上传（从 injection_plan）====================
   if [[ -f "$INJECTION_PLAN_FILE" ]]; then
@@ -541,34 +568,138 @@ PYEOF
 
   debug_log "model_call_started written to trace.jsonl"
 
-  # 等待回复完成：检测 .segment-assistant-actions 和 .icon-button 出现
-  # 更可靠的方式：生成过程中 icon-button 数量为 0，完成后才会出现
-  local max_wait=60
-  local waited=0
+  # ==================== 等待回复完成 ====================
+  # 策略：检测段数增加 + 新段内容稳定
+  # 完成条件：assistant-actions 出现 + 内容稳定 3 秒
+  # 超时保护：总等待时间不超过 180 秒
+  local max_total_wait=180  # 总超时时间（秒）
+  local total_waited=0
 
-  while [[ $waited -lt $max_wait ]]; do
-    # 检测最后 segment 是否有 assistant-actions 和 icon-button
-    local has_actions=$(pw_cli eval "() => {
+  # 记录发送前的 segment 数量
+  local initial_count=$(pw_cli eval "() => {
+    const segments = document.querySelectorAll('.segment-content');
+    return String(segments.length);
+  }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "0")
+  debug_log "Initial segment count: $initial_count"
+
+  # 阶段1：等待新 segment 出现（最长等待 30 秒）
+  local segment_wait=0
+  local max_segment_wait=30
+
+  while [[ $segment_wait -lt $max_segment_wait ]] && [[ $total_waited -lt $max_total_wait ]]; do
+    pw_cli eval "() => { window.scrollTo(0, document.body.scrollHeight); }" 2>&1 || true
+
+    local current_count=$(pw_cli eval "() => {
+      const segments = document.querySelectorAll('.segment-content');
+      return String(segments.length);
+    }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "0")
+
+    if [[ "$current_count" -gt "$initial_count" ]]; then
+      debug_log "New segment appeared: $current_count"
+      break
+    fi
+
+    sleep 2
+    segment_wait=$((segment_wait + 2))
+    total_waited=$((total_waited + 2))
+  done
+
+  # 阶段2：等待内容稳定（完成条件：完成标志出现 + 内容稳定 3 秒）
+  local last_len=0
+  local stable_count=0
+
+  while [[ $total_waited -lt $max_total_wait ]]; do
+    # 滚动到最后 segment
+    pw_cli eval "() => {
+      const segments = document.querySelectorAll('.segment-content');
+      const lastSegment = segments.length > 0 ? segments[segments.length - 1] : null;
+      if (lastSegment) lastSegment.scrollIntoView({ behavior: 'instant', block: 'end' });
+    }" 2>&1 || true
+
+    # 检测回复完成标志（多种方式）
+    # 1. segment-assistant-actions（有引用时出现）
+    # 2. icon-button（复制、编辑等按钮，回复完成后出现）
+    # 3. 内容稳定检测（兜底）
+    local has_completion_flag=$(pw_cli eval "() => {
       const segments = document.querySelectorAll('.segment-content');
       const lastSegment = segments.length > 0 ? segments[segments.length - 1] : null;
       if (!lastSegment) return '0';
-      const hasAssistantActions = lastSegment.querySelector('.segment-assistant-actions') !== null;
+
+      // 方式1: 检测 segment-assistant-actions
+      if (lastSegment.querySelector('.segment-assistant-actions')) return '1';
+
+      // 方式2: 检测 icon-button（回复完成后的操作按钮）
       const iconButtons = lastSegment.querySelectorAll('.icon-button');
-      return iconButtons.length > 0 ? String(iconButtons.length) : '0';
+      if (iconButtons.length > 0) return '1';
+
+      // 方式3: 检测其他完成标志（如 markdown-container 已渲染完整）
+      const markdownContainer = lastSegment.querySelector(':scope > .segment-content-box > .markdown-container');
+      if (markdownContainer && markdownContainer.children.length > 0) {
+        // 检测是否有"复制"等按钮在 markdown 附近
+        const parentBox = markdownContainer.parentElement;
+        if (parentBox && parentBox.querySelectorAll('.icon-button, button').length > 0) return '1';
+      }
+
+      return '0';
     }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "0")
 
-    # 如果 icon-button 数量 > 0，说明回复完成
-    if [[ "$has_actions" -gt 0 ]]; then
-      debug_log "Reply completed: icon-button count = $has_actions"
+    # 检测内容长度
+    local current_len=$(pw_cli eval "() => {
+      const segments = document.querySelectorAll('.segment-content');
+      const lastSegment = segments.length > 0 ? segments[segments.length - 1] : null;
+      if (!lastSegment) return '0';
+      const contentBox = lastSegment.querySelector('.segment-content-box');
+      if (!contentBox) return '0';
+      return String(contentBox.innerText.length);
+    }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "0")
+
+    # 内容稳定计数：长度不变 + 有完成标志（或内容足够长时只依赖稳定）
+    if [[ "$current_len" == "$last_len" ]] && [[ "$current_len" -gt 50 ]]; then
+      if [[ "$has_completion_flag" == "1" ]]; then
+        stable_count=$((stable_count + 1))
+        debug_log "Stable with completion flag: len=$current_len, stable_count=$stable_count"
+      elif [[ "$current_len" -gt 200 ]]; then
+        # 如果内容足够长且稳定，即使没有完成标志也计数（兜底）
+        stable_count=$((stable_count + 1))
+        debug_log "Stable (long content fallback): len=$current_len, stable_count=$stable_count"
+      else
+        stable_count=0
+        last_len="$current_len"
+        debug_log "Stable but no flag and short: len=$current_len, flag=$has_completion_flag"
+      fi
+    else
+      stable_count=0
+      last_len="$current_len"
+      debug_log "Changed: len=$current_len, flag=$has_completion_flag"
+    fi
+
+    # 完成条件：连续 3 秒稳定（有完成标志或长内容兜底）
+    if [[ $stable_count -ge 3 ]]; then
+      debug_log "Reply completed: stable for 3 seconds (len=$current_len, flag=$has_completion_flag)"
       break
     fi
 
     sleep 1
-    waited=$((waited + 1))
+    total_waited=$((total_waited + 1))
   done
+
+  if [[ $total_waited -ge $max_total_wait ]]; then
+    debug_log "Timeout reached ($max_total_wait seconds)"
+  fi
 
   # 等待一下确保完全渲染
   sleep 1
+
+  # ==================== 滚动到最后一条回复 ====================
+  # Kimi 的 innerText 可能只返回视口内可见部分，需要先滚动到底部
+  pw_cli eval "() => {
+    const segments = document.querySelectorAll('.segment-content');
+    const lastSegment = segments.length > 0 ? segments[segments.length - 1] : null;
+    if (lastSegment) {
+      lastSegment.scrollIntoView({ behavior: 'instant', block: 'end' });
+    }
+  }" 2>&1 || true
+  sleep 0.5
 
   # ==================== 提取回复内容（使用 DOM 结构）====================
   # 注意：
@@ -591,6 +722,41 @@ PYEOF
     const text = contentBox.innerText.trim();
     return text;
   }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "")
+
+  # ==================== 提取引用信息 ====================
+  # 检测是否有"引用"按钮，如果有则点击并提取引用链接
+  local references_content=""
+  local has_ref=$(pw_cli eval "() => {
+    const refAction = document.querySelector('.ref-action');
+    return refAction ? 'yes' : 'no';
+  }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "no")
+
+  if [[ "$has_ref" == "yes" ]]; then
+    debug_log "Found reference button, clicking to extract references"
+    # 点击引用按钮展开
+    pw_cli click ".ref-action" 2>&1 || true
+    sleep 2
+
+    # 提取引用链接
+    references_content=$(pw_cli eval "() => {
+      const refPanel = document.querySelector('.ref');
+      if (!refPanel) return '';
+      const links = refPanel.querySelectorAll('a[href]');
+      const refs = [];
+      for (const link of links) {
+        const href = link.href;
+        const title = (link.innerText || link.title || '').trim();
+        if (href && href.startsWith('http') && !href.includes('kimi.com')) {
+          // 清理标题中的换行和多余空白
+          const cleanTitle = title.split('\\n')[0].trim().substring(0, 100);
+          refs.push(cleanTitle + '\\n' + href);
+        }
+      }
+      return refs.join('\\n\\n');
+    }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "")
+
+    debug_log "Extracted references: ${references_content:0:100}..."
+  fi
 
   # 检测特殊状态（如 context 满）
   local special_status=""
@@ -619,11 +785,13 @@ PYEOF
   # 清理内容
   thinking_content=$(echo "$thinking_content" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
   reply_content=$(echo "$reply_content" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+  references_content=$(echo "$references_content" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 
   local end_ts=$(get_timestamp_ms)
   export _END_TS="$end_ts"
   export _REPLY_CONTENT="$reply_content"
   export _THINKING_CONTENT="$thinking_content"
+  export _REFERENCES_CONTENT="$references_content"
   export _SPECIAL_STATUS="$special_status"
 
   # ==================== 更新 Session 状态（contextfull）====================
@@ -650,6 +818,7 @@ trace_file = os.environ.get("RUN_DIR", "") + "/trace.jsonl"
 output_dir = os.environ.get("OUTPUT_DIR", "")
 reply_content = os.environ.get("_REPLY_CONTENT", "")
 thinking_content = os.environ.get("_THINKING_CONTENT", "")
+references_content = os.environ.get("_REFERENCES_CONTENT", "")
 special_status = os.environ.get("_SPECIAL_STATUS", "")
 start_ts = int(os.environ.get("_START_TS", "0"))
 end_ts = int(os.environ.get("_END_TS", "0"))
@@ -672,6 +841,14 @@ outputs.append({
     "size": len(reply_content),
     "content": reply_content
 })
+if references_content:
+    outputs.append({
+        "data_type": "references",
+        "data_id": model_call_id + "_references",
+        "ref_type": "context_pass",
+        "size": len(references_content),
+        "content": references_content
+    })
 
 # 状态判断
 status = "success"
@@ -689,12 +866,11 @@ completed_event = {
     "tail": {
         "inputs": [],
         "algorithm": {"algo_type": "external_call", "algo_id": "kimi_chat"},
-        "configuration": {"session_id": session_id, "has_thinking": bool(thinking_content), "special_status": special_status}
+        "configuration": {"session_id": session_id, "has_thinking": bool(thinking_content), "has_references": bool(references_content), "special_status": special_status}
     },
     "head": {
         "outputs": outputs,
         "status": status,
-        "status": "success",
         "duration_ms": duration
     }
 }
@@ -717,10 +893,13 @@ return_data = {
     "duration_ms": duration,
     "modelCallId": model_call_id,
     "hasThinking": bool(thinking_content),
+    "hasReferences": bool(references_content),
     "specialStatus": special_status
 }
 if thinking_content:
     return_data["thinkingContent"] = thinking_content
+if references_content:
+    return_data["referencesContent"] = references_content
 if reply_content:
     return_data["replyContent"] = reply_content
 with open(output_dir + "/return.json", "w") as f:
@@ -732,7 +911,7 @@ else:
     print("[INFO] Task completed")
 PYEOF
 
-  unset _START_TS _END_TS _SESSION_ID _PROMPT _REPLY_CONTENT _THINKING_CONTENT _SPECIAL_STATUS
+  unset _START_TS _END_TS _SESSION_ID _PROMPT _REPLY_CONTENT _THINKING_CONTENT _REFERENCES_CONTENT _SPECIAL_STATUS
 }
 
 cmd_update_context() {
@@ -782,11 +961,11 @@ cmd_update_context() {
     prompt_parts+=("<task_context>\n$(cat "$task_file")\n</task_context>")
   fi
 
-  # Layer 6: 注入文件（如有）
+  # Layer 6: 注入文件（如有，只生成描述）
   if [[ -f "$INJECTION_PLAN_FILE" ]]; then
-    local injected_content=$(load_injection_plan_files_inline)
-    if [[ -n "$injected_content" ]]; then
-      prompt_parts+=("<injected_files>\n$injected_content\n</injected_files>")
+    local files_desc=$(generate_injection_files_description)
+    if [[ -n "$files_desc" ]]; then
+      prompt_parts+=("<injected_files>\n$files_desc\n</injected_files>")
     fi
   fi
 
@@ -801,15 +980,9 @@ cmd_update_context() {
   # Attach 到 CDP
   pw_attach 2>&1 || true
 
-  # 检查当前页面是否已经是目标对话
-  local current_url=$(get_page_url)
-  local current_session_id=$(extract_session_id "$current_url")
-
-  if [[ "$current_session_id" != "$session_id" ]]; then
-    debug_log "Navigating to target conversation"
-    pw_cli goto "https://www.kimi.com/chat/$session_id" 2>&1 || true
-    sleep 2
-  fi
+  # 导航到目标对话（检测已有标签或新开）
+  local target_url="https://www.kimi.com/chat/$session_id"
+  navigate_to_session "$target_url" "$session_id"
 
   # 输入消息并发送
   pw_cli fill "getByRole('textbox')" "$full_prompt" --submit 2>&1 || true
@@ -841,6 +1014,16 @@ cmd_update_context() {
   done
 
   sleep 1
+
+  # 滚动到最后一条回复
+  pw_cli eval "() => {
+    const segments = document.querySelectorAll('.segment-content');
+    const lastSegment = segments.length > 0 ? segments[segments.length - 1] : null;
+    if (lastSegment) {
+      lastSegment.scrollIntoView({ behavior: 'instant', block: 'end' });
+    }
+  }" 2>&1 || true
+  sleep 0.5
 
   # 提取思维链内容（先尝试展开最后一条回复的思维链折叠）
   pw_cli click ".expand-btn >> nth=0" 2>&1 || true

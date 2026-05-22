@@ -29,7 +29,7 @@ pub use external_loop::{
     // 类型定义
     OutputCallback, TraceEventCallback, RunnerResult, InputFiles,
     // 队列管理
-    ExternalAgentQueue, RunningSession, QueuedRequest, ExecuteResult, QueuedRequestInfo,
+    ExternalAgentQueue, RunningSession, QueuedRequest, QueuedRequestInfo,
     get_external_agent_queue,
     QueueNextCallback,
 };

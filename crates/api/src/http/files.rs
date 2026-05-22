@@ -370,6 +370,87 @@ pub async fn head_file(path: web::Path<(String, String)>) -> impl Responder {
     }
 }
 
+/// 移动/重命名文件 POST /api/files/{task_id}/move
+/// Body: { source: "path/to/source", dest: "path/to/dest" }
+pub async fn move_file(
+    path: web::Path<String>,
+    body: web::Json<MoveFileRequest>,
+) -> impl Responder {
+    let task_id = path.into_inner();
+    let workspace_root = get_workspace_root();
+    let task_dir = workspace_root.join("tasks").join(&task_id);
+
+    // 检查 task 是否存在
+    if !task_dir.exists() || !task_dir.is_dir() {
+        return HttpResponse::NotFound().json(serde_json::json!({
+            "error": "TASK_NOT_FOUND",
+            "message": format!("Task {} not found", task_id)
+        }));
+    }
+
+    // 安全检查：防止路径遍历
+    if body.source.contains("..") || body.source.starts_with('/')
+        || body.dest.contains("..") || body.dest.starts_with('/') {
+        return HttpResponse::BadRequest().json(serde_json::json!({
+            "error": "INVALID_PATH",
+            "message": "Path traversal not allowed"
+        }));
+    }
+
+    let source_path = task_dir.join(&body.source);
+    let dest_path = task_dir.join(&body.dest);
+
+    // 检查源路径是否存在
+    if !source_path.exists() {
+        return HttpResponse::NotFound().json(serde_json::json!({
+            "error": "SOURCE_NOT_FOUND",
+            "message": format!("Source {} not found", body.source)
+        }));
+    }
+
+    // 检查目标路径是否已存在
+    if dest_path.exists() {
+        return HttpResponse::Conflict().json(serde_json::json!({
+            "error": "DEST_EXISTS",
+            "message": format!("Destination {} already exists", body.dest)
+        }));
+    }
+
+    // 确保目标目录存在
+    if let Some(parent) = dest_path.parent() {
+        if !parent.exists() {
+            if let Err(e) = std::fs::create_dir_all(parent) {
+                return HttpResponse::InternalServerError().json(serde_json::json!({
+                    "error": "CREATE_DIR_ERROR",
+                    "message": format!("Failed to create destination directory: {}", e)
+                }));
+            }
+        }
+    }
+
+    // 执行移动
+    match std::fs::rename(&source_path, &dest_path) {
+        Ok(_) => HttpResponse::Ok().json(serde_json::json!({
+            "success": true,
+            "source": body.source,
+            "dest": body.dest
+        })),
+        Err(e) => HttpResponse::InternalServerError().json(serde_json::json!({
+            "error": "MOVE_ERROR",
+            "message": format!("Failed to move: {}", e)
+        })),
+    }
+}
+
+/// 移动文件请求参数
+#[derive(serde::Deserialize)]
+pub struct MoveFileRequest {
+    /// 源路径（相对于 task 目录）
+    pub source: String,
+    /// 目标路径（相对于 task 目录）
+    pub dest: String,
+}
+
 /// 根据文件扩展名猜测 Content-Type
 fn guess_content_type(path: &PathBuf) -> &'static str {
     match path.extension().and_then(|e| e.to_str()) {

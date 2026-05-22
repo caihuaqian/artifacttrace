@@ -3,12 +3,12 @@
 //! Combined multi-tab file editor with TabBar, EditorArea, Preview, StatusBar
 //! Version history: unified panel for viewing and comparing versions
 
-import { useState, useCallback } from 'react';
+import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Spin, message, Modal } from 'antd';
 import { EditOutlined, EyeOutlined, SaveOutlined, ExclamationCircleOutlined, HistoryOutlined, BranchesOutlined, ExportOutlined } from '@ant-design/icons';
 import { useEditorStore, FileType } from '../../store/editor';
-import { TabBar, EditorArea, MarkdownPreview, EditorStatusBar, EmptyState } from './index';
+import { TabBar, EditorArea, MarkdownPreview, HtmlPreview, EditorStatusBar, EmptyState } from './index';
 import { TerminalTab } from '../TerminalTab';
 import { fileRead, fileWrite } from '../../services/api';
 import './MultiTabEditor.css';
@@ -50,13 +50,14 @@ export default function MultiTabEditor({
     getActiveTab,
     convertVersionTabToNormal,
     openVersionHistoryTab,
+    setPreviewMode,
   } = useEditorStore();
-
-  //! Preview mode for markdown files
-  const [previewMode, setPreviewMode] = useState<'edit' | 'preview' | 'split'>('edit');
 
   //! Get active tab
   const activeTab = getActiveTab();
+
+  //! Preview mode is now per-tab, get from active tab
+  const previewMode = activeTab?.previewMode || 'edit';
 
   //! Handle tab close - notify parent to sync selectedFilePath
   const handleTabClose = useCallback((closedFileId: string) => {
@@ -157,15 +158,12 @@ export default function MultiTabEditor({
 
   //! Note: Ctrl+S / Cmd+S save shortcut is handled by Monaco editor's addCommand in EditorArea.tsx
 
-  //! Toggle preview mode for markdown files
+  //! Toggle preview mode for markdown/html files
   const togglePreviewMode = () => {
-    if (previewMode === 'edit') {
-      setPreviewMode('preview');
-    } else if (previewMode === 'preview') {
-      setPreviewMode('edit');
-    } else {
-      setPreviewMode('split');
-    }
+    if (!activeTabId || !activeTab) return;
+
+    const newMode = previewMode === 'edit' ? 'preview' : previewMode === 'preview' ? 'edit' : 'split';
+    setPreviewMode(activeTabId, newMode);
   };
 
   //! Empty state
@@ -228,8 +226,8 @@ export default function MultiTabEditor({
               </Button>
             )}
 
-            {/* Markdown preview toggle - hidden for version history tab */}
-            {activeTab.fileType === FileType.Markdown && !activeTab.isVersionHistoryTab && (
+            {/* Markdown/HTML preview toggle - hidden for version history tab */}
+            {(activeTab.fileType === FileType.Markdown || activeTab.fileType === FileType.Html) && !activeTab.isVersionHistoryTab && (
               <Button
                 size="small"
                 icon={previewMode === 'preview' ? <EditOutlined /> : <EyeOutlined />}
@@ -325,6 +323,8 @@ export default function MultiTabEditor({
         {!activeTab?.isTerminalTab && (
           previewMode === 'preview' && activeTab?.fileType === FileType.Markdown ? (
             <MarkdownPreview content={displayContent} />
+          ) : previewMode === 'preview' && activeTab?.fileType === FileType.Html ? (
+            <HtmlPreview content={displayContent} />
           ) : previewMode === 'split' && activeTab?.fileType === FileType.Markdown ? (
             <div className="split-view">
               <div className="split-editor">

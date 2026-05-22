@@ -108,6 +108,61 @@ export function createVersionActions(set: any, get: any) {
       });
     },
 
+    //! Open a file diff tab (compare two different files)
+    openFileDiffTab: (originalPath: string, originalName: string, modifiedPath: string, modifiedName: string, fileType: FileType, originalContent: string, modifiedContent: string) => {
+      const { tabs, contents, originals } = get();
+
+      const diffFileId = `file-diff:${originalPath}:${modifiedPath}`;
+      const displayName = `${originalName} ↔ ${modifiedName}`;
+
+      const existingTab = tabs.find((t: Tab) => t.fileId === diffFileId);
+      if (existingTab) {
+        set({
+          activeTabId: diffFileId,
+          tabs: tabs.map((t: Tab) => ({
+            ...t,
+            isActive: t.fileId === diffFileId,
+          })),
+        });
+        return;
+      }
+
+      const newTab: Tab = {
+        fileId: diffFileId,
+        fileName: displayName,
+        filePath: modifiedPath, // Use modified file as primary path
+        fileType,
+        isUnsaved: false,
+        isActive: true,
+        isExternallyModified: false,
+        loadedAt: Date.now(),
+        isDiffTab: true,
+        diffInfo: {
+          originalRunId: originalPath, // Use path as runId for file diff
+          modifiedRunId: modifiedPath,
+          originalLabel: originalName,
+          modifiedLabel: modifiedName,
+          originalBlobId: originalPath,
+          modifiedBlobId: modifiedPath,
+        },
+      };
+
+      const newTabs = [...tabs.map((t: Tab) => ({ ...t, isActive: false })), newTab];
+
+      const newContents = {
+        ...contents,
+        [diffFileId + ':original']: originalContent,
+        [diffFileId + ':modified']: modifiedContent,
+      };
+
+      set({
+        tabs: newTabs,
+        activeTabId: diffFileId,
+        contents: newContents,
+        originals: { ...originals, [diffFileId]: '' },
+      });
+    },
+
     //! Open a version history tab
     openVersionHistoryTab: (filePath: string, fileName: string, fileType: FileType) => {
       const { tabs, contents, originals } = get();

@@ -3,6 +3,7 @@
   "name": "阿排",
   "description": "协调者，能编排任务。",
   "avatar": "💎",
+  "default_model": "dashscope/gpt-5.4",
   "tool_permissions": {
     "mode": "whitelist",
     "allowed": [

@@ -2,6 +2,11 @@
 //!
 //! 排队 key：SESSION_ID（从 session.yaml 的 custom_env_vars 中获取）
 //!
+//! 与 RunRegistry 行为一致：
+//! - enqueue_only(): 直接入队，不判断 busy/idle
+//! - dequeue_if_idle(): scheduler worker 后台取出执行
+//! - 使用 Notify 唤醒 scheduler
+//!
 //! 五种操作共享同一个队列：
 //! - init（优先执行，不入队）
 //! - send
@@ -15,7 +20,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::RwLock;
+use tokio::sync::{RwLock, Notify};
 
 use crate::error::ExecutorError;
 
@@ -35,6 +40,8 @@ pub struct ExternalAgentQueue {
     running: RwLock<HashMap<String, RunningSession>>,
     /// 队列: SESSION_ID -> VecDeque<QueuedRequest>
     queues: RwLock<HashMap<String, VecDeque<QueuedRequest>>>,
+    /// 唤醒 scheduler 的 Notify（使用 Arc 包装以便共享）
+    wakeup: Arc<Notify>,
 }
 
 /// 正在运行的 Session 信息
@@ -54,6 +61,14 @@ pub struct RunningSession {
     pub started_at: Instant,
     /// 取消标志
     pub cancel_flag: Arc<AtomicBool>,
+    /// 调用者 agent ID（用于 return run）
+    pub parent_agent_id: Option<String>,
+    /// 调用者 run ID（用于 return run）
+    pub parent_run_id: Option<String>,
+    /// 调度深度（用于 return run）
+    pub depth: u32,
+    /// 根 run ID（用于继承）
+    pub root_run_id: Option<String>,
 }
 
 /// 队列中的请求
@@ -75,6 +90,14 @@ pub struct QueuedRequest {
     pub cancel_flag: Arc<AtomicBool>,
     /// 原始请求参数（序列化，用于触发下一个请求）
     pub params: serde_json::Value,
+    /// 调用者 agent ID（用于 return run）
+    pub parent_agent_id: Option<String>,
+    /// 调用者 run ID（用于 return run 的 parent_run_id）
+    pub parent_run_id: Option<String>,
+    /// 调度深度（用于 return run 的 depth）
+    pub depth: u32,
+    /// 根 run ID（用于继承）
+    pub root_run_id: Option<String>,
 }
 
 /// 队列请求信息（用于 API 返回）
@@ -90,32 +113,20 @@ pub struct QueuedRequestInfo {
     pub prompt_summary: Option<String>,
 }
 
-/// 执行结果
-#[derive(Debug, Clone)]
-pub enum ExecuteResult {
-    /// 立即执行（标记为 running）
-    Started {
-        /// Run ID
-        run_id: String,
-        /// 取消标志
-        cancel_flag: Arc<AtomicBool>,
-    },
-    /// 排队等待
-    Queued {
-        /// Queue ID
-        queue_id: String,
-        /// 取消标志（可用于取消队列中的请求）
-        cancel_flag: Arc<AtomicBool>,
-    },
-}
-
 impl ExternalAgentQueue {
     /// 创建新的队列
     pub fn new() -> Self {
         Self {
             running: RwLock::new(HashMap::new()),
             queues: RwLock::new(HashMap::new()),
+            wakeup: Arc::new(Notify::new()),
         }
+    }
+
+    /// 获取 Notify（用于 scheduler 监听）
+    /// 返回 Arc<Notify> 以便在多个 scheduler 间共享
+    pub fn get_notify(&self) -> Arc<Notify> {
+        self.wakeup.clone()
     }
 
     /// 检查 Session 是否正在运行
@@ -136,87 +147,136 @@ impl ExternalAgentQueue {
         running.get(session_id).cloned()
     }
 
-    /// 尝试执行或入队
+    /// 直接入队（与 RunRegistry.enqueue_only 行为一致）
     ///
-    /// 如果 Session 空闲，返回 Started 并标记为 running
-    /// 如果 Session 正在运行，返回 Queued 并入队等待
-    pub async fn try_start_or_enqueue(
+    /// 不判断 busy/idle，直接入队，由 scheduler worker 后台处理
+    pub async fn enqueue_only(
         &self,
         session_id: &str,
-        run_id: &str,
         agent_id: &str,
         task_id: &str,
         command: &str,
         params: serde_json::Value,
-    ) -> ExecuteResult {
-        // 检查是否正在运行
+        parent_agent_id: Option<&str>,
+        parent_run_id: Option<&str>,
+        depth: u32,
+        root_run_id: Option<&str>,
+    ) -> String {
+        let queue_id = format!("queue_{}", chrono::Utc::now().timestamp_millis());
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+
+        let request = QueuedRequest {
+            request_id: queue_id.clone(),
+            session_id: session_id.to_string(),
+            agent_id: agent_id.to_string(),
+            task_id: task_id.to_string(),
+            command: command.to_string(),
+            enqueued_at: Instant::now(),
+            cancel_flag,
+            params,
+            parent_agent_id: parent_agent_id.map(|s| s.to_string()),
+            parent_run_id: parent_run_id.map(|s| s.to_string()),
+            depth,
+            root_run_id: root_run_id.map(|s| s.to_string()),
+        };
+
+        {
+            let mut queues = self.queues.write().await;
+            queues
+                .entry(session_id.to_string())
+                .or_insert_with(VecDeque::new)
+                .push_back(request);
+        }
+
+        tracing::info!(
+            "ExternalAgentQueue: enqueued request {} for session {}, command {}, depth={}",
+            queue_id, session_id, command, depth
+        );
+
+        // 唤醒 scheduler
+        self.wakeup.notify_one();
+
+        queue_id
+    }
+
+    /// 尝试从队列取出请求（仅当 session 空闲时）
+    ///
+    /// 与 RunRegistry.try_dequeue_if_idle 行为一致
+    pub async fn dequeue_if_idle(&self, session_id: &str) -> Option<QueuedRequest> {
         if self.is_running(session_id).await {
-            // 入队等待
-            let queue_id = format!("queue_{}", chrono::Utc::now().timestamp_millis());
-            let cancel_flag = Arc::new(AtomicBool::new(false));
+            return None;
+        }
+        self.dequeue(session_id).await
+    }
 
-            let request = QueuedRequest {
-                request_id: queue_id.clone(),
-                session_id: session_id.to_string(),
-                agent_id: agent_id.to_string(),
-                task_id: task_id.to_string(),
-                command: command.to_string(),
-                enqueued_at: Instant::now(),
-                cancel_flag: cancel_flag.clone(),
-                params,
-            };
+    /// 从队列中取出下一个请求（不判断 idle）
+    pub async fn dequeue(&self, session_id: &str) -> Option<QueuedRequest> {
+        let mut queues = self.queues.write().await;
 
-            {
-                let mut queues = self.queues.write().await;
-                queues
-                    .entry(session_id.to_string())
-                    .or_insert_with(VecDeque::new)
-                    .push_back(request);
-            }
-
-            tracing::info!(
-                "ExternalAgentQueue: session {} busy, queued request {} for command {}",
-                session_id, queue_id, command
-            );
-
-            ExecuteResult::Queued {
-                queue_id,
-                cancel_flag,
-            }
-        } else {
-            // 立即执行，标记为 running
-            let cancel_flag = Arc::new(AtomicBool::new(false));
-
-            let session = RunningSession {
-                session_id: session_id.to_string(),
-                run_id: run_id.to_string(),
-                agent_id: agent_id.to_string(),
-                task_id: task_id.to_string(),
-                command: command.to_string(),
-                started_at: Instant::now(),
-                cancel_flag: cancel_flag.clone(),
-            };
-
-            {
-                let mut running = self.running.write().await;
-                running.insert(session_id.to_string(), session);
-            }
-
-            tracing::info!(
-                "ExternalAgentQueue: session {} idle, started run {} for command {}",
-                session_id, run_id, command
-            );
-
-            ExecuteResult::Started {
-                run_id: run_id.to_string(),
-                cancel_flag,
+        if let Some(queue) = queues.get_mut(session_id) {
+            // 找到第一个未被取消的请求
+            while let Some(req) = queue.pop_front() {
+                if !req.cancel_flag.load(Ordering::SeqCst) {
+                    tracing::info!(
+                        "ExternalAgentQueue: dequeued request {} for session {}",
+                        req.request_id, session_id
+                    );
+                    return Some(req);
+                } else {
+                    tracing::info!(
+                        "ExternalAgentQueue: skipping cancelled request {} for session {}",
+                        req.request_id, session_id
+                    );
+                }
             }
         }
+
+        // 如果队列已空，清理 entry
+        if let Some(queue) = queues.get(session_id) {
+            if queue.is_empty() {
+                queues.remove(session_id);
+            }
+        }
+
+        None
+    }
+
+    /// 标记 Session 开始执行
+    ///
+    /// 由 scheduler worker 调用，在执行前标记
+    pub async fn mark_started(&self, request: &QueuedRequest, run_id: &str) -> Arc<AtomicBool> {
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+
+        let session = RunningSession {
+            session_id: request.session_id.clone(),
+            run_id: run_id.to_string(),
+            agent_id: request.agent_id.clone(),
+            task_id: request.task_id.clone(),
+            command: request.command.clone(),
+            started_at: Instant::now(),
+            cancel_flag: cancel_flag.clone(),
+            parent_agent_id: request.parent_agent_id.clone(),
+            parent_run_id: request.parent_run_id.clone(),
+            depth: request.depth,
+            root_run_id: request.root_run_id.clone(),
+        };
+
+        {
+            let mut running = self.running.write().await;
+            running.insert(request.session_id.clone(), session);
+        }
+
+        tracing::info!(
+            "ExternalAgentQueue: session {} started run {} for command {}",
+            request.session_id, run_id, request.command
+        );
+
+        cancel_flag
     }
 
     /// 标记 Session 执行完成
     ///
-    /// 从 running 中移除，并返回队列中的下一个请求（如果有）
+    /// 从 running 中移除，并唤醒 scheduler 检查下一个请求
     pub async fn mark_completed(&self, session_id: &str) -> Option<QueuedRequest> {
         // 从 running 中移除
         {
@@ -225,49 +285,20 @@ impl ExternalAgentQueue {
         }
 
         tracing::info!(
-            "ExternalAgentQueue: session {} completed, checking queue",
+            "ExternalAgentQueue: session {} completed, waking up scheduler",
             session_id
         );
 
-        // 从队列中取出下一个请求
-        let next_request = {
-            let mut queues = self.queues.write().await;
-            if let Some(queue) = queues.get_mut(session_id) {
-                // 找到第一个未被取消的请求
-                while let Some(req) = queue.pop_front() {
-                    if !req.cancel_flag.load(Ordering::SeqCst) {
-                        tracing::info!(
-                            "ExternalAgentQueue: dequeued request {} for session {}",
-                            req.request_id, session_id
-                        );
-                        return Some(req);
-                    } else {
-                        tracing::info!(
-                            "ExternalAgentQueue: skipping cancelled request {} for session {}",
-                            req.request_id, session_id
-                        );
-                    }
-                }
-            }
-            None
-        };
+        // 唤醒 scheduler 检查队列
+        self.wakeup.notify_one();
 
-        // 如果队列已空，清理 entry
-        {
-            let mut queues = self.queues.write().await;
-            if let Some(queue) = queues.get(session_id) {
-                if queue.is_empty() {
-                    queues.remove(session_id);
-                }
-            }
-        }
-
-        next_request
+        // 不再自动返回下一个请求，由 scheduler 处理
+        None
     }
 
     /// 取消队列中的请求
     ///
-    /// 设置请求的 cancel_flag，在 mark_completed 时会被跳过
+    /// 设置请求的 cancel_flag，在 dequeue 时会被跳过
     pub async fn cancel_queued_request(&self, request_id: &str) -> bool {
         let queues = self.queues.read().await;
 
@@ -294,8 +325,7 @@ impl ExternalAgentQueue {
     /// 取消正在运行的 Session
     ///
     /// 设置 running session 的 cancel_flag，并从 running 中移除
-    /// 返回队列中的下一个请求
-    pub async fn cancel_running(&self, session_id: &str) -> Option<QueuedRequest> {
+    pub async fn cancel_running(&self, session_id: &str) {
         // 设置 cancel_flag
         {
             let running = self.running.read().await;
@@ -314,8 +344,8 @@ impl ExternalAgentQueue {
             running.remove(session_id);
         }
 
-        // 返回队列中的下一个请求
-        self.mark_completed(session_id).await
+        // 唤醒 scheduler
+        self.wakeup.notify_one();
     }
 
     /// 获取所有正在运行的 Session 列表（用于监控）
@@ -351,8 +381,8 @@ impl ExternalAgentQueue {
                 running.remove(&session_id);
             }
 
-            // 触发下一个队列请求
-            self.mark_completed(&session_id).await;
+            // 唤醒 scheduler
+            self.wakeup.notify_one();
             return true;
         }
         tracing::warn!("ExternalAgentQueue: run {} not found in running sessions", run_id);
@@ -374,8 +404,10 @@ impl ExternalAgentQueue {
                     r.params.get("prompt")
                         .and_then(|p| p.as_str())
                         .map(|s| {
-                            if s.len() > 30 {
-                                format!("{}...", &s[..30])
+                            // 使用字符安全的截取方法
+                            if s.chars().count() > 30 {
+                                let truncated: String = s.chars().take(30).collect();
+                                format!("{}...", truncated)
                             } else {
                                 s.to_string()
                             }
@@ -391,6 +423,74 @@ impl ExternalAgentQueue {
                 }
             }).collect())
             .unwrap_or_default()
+    }
+
+    /// 获取所有 session 的队列（用于 scheduler 遍历）
+    pub async fn get_all_session_queues(&self) -> Vec<String> {
+        let queues = self.queues.read().await;
+        queues.keys().cloned().collect()
+    }
+
+    /// 取出任意一个可执行的队列项（原子操作）
+    ///
+    /// 与 RunRegistry.dequeue_and_pre_register 行为一致
+    /// 返回: (QueuedRequest, run_id, cancel_flag)
+    pub async fn dequeue_and_pre_register(&self) -> Option<(QueuedRequest, String, Arc<AtomicBool>)> {
+        let mut queues = self.queues.write().await;
+        let mut running = self.running.write().await;
+
+        // 找到第一个 idle 且有队列的 session
+        for (session_id, queue) in queues.iter_mut() {
+            // 检查是否正在运行
+            if running.contains_key(session_id) {
+                continue;
+            }
+
+            // 找到第一个未被取消的请求
+            while let Some(req) = queue.pop_front() {
+                if !req.cancel_flag.load(Ordering::SeqCst) {
+                    // 生成 run_id
+                    let run_id = format!("run_{}_{}",
+                        chrono::Utc::now().format("%Y%m%d_%H%M%S"),
+                        format!("{:04x}", rand::random::<u16>())
+                    );
+
+                    // 标记为 running
+                    let cancel_flag = Arc::new(AtomicBool::new(false));
+                    let session = RunningSession {
+                        session_id: req.session_id.clone(),
+                        run_id: run_id.clone(),
+                        agent_id: req.agent_id.clone(),
+                        task_id: req.task_id.clone(),
+                        command: req.command.clone(),
+                        started_at: Instant::now(),
+                        cancel_flag: cancel_flag.clone(),
+                        parent_agent_id: req.parent_agent_id.clone(),
+                        parent_run_id: req.parent_run_id.clone(),
+                        depth: req.depth,
+                        root_run_id: req.root_run_id.clone(),
+                    };
+                    running.insert(session_id.clone(), session);
+
+                    tracing::info!(
+                        "ExternalAgentQueue: atomically dequeued and started request {} for session {}, run_id={}",
+                        req.request_id, session_id, run_id
+                    );
+
+                    return Some((req, run_id, cancel_flag));
+                } else {
+                    tracing::info!(
+                        "ExternalAgentQueue: skipping cancelled request {}",
+                        req.request_id
+                    );
+                }
+            }
+        }
+
+        // 清理空队列
+        queues.retain(|_, q| !q.is_empty());
+
+        None
     }
 
     /// 清空某个 Session 的队列

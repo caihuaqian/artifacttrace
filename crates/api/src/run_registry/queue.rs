@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use super::{EnqueueResult, QueuedRunRequest, RunRegistry, RunningRun};
+use super::{QueuedRunRequest, RunRegistry, RunningRun};
 use crate::ws::methods::run::utils;
 use artifacttrace_core::TraceEvent;
 

@@ -94,6 +94,7 @@ pub fn create_app(frontend_path: Option<PathBuf>) -> App<impl actix_web::dev::Se
         .route("/api/files/{task_id}/{path:.*}", web::put().to(crate::http::write_file))
         .route("/api/files/{task_id}/{path:.*}", web::delete().to(crate::http::delete_file))
         .route("/api/files/{task_id}/{path:.*}", web::head().to(crate::http::head_file))
+        .route("/api/files/{task_id}/move", web::post().to(crate::http::move_file))
         // Models API - 代理获取 LLM 模型列表
         .route("/api/models/fetch", web::post().to(crate::http::fetch_models))
         // Docs API - 用户手册

@@ -899,24 +899,29 @@ export function handleRealtimeTraceEvent(
         );
 
         if (textOutput?.content) {
-          // Check if there's already an external output message
-          const modelCallId = event.model_call_id || '';
-          const outputId = `external-output-${event.run_id}-${modelCallId}`;
-          const existingIdx = messages.findIndex(m => m.id === outputId);
-
-          if (existingIdx >= 0) {
-            // Update existing output message with final content
-            const updated = [...messages];
-            updated[existingIdx] = {
-              ...updated[existingIdx],
-              content: textOutput.content,  // Replace with final content
-            };
-            return updated;
-          }
-
-          // Find placeholder to update
+          // Find placeholder for this run
           const placeholderId = `stream-${event.run_id}`;
           const placeholderIdx = messages.findIndex(m => m.id === placeholderId);
+
+          // Also find any existing external output message for this run (regardless of call_id)
+          // This handles ID mismatch between external_call_output_chunk (ext_xxx) and model_call_completed
+          const externalOutputIdx = messages.findIndex(m =>
+            m.id.startsWith(`external-output-${event.run_id}-`) && m.isExternalOutput
+          );
+
+          if (externalOutputIdx >= 0) {
+            // Replace existing external output message with final content
+            // (ID mismatch case: ext_xxx chunks vs different model_call_id)
+            const updated = [...messages];
+            updated[externalOutputIdx] = {
+              ...updated[externalOutputIdx],
+              content: textOutput.content,  // Replace accumulated chunks with final content
+              isExternalOutput: true,  // Keep flag
+              isExternalError: false,  // Clear error flag on success
+            };
+            console.log('[handleRealtimeTraceEvent] model_call_completed: replaced external output');
+            return updated;
+          }
 
           if (placeholderIdx >= 0) {
             // Replace placeholder content with actual output
@@ -925,6 +930,7 @@ export function handleRealtimeTraceEvent(
               ...updated[placeholderIdx],
               content: textOutput.content,
             };
+            console.log('[handleRealtimeTraceEvent] model_call_completed: replaced placeholder');
             return updated;
           }
 
@@ -939,6 +945,7 @@ export function handleRealtimeTraceEvent(
             agentName: agentInfo?.name || event.agent_id,
             agentAvatar: agentInfo?.avatar,
           };
+          console.log('[handleRealtimeTraceEvent] model_call_completed: created new assistant message');
           return [...messages, assistantMessage];
         }
       }

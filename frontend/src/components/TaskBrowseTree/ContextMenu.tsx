@@ -2,8 +2,8 @@
 
 import { useEditorStore } from '../../store/editorStore';
 import { useInjectionPlanStore } from '../../store/injectionPlanStore';
-import { fileDelete, fileWrite, artifactsMark, artifactsUnmark } from '../../services/api';
-import { FolderIcon, FileIcon, Trash2, Star, Copy, Plus } from '../Icons';
+import { fileDelete, fileWrite, artifactsMark, artifactsUnmark, fileRead, fileMove } from '../../services/api';
+import { FolderIcon, FileIcon, Trash2, Star, Copy, Plus, ArrowRightLeft, Edit3 } from '../Icons';
 import type { TreeNode } from './types';
 import { message } from 'antd';
 
@@ -28,10 +28,14 @@ export function TreeNodeContextMenu({
   isArtifact,
   t,
 }: ContextMenuProps) {
-  const { openFile } = useEditorStore();
+  const { openFile, openFileDiffTab, getActiveTab, contents } = useEditorStore();
   const injectionPlan = useInjectionPlanStore((state) => state.plan);
   const addManualFile = useInjectionPlanStore((state) => state.addManualFile);
   const isFolder = node.type === 'folder';
+
+  //! Get current active tab (file A)
+  const activeTab = getActiveTab();
+  const canCompareWithCurrent = !isFolder && activeTab && activeTab.filePath && activeTab.filePath !== node.path;
 
   const handleDelete = async () => {
     if (!taskId) return;
@@ -46,6 +50,26 @@ export function TreeNodeContextMenu({
     } catch (e) {
       console.error('Failed to delete:', e);
       alert(t('editor.deleteFailed'));
+    }
+  };
+
+  // 重命名（同目录下的移动）
+  const handleRename = async () => {
+    const newName = prompt(t('editor.newNamePrompt'), node.name);
+    if (!newName?.trim() || newName.trim() === node.name) {
+      onClose();
+      return;
+    }
+    const parts = node.path.split('/');
+    parts.pop();
+    const newPath = parts.length > 0 ? `${parts.join('/')}/${newName.trim()}` : newName.trim();
+    try {
+      await fileMove(taskId, node.path, newPath);
+      message.success(t('editor.renameSuccess'));
+      onClose();
+    } catch (e) {
+      console.error('Failed to rename:', e);
+      alert(t('editor.renameFailed'));
     }
   };
 
@@ -132,6 +156,35 @@ export function TreeNodeContextMenu({
     message.success(t('editor.copied'));
   };
 
+  //! Handle compare with current file
+  const handleCompareWithCurrent = async () => {
+    if (!taskId || !activeTab || !activeTab.filePath) return;
+
+    try {
+      //! Get content of current file (file A)
+      const currentContent = contents[activeTab.fileId] || await fileRead(taskId, activeTab.filePath);
+
+      //! Get content of clicked file (file B)
+      const clickedContent = await fileRead(taskId, node.path);
+
+      //! Open diff tab
+      openFileDiffTab(
+        activeTab.filePath,
+        activeTab.fileName,
+        node.path,
+        node.name,
+        activeTab.fileType,
+        currentContent,
+        clickedContent
+      );
+
+      onClose();
+    } catch (e) {
+      console.error('Failed to compare files:', e);
+      message.error('读取文件失败');
+    }
+  };
+
   return (
     <div
       className="context-menu"
@@ -216,6 +269,28 @@ export function TreeNodeContextMenu({
           {isArtifact ? t('editor.unmarkArtifact') : t('editor.markAsArtifact')}
         </button>
       )}
+      {/* 与当前文件对比 */}
+      {canCompareWithCurrent && (
+        <button
+          onClick={handleCompareWithCurrent}
+          style={{
+            width: '100%',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 'var(--space-2)',
+            padding: 'var(--space-2) var(--space-3)',
+            border: 'none',
+            background: 'transparent',
+            cursor: 'pointer',
+            borderRadius: 'var(--radius-sm)',
+            fontSize: 'var(--text-footnote)',
+            color: 'var(--system-blue)',
+          }}
+        >
+          <ArrowRightLeft size={14} />
+          {t('editor.compareWithCurrent') || '与当前文件对比'}
+        </button>
+      )}
       {/* 添加到注入上下文 - 仅文件且存在 injectionPlan */}
       {!isFolder && injectionPlan && (
         <button
@@ -283,6 +358,32 @@ export function TreeNodeContextMenu({
       >
         <FileIcon size={14} />
         {t('editor.newFile')}
+      </button>
+      {/* 分隔线 */}
+      <div style={{
+        height: 1,
+        background: 'var(--separator)',
+        margin: 'var(--space-1) 0',
+      }} />
+      {/* 重命名 */}
+      <button
+        onClick={handleRename}
+        style={{
+          width: '100%',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 'var(--space-2)',
+          padding: 'var(--space-2) var(--space-3)',
+          border: 'none',
+          background: 'transparent',
+          cursor: 'pointer',
+          borderRadius: 'var(--radius-sm)',
+          fontSize: 'var(--text-footnote)',
+          color: 'var(--text-primary)',
+        }}
+      >
+        <Edit3 size={14} />
+        {t('editor.rename')}
       </button>
       {/* 分隔线 */}
       <div style={{

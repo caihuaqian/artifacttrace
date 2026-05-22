@@ -655,33 +655,52 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
             if (outputs && Array.isArray(outputs)) {
               const textOutput = outputs.find((out: any) => out.data_type === 'text' && out.content);
               if (textOutput?.content) {
-                // Find placeholder and update its content
-                const placeholderId = `stream-${runId}`;
-                const placeholderIdx = run.messages.findIndex(m => m.id === placeholderId);
+                // Find any existing external output message for this run (regardless of call_id)
+                // This handles ID mismatch between external_call_output_chunk (ext_xxx) and model_call_completed
+                const externalOutputIdx = run.messages.findIndex(m =>
+                  m.id.startsWith(`external-output-${runId}-`) && m.isExternalOutput
+                );
 
-                if (placeholderIdx >= 0) {
-                  // Update placeholder with actual content
+                if (externalOutputIdx >= 0) {
+                  // Replace accumulated chunks with final content
                   const newMessages = [...run.messages];
-                  newMessages[placeholderIdx] = {
-                    ...newMessages[placeholderIdx],
+                  newMessages[externalOutputIdx] = {
+                    ...newMessages[externalOutputIdx],
                     content: textOutput.content,
+                    isExternalOutput: true,
+                    isExternalError: false,
                   };
                   get().setRunMessages(taskId, runId, newMessages);
-                  console.log('[runSlice] model_call_completed: set placeholder content from outputs');
+                  console.log('[runSlice] model_call_completed: replaced external output message');
                 } else {
-                  // No placeholder found - create new assistant message
-                  const assistantMessage: ChatMessage = {
-                    id: `assistant-${event.event_id}`,
-                    role: 'assistant',
-                    content: textOutput.content,
-                    timestamp: event.timestamp,
-                    runId,
-                    agentId: run.agentId,
-                    agentName: run.agentName,
-                    agentAvatar: run.agentAvatar,
-                  };
-                  get().setRunMessages(taskId, runId, [...run.messages, assistantMessage]);
-                  console.log('[runSlice] model_call_completed: created assistant message from outputs');
+                  // Find placeholder and update its content
+                  const placeholderId = `stream-${runId}`;
+                  const placeholderIdx = run.messages.findIndex(m => m.id === placeholderId);
+
+                  if (placeholderIdx >= 0) {
+                    // Update placeholder with actual content
+                    const newMessages = [...run.messages];
+                    newMessages[placeholderIdx] = {
+                      ...newMessages[placeholderIdx],
+                      content: textOutput.content,
+                    };
+                    get().setRunMessages(taskId, runId, newMessages);
+                    console.log('[runSlice] model_call_completed: set placeholder content from outputs');
+                  } else {
+                    // No placeholder found - create new assistant message
+                    const assistantMessage: ChatMessage = {
+                      id: `assistant-${event.event_id}`,
+                      role: 'assistant',
+                      content: textOutput.content,
+                      timestamp: event.timestamp,
+                      runId,
+                      agentId: run.agentId,
+                      agentName: run.agentName,
+                      agentAvatar: run.agentAvatar,
+                    };
+                    get().setRunMessages(taskId, runId, [...run.messages, assistantMessage]);
+                    console.log('[runSlice] model_call_completed: created assistant message from outputs');
+                  }
                 }
               }
             }

@@ -43,15 +43,15 @@ export function ExternalAgentMenu({
 }: ExternalAgentMenuProps) {
   const { t } = useTranslation();
   const [loading, setLoading] = useState<string | null>(null);
-  const [pendingTakeoverRunId, setPendingTakeoverRunId] = useState<string | null>(null);
+  const [pendingTakeoverAgentId, setPendingTakeoverAgentId] = useState<string | null>(null);
 
   // Subscribe to takeover_completed events
   useEffect(() => {
     const unsub = subscribeTakeoverCompleted((event: TakeoverCompletedEvent) => {
-      // Check if this event is for our pending takeover
-      if (pendingTakeoverRunId && event.run_id === pendingTakeoverRunId) {
+      // Check if this event is for our pending takeover (match by agent_id)
+      if (pendingTakeoverAgentId && event.agent_id === pendingTakeoverAgentId) {
         console.log('Takeover completed event:', event);
-        setPendingTakeoverRunId(null);
+        setPendingTakeoverAgentId(null);
         setLoading(null);
 
         // Handle takeover result based on type
@@ -68,7 +68,7 @@ export function ExternalAgentMenu({
       }
     });
     return unsub;
-  }, [pendingTakeoverRunId, t, onClose]);
+  }, [pendingTakeoverAgentId, t, onClose]);
 
   // Session status: uninitialized, ready
   const isUninitialized = agent.status === 'uninitialized';
@@ -112,16 +112,10 @@ export function ExternalAgentMenu({
       const result = await externalAgentsTakeover(taskId, agent.agent_id);
       console.log('Takeover started:', result);
 
-      // Store run_id to match with takeover_completed event
-      if (result.run_id) {
-        setPendingTakeoverRunId(result.run_id);
-        message.info(t('agentStatus.takeoverStarting') || '接管已启动，等待完成...');
-      } else {
-        // No run_id, something went wrong
-        message.error(t('agentStatus.takeoverFailed'));
-        setLoading(null);
-        onClose();
-      }
+      // Use agent_id to match with takeover_completed event
+      // (run_id is created by scheduler, not returned in queued response)
+      setPendingTakeoverAgentId(agent.agent_id);
+      message.info(t('agentStatus.takeoverStarting') || '接管已启动，等待完成...');
     } catch (e) {
       console.error('Takeover failed:', e);
       message.error(t('agentStatus.takeoverFailed'));

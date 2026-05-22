@@ -123,16 +123,13 @@ async fn handle_agents_subscribe(
 
 /// agents.list - 列出所有 Agent
 fn handle_agents_list(msg: &ClientMessage) -> ServerMessage {
-    tracing::info!("=== agents.list START === id={:?}", msg.id);
+    tracing::debug!("agents.list: id={:?}", msg.id);
 
     let workspace_root = get_workspace_root();
-    tracing::info!("agents.list: workspace_root={}", workspace_root.display());
-
     let agents_dir = workspace_root.join("agents");
-    tracing::info!("agents.list: agents_dir={}", agents_dir.display());
 
     if !agents_dir.exists() {
-        tracing::info!("agents.list: agents_dir does not exist, returning empty list");
+        tracing::info!("agents.list: agents_dir not found, returning empty list");
         return ServerMessage::success(&msg.msg_type, msg.id.clone(), serde_json::json!({
             "agents": []
         }));
@@ -142,19 +139,16 @@ fn handle_agents_list(msg: &ClientMessage) -> ServerMessage {
 
     // 扫描 agents 目录
     if let Ok(entries) = fs::read_dir(&agents_dir) {
-        tracing::info!("agents.list: scanning agents_dir entries");
         for entry in entries.flatten() {
             let agent_dir = entry.path();
             if agent_dir.is_dir() {
                 if let Some(agent) = load_agent_from_dir(&agent_dir) {
-                    tracing::info!("agents.list: loaded agent {} from {}", agent.id, agent_dir.display());
+                    tracing::debug!("agents.list: loaded agent {}", agent.id);
                     agents.push(agent_to_summary(&agent));
                 }
             }
         }
     }
-
-    tracing::info!("agents.list: found {} agents", agents.len());
 
     // 按创建时间倒序
     agents.sort_by(|a, b| {
@@ -163,7 +157,7 @@ fn handle_agents_list(msg: &ClientMessage) -> ServerMessage {
         b_time.cmp(a_time)
     });
 
-    tracing::info!("agents.list: sending success response with {} agents", agents.len());
+    tracing::info!("agents.list: {} agents", agents.len());
     ServerMessage::success(&msg.msg_type, msg.id.clone(), serde_json::json!({
         "agents": agents
     }))

@@ -23,7 +23,7 @@ use crate::config::get_workspace_root;
 use super::super::utils;
 use super::events::{parse_executor_event, create_event_forwarding_callback};
 use super::history::{parse_request_params, create_return_run};
-use super::prompt_build::{build_full_prompt, build_messages_from_result};
+use super::prompt_utils::{build_full_prompt, build_messages_from_result};
 use super::retry::handle_retry_after_compact;
 
 /// 执行 Run 的 Worker
@@ -44,7 +44,6 @@ pub async fn execute_run_worker(
     notify: Arc<Notify>,
 ) {
     let request = queued_request.request;
-    let _queue_id = queued_request.queue_id;
 
     // 解析参数获取 working_dir
     let mode = request.mode.as_deref().unwrap_or("task");
@@ -113,7 +112,7 @@ pub async fn execute_run_worker(
     let user_message = utils::extract_user_message(&request.inputs.clone().unwrap_or(serde_json::Value::Null));
 
     // 读取 injection_plan.json (如果存在)
-    let injection_plan: Option<artifacttrace_core::InjectionPlan> = request.injection_plan.clone().or_else(|| {
+    let mut injection_plan: Option<artifacttrace_core::InjectionPlan> = request.injection_plan.clone().or_else(|| {
         // 尝试从 run_dir/input/injection_plan.json 读取
         let run_dir = working_dir.join("runs").join(&run_id);
         let plan_path = run_dir.join("input").join("injection_plan.json");
@@ -127,6 +126,19 @@ pub async fn execute_run_worker(
         }
         None
     });
+
+    // 合并 injected_files 到 injection_plan.working_items
+    if let Some(ref files) = request.injected_files {
+        if !files.is_empty() {
+            // 如果没有 injection_plan，创建一个空的
+            let plan = injection_plan.get_or_insert_with(artifacttrace_core::InjectionPlan::empty);
+            plan.add_injected_files(files, &working_dir);
+            tracing::info!(
+                "Merged {} injected_files into injection_plan.working_items for run {}",
+                files.len(), run_id
+            );
+        }
+    }
 
     // 构建完整 prompt layers（使用统一的 build_full_prompt）
     let user_message_ref = if user_message.is_empty() {
@@ -170,12 +182,8 @@ pub async fn execute_run_worker(
         original_messages_count, run_id, prompt_result.layer_team_context.is_some(), has_subdir_task_mds, has_related_files
     );
 
-    // 使用已加载的 agent 的 defaultModel（优先于全局 defaultModel）
-    let agent_model = agent.default_model.clone();
-    tracing::info!("Agent {} defaultModel: {:?}", agent_id, agent_model);
-
-    // 创建 LLM provider（优先使用 agent 的 defaultModel）
-    let llm = match utils::create_llm_provider(&workspace_root, agent_model.as_deref()) {
+// 创建 LLM provider（优先使用 agent 的 default_model）
+    let llm = match utils::create_llm_provider(&workspace_root, Some(&agent)) {
         Ok(l) => l,
         Err(e) => {
             tracing::error!("Failed to create LLM provider: {}", e);
@@ -213,16 +221,11 @@ pub async fn execute_run_worker(
     let agent_id_forward = agent_id.clone();
 
     let forwarder_handle = tokio::spawn(async move {
-        tracing::info!("[FORWARDER] Started for ({}, {})", task_id_forward, agent_id_forward);
         while let Some(evt) = event_forward_rx.recv().await {
-            tracing::info!("[FORWARDER] Received event {:?} for ({}, {})", evt.event_type, task_id_forward, agent_id_forward);
             registry_clone.publish(&task_id_forward, &agent_id_forward, evt).await;
-            tracing::info!("[FORWARDER] Published event for ({}, {})", task_id_forward, agent_id_forward);
         }
-        tracing::info!("[FORWARDER] Channel closed, exiting for ({}, {})", task_id_forward, agent_id_forward);
     });
 
-    tracing::info!("[WORKER] executor.execute_with_messages starting for run {}", run_id);
     let result = executor.execute_with_messages(
         &run_id,
         &task_id,
@@ -255,23 +258,16 @@ pub async fn execute_run_worker(
         // Injection plan
         request.injection_plan.clone().map(|p| std::sync::Arc::new(p)),
     ).await;
-    tracing::info!("[WORKER] executor.execute_with_messages returned for run {}", run_id);
 
     // 先 drop executor，这样 callback 中的 sender clone 会被释放
     // 然后通道才能关闭，forwarder 才能退出
-    tracing::info!("[WORKER] Dropping executor for run {}", run_id);
     drop(executor);
-    tracing::info!("[WORKER] Executor dropped for run {}", run_id);
 
     // 再 drop 原始 sender，确保通道关闭
-    tracing::info!("[WORKER] Dropping event_forward_tx for run {}", run_id);
     drop(event_forward_tx);
-    tracing::info!("[WORKER] event_forward_tx dropped for run {}", run_id);
 
     // 等待所有事件处理完成
-    tracing::info!("[WORKER] Waiting for forwarder_handle for run {}", run_id);
     let _ = forwarder_handle.await;
-    tracing::info!("[WORKER] forwarder_handle completed for run {}", run_id);
 
     // 处理结果
     let (mut status, mut output, mut error_msg, mut tool_steps, mut input_tokens, mut output_tokens) = match result {
@@ -311,9 +307,7 @@ pub async fn execute_run_worker(
     // 发送完成事件
     // 注意：如果是 Paused（被取消），executor 已经通过 event_callback 发送了 run_cancelled，
     // 不需要再发送 end_event，否则会重复或冲突
-    tracing::info!("[WORKER] status={:?}, checking if need to send end_event for run {}", status, run_id);
     if status != RunStatus::Paused {
-        tracing::info!("[WORKER] Sending run_completed/run_failed for run {}", run_id);
         let end_event = if status == RunStatus::Completed {
             TraceEvent::run_completed(&run_id, &agent_id)
                 .with_task_id(&task_id)
@@ -325,7 +319,6 @@ pub async fn execute_run_worker(
                     .with_token_usage(input_tokens as u32, output_tokens as u32))
         };
         registry.publish(&task_id, &agent_id, end_event).await;
-        tracing::info!("[WORKER] run_completed/run_failed published for run {}", run_id);
     }
 
     // 生成 SUMMARY.txt
@@ -373,11 +366,14 @@ pub async fn execute_run_worker(
     // 如果这是一个 delegate run，需要创建 return run 把结果带回父 agent
     if request.run_mode.as_deref() == Some("delegate") {
         if let Some(parent_agent_id) = &request.parent_agent_id {
+            // queue_id 用于 LLM 关联 call_agent 的结果
+            let queue_id = queued_request.queue_id.clone();
             if let Err(e) = create_return_run(
                 &task_id,
                 parent_agent_id,
                 &agent_id,  // 子智能体 ID
                 &run_id,
+                &queue_id,
                 &request,
                 &output,
                 status,

@@ -26,11 +26,14 @@ use std::path::PathBuf;
 
 use crate::ws::message::*;
 
-use super::scheduler::start_scheduler;
+use super::scheduler::{start_scheduler, start_external_agent_scheduler};
 
 /// 初始化调度器（在服务器启动时调用一次）
 pub fn init_scheduler(workspace_root: PathBuf) {
-    start_scheduler(workspace_root);
+    // 启动内置智能体调度器
+    start_scheduler(workspace_root.clone());
+    // 启动外置智能体调度器
+    start_external_agent_scheduler(workspace_root);
 }
 
 /// 处理 runs.xxx 方法（无订阅）

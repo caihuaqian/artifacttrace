@@ -3,6 +3,7 @@
   "name": "阿器",
   "description": "一个可以操作浏览器的智能体",
   "avatar": "🐶",
+  "default_model": "",
   "tool_permissions": {
     "mode": "whitelist",
     "allowed": [

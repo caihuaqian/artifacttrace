@@ -7,13 +7,14 @@
 //! - Delete version functionality
 //! - Save to disk functionality
 
-import { useEffect, useState, useCallback, useRef } from 'react';
-import Editor, { DiffEditor } from '@monaco-editor/react';
+import { useEffect, useState, useCallback } from 'react';
+import Editor from '@monaco-editor/react';
 import { Spin, Button, Dropdown, Select, message, Modal } from 'antd';
 import { SwapOutlined, DeleteOutlined, SaveOutlined, ExclamationCircleOutlined, HistoryOutlined } from '@ant-design/icons';
 import { useEditorStore, getMonacoLanguage, FileType } from '../../store/editorStore';
 import { fileVersionsList, fileVersionGet, fileVersionDelete, fileWrite } from '../../services/api';
 import type { FileVersion } from '../../services/api';
+import { DiffEditorComponent } from './index';
 import './DiffEditor.css';
 
 //! Special value for "no version selected" (show single version)
@@ -28,10 +29,6 @@ interface Props {
 }
 
 export default function VersionHistoryTab({ fileId, filePath, fileName, fileType, contents }: Props) {
-  //! Monaco ref for cleanup
-  const monacoRef = useRef<any>(null);
-  const diffEditorRef = useRef<any>(null);
-
   //! Version state
   const [versions, setVersions] = useState<FileVersion[]>([]);
   const [isLoadingVersions, setIsLoadingVersions] = useState(false);
@@ -76,24 +73,6 @@ export default function VersionHistoryTab({ fileId, filePath, fileName, fileType
     };
     loadVersions();
   }, [fileId, filePath]);
-
-  //! Cleanup diff editor models
-  useEffect(() => {
-    return () => {
-      if (diffEditorRef.current) {
-        try {
-          const editor = diffEditorRef.current;
-          const originalModel = editor.getOriginalEditor()?.getModel();
-          const modifiedModel = editor.getModifiedEditor()?.getModel();
-          if (originalModel) originalModel.dispose();
-          if (modifiedModel) modifiedModel.dispose();
-        } catch (e) {
-          // Ignore cleanup errors
-        }
-        diffEditorRef.current = null;
-      }
-    };
-  }, [leftBlobId, rightBlobId]);
 
   //! Handle version change
   const handleVersionHistoryChange = useCallback(async (side: 'left' | 'right', blobId: string) => {
@@ -272,23 +251,6 @@ export default function VersionHistoryTab({ fileId, filePath, fileName, fileType
     useEditorStore.setState({ contents: newContents });
   }, [fileId]);
 
-  //! Handle diff editor mount
-  const handleDiffEditorMount = (editor: any, monaco: any) => {
-    diffEditorRef.current = editor;
-    monacoRef.current = monaco;
-
-    //! Ensure both original and modified editors have consistent wordWrap
-    //! Monaco DiffEditor sometimes has inconsistent wordWrap in side-by-side mode
-    const originalEditor = editor.getOriginalEditor();
-    const modifiedEditor = editor.getModifiedEditor();
-
-    if (originalEditor && modifiedEditor) {
-      originalEditor.updateOptions({ wordWrap: 'on' });
-      modifiedEditor.updateOptions({ wordWrap: 'on' });
-      console.log('[VersionHistoryTab] Both editors updated with wordWrap: on');
-    }
-  };
-
   //! Get content for display
   const leftContent = contents[fileId + ':original'] || '';
   const rightContent = contents[fileId + ':modified'] || '';
@@ -446,27 +408,15 @@ export default function VersionHistoryTab({ fileId, filePath, fileName, fileType
 
       {/* Render Editor or DiffEditor based on mode */}
       {isDiffMode ? (
-        <DiffEditor
-          key={`vh-diff-${leftBlobId}-${rightBlobId}`}
-          height="calc(100% - 40px)"
-          language={language}
-          original={leftContent}
-          modified={rightContent}
-          onMount={handleDiffEditorMount}
-          options={{
-            readOnly: true,
-            renderSideBySide: true,
-            minimap: { enabled: false },
-            scrollBeyondLastLine: false,
-            fontFamily: 'Menlo, Monaco, Consolas, "SF Mono", "JetBrains Mono", "Courier New", monospace',
-            fontSize: 14,
-            lineNumbers: 'on',
-            wordWrap: 'on',
-            automaticLayout: true,
-          }}
-          theme="vs-light"
-          loading={<Spin />}
-        />
+        <div className="diff-editor-container" style={{ height: 'calc(100% - 40px)' }}>
+          <DiffEditorComponent
+            originalContent={leftContent}
+            modifiedContent={rightContent}
+            fileType={fileType}
+            fileName={fileName}
+            hideHeader={true}
+          />
+        </div>
       ) : (
         <Editor
           key={`vh-single-${leftBlobId}`}

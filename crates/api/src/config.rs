@@ -76,7 +76,7 @@ pub fn get_settings() -> Option<Settings> {
 pub fn get_workspace_root() -> PathBuf {
     if let Some(guard) = GLOBAL_SETTINGS.get() {
         if let Ok(g) = guard.read() {
-            tracing::debug!("get_workspace_root: from GLOBAL_SETTINGS = {:?}", g.1);
+            // 不再打印DEBUG日志 - 这个函数调用频繁，日志会大量重复
             return g.1.clone();
         }
     }
