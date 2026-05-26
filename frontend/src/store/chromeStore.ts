@@ -61,7 +61,7 @@ interface ChromeState {
 
 // ==================== 默认配置 ====================
 
-const DEFAULT_PORT = 9223;
+const DEFAULT_PORT = 9222;
 
 // ==================== API 函数 ====================
 

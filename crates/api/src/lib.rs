@@ -15,6 +15,7 @@ pub mod chrome;
 pub mod mcp;
 pub mod history;
 pub mod http;
+pub mod oauth_event;
 
 pub use routes::{create_app, run_server, health_check};
 pub use error::ApiError;
@@ -29,4 +30,7 @@ pub use callagent_handler::{ApiCallAgentHandler, init_call_agent_handler,
 pub use history::{
     HistoryManager, TaskHistoryState, HistorySummary, CompactResult, TokenEstimate,
     get_history_manager, init_history_manager,
+};
+pub use oauth_event::{
+    OAuthProviderReady, init_oauth_event_channel, subscribe_oauth_events, broadcast_oauth_provider_ready,
 };

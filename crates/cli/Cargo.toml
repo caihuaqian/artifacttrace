@@ -31,3 +31,7 @@ uuid.workspace = true
 tokio-tungstenite.workspace = true
 futures-util.workspace = true
 rustyline.workspace = true
+reqwest.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.52"

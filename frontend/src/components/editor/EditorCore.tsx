@@ -78,6 +78,30 @@ export default function EditorCore({ onSave, onLoad, onSelectionChange }: Props)
       console.log('[EditorCore] Editor mounted for:', activeTabId);
     }
 
+    //! Simple markdown tokenizer: only headers and code blocks
+    //! Fix the bug where <3 breaks header highlighting
+    if (language === 'markdown') {
+      monaco.languages.setMonarchTokensProvider('markdown', {
+        tokenizer: {
+          root: [
+            // Code block start: ```  (switch to codeblock state)
+            [/^```/, { token: 'keyword', next: '@codeblock' }],
+            // Headers: # ## ### #### ##### ###### at line start
+            [/^(#{1,6})/, 'keyword'],
+            // Everything else is normal text (no HTML detection)
+            [/.*/, 'text'],
+          ],
+          codeblock: [
+            // Code block end: ```
+            [/^```/, { token: 'keyword', next: '@pop' }],
+            // Code content
+            [/.*/, 'variable'],
+          ],
+        },
+      });
+      console.log('[EditorCore] Simple markdown tokenizer registered');
+    }
+
     //! Register Markdown header folding provider
     //! Monaco's default Markdown folding only supports code blocks (```)
     //! We need custom provider for header folding (# ## ### etc.)

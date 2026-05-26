@@ -33,10 +33,165 @@ pub struct StdioTransport {
     spawn_command: String,
     spawn_args: Vec<String>,
     spawn_env: HashMap<String, String>,
+    /// Workspace root for roots/list response
+    workspace_root: Option<String>,
     /// Timeout for regular requests
     timeout: Duration,
     /// Timeout for initialize requests (longer, for first connection)
     init_timeout: Duration,
+}
+
+/// Load user's shell environment variables (PATH, etc.)
+/// This is needed because GUI apps don't inherit shell profile settings.
+fn load_shell_env() -> HashMap<String, String> {
+    let mut env = HashMap::new();
+
+    tracing::info!("=== Loading Shell Environment ===");
+
+    // First, check for bundled Node.js in the app bundle
+    // This is typically at: <app>/Contents/MacOS/node/
+    let exe_path = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("/"));
+    let app_dir = exe_path.parent().unwrap_or(std::path::Path::new("/"));
+    let bundled_node_path = app_dir.join("node");
+
+    if bundled_node_path.exists() {
+        tracing::info!("Found bundled Node.js at: {:?}", bundled_node_path);
+        let bundled_npx = bundled_node_path.join("npx");
+        let bundled_node_bin = bundled_node_path.join("node");
+
+        if bundled_npx.exists() && bundled_node_bin.exists() {
+            // Add bundled node to PATH
+            let bundled_path = bundled_node_path.to_string_lossy().to_string();
+            tracing::info!("Using bundled Node.js: {}", bundled_path);
+
+            // Set PATH to include bundled node
+            env.insert("PATH".to_string(), format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", bundled_path));
+            env.insert("NODE_PATH".to_string(), bundled_path);
+
+            // Also set HOME
+            let home = std::env::var("HOME").unwrap_or_else(|_| "/Users".to_string());
+            env.insert("HOME".to_string(), home);
+
+            tracing::info!("=== Bundled Node Environment Loaded ===");
+            tracing::info!("PATH: {}", env.get("PATH").unwrap());
+            return env;
+        }
+    }
+
+    tracing::info!("No bundled Node.js found, loading shell environment...");
+
+    // Log the current minimal environment
+    tracing::info!("Current minimal PATH: {}", std::env::var("PATH").unwrap_or_else(|_| "not set".to_string()));
+    tracing::info!("Current HOME: {}", std::env::var("HOME").unwrap_or_else(|_| "not set".to_string()));
+    tracing::info!("Current SHELL: {}", std::env::var("SHELL").unwrap_or_else(|_| "not set".to_string()));
+
+    // Try to get shell environment using the user's default shell
+    // This captures PATH and other variables from ~/.zshrc, ~/.bash_profile, etc.
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+    tracing::info!("Attempting to load environment from shell: {}", shell);
+
+    let shell_result = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!("{} -l -c 'env'", shell))
+        .output();
+
+    if let Ok(output) = shell_result {
+        if output.status.success() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            tracing::info!("Shell env output ({} bytes):", stdout.len());
+            for line in stdout.lines() {
+                if let Some((key, value)) = line.split_once('=') {
+                    env.insert(key.to_string(), value.to_string());
+                    // Log important variables
+                    if key == "PATH" || key == "HOME" || key == "SHELL" || key == "NODE_PATH" || key == "NVM_DIR" {
+                        tracing::info!("  Loaded: {}={}", key, value);
+                    }
+                }
+            }
+            tracing::info!("Loaded {} environment variables from shell", env.len());
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            tracing::warn!("Failed to load shell env: {}", stderr);
+        }
+    } else {
+        tracing::warn!("Could not execute shell to get environment");
+    }
+
+    // Also add common npm/node paths manually as fallback
+    let current_path = env.get("PATH").cloned().unwrap_or_else(|| {
+        std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_string())
+    });
+
+    tracing::info!("PATH from shell (or fallback): {}", current_path);
+
+    let npm_paths = [
+        "/usr/local/bin",
+        "/opt/homebrew/bin",
+        "/opt/homebrew/sbin",
+        "/opt/local/bin",
+    ];
+
+    // Expand $HOME in paths
+    let home = std::env::var("HOME").unwrap_or_else(|_| {
+        env.get("HOME").cloned().unwrap_or_else(|| "/Users".to_string())
+    });
+
+    // Also check common npm global locations in home
+    let home_npm_paths = [
+        format!("{}/.npm-global/bin", home),
+        format!("{}/.local/bin", home),
+        format!("{}/.nvm/versions/node/*/bin", home),  // nvm path pattern
+    ];
+
+    tracing::info!("Home directory: {}", home);
+
+    // Combine paths - need to convert to owned Strings
+    let mut all_paths: Vec<String> = current_path.split(':').map(|s| s.to_string()).collect();
+
+    // Add system npm paths
+    for p in npm_paths.iter() {
+        if !all_paths.iter().any(|x| x == *p) {
+            tracing::info!("  Adding npm path: {}", p);
+            all_paths.push(p.to_string());
+        }
+    }
+
+    // Add home npm paths (check if they exist)
+    for p in home_npm_paths.iter() {
+        // For nvm pattern, try to expand
+        if p.contains('*') {
+            // Try to find actual nvm node versions
+            if let Ok(entries) = std::fs::read_dir(format!("{}/.nvm/versions/node", home)) {
+                for entry in entries.flatten() {
+                    let bin_path = entry.path().join("bin").to_string_lossy().to_string();
+                    if !all_paths.iter().any(|x| x == &bin_path) {
+                        tracing::info!("  Adding nvm path: {}", bin_path);
+                        all_paths.push(bin_path);
+                    }
+                }
+            }
+        } else if std::path::Path::new(p).exists() {
+            if !all_paths.iter().any(|x| x == p) {
+                tracing::info!("  Adding home npm path: {}", p);
+                all_paths.push(p.clone());
+            }
+        }
+    }
+
+    let new_path = all_paths.join(":");
+    tracing::info!("=== Final Combined PATH ===");
+    tracing::info!("{}", new_path);
+
+    env.insert("PATH".to_string(), new_path);
+
+    // Also ensure HOME is set
+    if !env.contains_key("HOME") {
+        env.insert("HOME".to_string(), home.clone());
+        tracing::info!("Set HOME to: {}", home);
+    }
+
+    tracing::info!("=== Shell Environment Loaded ===");
+    env
 }
 
 impl StdioTransport {
@@ -47,7 +202,8 @@ impl StdioTransport {
     /// * `name` - Server name for logging.
     /// * `command` - The command to execute.
     /// * `args` - Command-line arguments.
-    /// * `env` - Additional environment variables.
+    /// * `env` - Additional environment variables (will be merged with shell env).
+    /// * `workspace_root` - Workspace root path for roots/list response.
     /// * `timeout` - Timeout for regular requests (default: 30 seconds).
     /// * `init_timeout` - Timeout for initialize requests (default: 60 seconds).
     pub async fn spawn(
@@ -55,6 +211,7 @@ impl StdioTransport {
         command: &str,
         args: Vec<String>,
         env: HashMap<String, String>,
+        workspace_root: Option<String>,
         timeout: Duration,
         init_timeout: Duration,
     ) -> Result<Self, ToolError> {
@@ -66,9 +223,20 @@ impl StdioTransport {
             server_name, command, args, env.keys().collect::<Vec<_>>()
         );
 
+        // Load shell environment (PATH, etc.) for GUI apps
+        let shell_env = load_shell_env();
+
+        // Merge user-provided env with shell env (user env takes precedence)
+        let mut combined_env = shell_env.clone();
+        for (key, value) in env.iter() {
+            combined_env.insert(key.clone(), value.clone());
+        }
+
         // Check if command exists in PATH
-        let which_result = std::process::Command::new("which")
-            .arg(command)
+        let which_result = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("which {}", command))
+            .envs(&combined_env)
             .output();
 
         match which_result {
@@ -78,9 +246,9 @@ impl StdioTransport {
             }
             Ok(_) => {
                 tracing::error!(
-                    "[{}] Command '{}' not found in PATH! PATH={}",
+                    "[{}] Command '{}' not found in PATH! Combined PATH={}",
                     server_name, command,
-                    std::env::var("PATH").unwrap_or_else(|_| "not set".to_string())
+                    combined_env.get("PATH").unwrap_or(&"not set".to_string())
                 );
             }
             Err(e) => {
@@ -90,7 +258,7 @@ impl StdioTransport {
 
         let mut cmd = Command::new(command);
         cmd.args(&args)
-            .envs(&env)
+            .envs(&combined_env)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
@@ -108,7 +276,10 @@ impl StdioTransport {
             ))
         })?;
 
-        tracing::info!("[{}] Process spawned successfully (PID: {:?})", server_name, child.id());
+        tracing::info!(
+            "[{}] Process spawned successfully (PID: {:?}), command: {}, args: {:?}",
+            server_name, child.id(), command, args
+        );
 
         let stdin = child.stdin.take().ok_or_else(|| {
             ToolError::ExecutionFailed(format!(
@@ -116,6 +287,9 @@ impl StdioTransport {
                 server_name
             ))
         })?;
+
+        // Wrap stdin in Arc<Mutex> for sharing with reader task
+        let stdin_arc = Arc::new(Mutex::new(stdin));
 
         let stdout = child.stdout.take().ok_or_else(|| {
             ToolError::ExecutionFailed(format!(
@@ -135,22 +309,26 @@ impl StdioTransport {
             Arc::new(Mutex::new(HashMap::new()));
 
         let reader = BufReader::new(stdout);
-        let reader_handle = spawn_jsonrpc_reader(reader, pending.clone(), server_name.clone());
+        let reader_handle = spawn_jsonrpc_reader(reader, pending.clone(), stdin_arc.clone(), server_name.clone(), workspace_root.clone());
 
         let stderr_name = server_name.clone();
         let stderr_handle = tokio::spawn(async move {
             use tokio::io::{AsyncBufReadExt, BufReader as TokioBufReader};
 
+            tracing::info!("[{}] stderr reader task started", stderr_name);
             let reader = TokioBufReader::new(stderr);
             let mut lines = reader.lines();
+            let mut stderr_count = 0u64;
             while let Ok(Some(line)) = lines.next_line().await {
-                tracing::debug!("[{}] stderr: {}", stderr_name, line);
+                stderr_count += 1;
+                tracing::info!("[{}] stderr line #{} ({} bytes): {}", stderr_name, stderr_count, line.len(), line);
             }
+            tracing::info!("[{}] stderr reader finished, total lines: {}", stderr_name, stderr_count);
         });
 
         Ok(Self {
             server_name,
-            stdin: Arc::new(Mutex::new(stdin)),
+            stdin: stdin_arc,
             pending,
             reader_handle: Mutex::new(Some(reader_handle)),
             stderr_handle: Mutex::new(Some(stderr_handle)),
@@ -158,6 +336,7 @@ impl StdioTransport {
             spawn_command: command.to_string(),
             spawn_args: args,
             spawn_env: env,
+            workspace_root,
             timeout,
             init_timeout,
         })
@@ -192,10 +371,19 @@ impl StdioTransport {
             pending.clear();
         }
 
+        // Load shell environment for respawn
+        let shell_env = load_shell_env();
+
+        // Merge with stored env (stored env takes precedence)
+        let mut combined_env = shell_env.clone();
+        for (key, value) in self.spawn_env.iter() {
+            combined_env.insert(key.clone(), value.clone());
+        }
+
         // Re-spawn the process
         let mut cmd = Command::new(&self.spawn_command);
         cmd.args(&self.spawn_args)
-            .envs(&self.spawn_env)
+            .envs(&combined_env)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
@@ -238,7 +426,7 @@ impl StdioTransport {
 
         // Spawn new reader tasks
         let reader = BufReader::new(stdout);
-        let reader_handle = spawn_jsonrpc_reader(reader, self.pending.clone(), self.server_name.clone());
+        let reader_handle = spawn_jsonrpc_reader(reader, self.pending.clone(), self.stdin.clone(), self.server_name.clone(), self.workspace_root.clone());
         *self.reader_handle.lock().await = Some(reader_handle);
 
         let stderr_name = self.server_name.clone();
@@ -338,6 +526,7 @@ mod tests {
             "this-command-does-not-exist-test",
             vec![],
             env,
+            None,  // workspace_root
             Duration::from_secs(30),
             Duration::from_secs(60),
         )
@@ -360,6 +549,7 @@ mod tests {
             "cat",
             vec![],
             env,
+            None,  // workspace_root
             Duration::from_secs(30),
             Duration::from_secs(60),
         )
@@ -378,6 +568,7 @@ mod tests {
             "cat",
             vec![],
             env,
+            None,  // workspace_root
             Duration::from_secs(30),
             Duration::from_secs(60),
         )

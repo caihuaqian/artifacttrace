@@ -82,32 +82,105 @@ pub async fn write_jsonrpc_line(
     Ok(())
 }
 
-/// Spawn a background task that reads JSON-RPC responses from `reader`.
+/// Spawn a background task that reads JSON-RPC messages from `reader`.
 ///
-/// Each line is parsed as an [`McpResponse`]. If the response has an `id`
-/// matching a pending request, the sender is resolved.
-pub fn spawn_jsonrpc_reader<R: AsyncBufRead + Unpin + Send + 'static>(
+/// Handles both:
+/// - Responses to our requests (id matching pending request)
+/// - Requests from MCP server (e.g., roots/list)
+///
+/// For `roots/list` requests, responds with workspace root.
+pub fn spawn_jsonrpc_reader<R: AsyncBufRead + Unpin + Send + 'static, W: AsyncWrite + Unpin + Send + 'static>(
     reader: R,
     pending: Arc<Mutex<HashMap<u64, oneshot::Sender<McpResponse>>>>,
+    stdin: Arc<Mutex<W>>,
     server_name: String,
+    workspace_root: Option<String>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
+        tracing::info!("[{}] JSON-RPC reader task started", server_name);
         let mut lines = reader.lines();
+        let mut line_count = 0u64;
         while let Ok(Some(line)) = lines.next_line().await {
-            let response = match serde_json::from_str::<McpResponse>(&line) {
-                Ok(resp) => resp,
+            line_count += 1;
+            tracing::info!("[{}] Received line #{} ({} bytes): {}", server_name, line_count, line.len(), line.chars().take(500).collect::<String>());
+
+            // First, parse as generic JSON to check if it's a request from server
+            let raw_json: serde_json::Value = match serde_json::from_str(&line) {
+                Ok(v) => v,
                 Err(e) => {
-                    let preview: String = line.chars().take(200).collect();
-                    tracing::debug!(
-                        "[{}] Failed to parse JSON-RPC response: {} — line: {}{}",
-                        server_name,
-                        e,
-                        preview,
-                        if line.len() > 200 { "…" } else { "" }
-                    );
+                    tracing::warn!("[{}] Failed to parse JSON: {}", server_name, e);
                     continue;
                 }
             };
+
+            // Check if this is a request FROM the MCP server (has "method" but not "result" or "error")
+            if raw_json.get("method").is_some() && raw_json.get("result").is_none() && raw_json.get("error").is_none() {
+                let method = raw_json.get("method").and_then(|m| m.as_str()).unwrap_or("unknown");
+                let id = raw_json.get("id");
+
+                tracing::info!("[{}] Received REQUEST from MCP server: method={}, id={:?}", server_name, method, id);
+
+                // Handle roots/list request - respond with workspace root
+                if method == "roots/list" {
+                    let response_id = id.and_then(|i| i.as_u64()).unwrap_or(0);
+
+                    // Build roots response with workspace root
+                    let roots = if let Some(root) = workspace_root.as_ref() {
+                        serde_json::json!([{
+                            "uri": format!("file://{}", root),
+                            "name": root.split('/').last().unwrap_or("workspace")
+                        }])
+                    } else {
+                        serde_json::json!([])
+                    };
+
+                    let response = serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": response_id,
+                        "result": {
+                            "roots": roots
+                        }
+                    });
+
+                    tracing::info!("[{}] Responding to roots/list request with id={}, roots={}", server_name, response_id, roots);
+
+                    // Write response to stdin
+                    let mut w = stdin.lock().await;
+                    if let Err(e) = w.write_all(response.to_string().as_bytes()).await {
+                        tracing::error!("[{}] Failed to write roots/list response: {}", server_name, e);
+                    }
+                    if let Err(e) = w.write_all(b"\n").await {
+                        tracing::error!("[{}] Failed to write newline: {}", server_name, e);
+                    }
+                    if let Err(e) = w.flush().await {
+                        tracing::error!("[{}] Failed to flush: {}", server_name, e);
+                    }
+
+                    tracing::info!("[{}] roots/list response sent", server_name);
+                    continue;
+                }
+
+                // Other requests from server - log and ignore
+                tracing::info!("[{}] Ignoring server request: method={}", server_name, method);
+                continue;
+            }
+
+            // This is a response - parse as McpResponse
+            let response: McpResponse = match serde_json::from_value(raw_json) {
+                Ok(resp) => resp,
+                Err(e) => {
+                    tracing::warn!("[{}] Failed to parse as McpResponse: {}", server_name, e);
+                    continue;
+                }
+            };
+
+            tracing::info!(
+                "[{}] Parsed RESPONSE: id={:?}, has_result={}, has_error={}",
+                server_name,
+                response.id,
+                response.result.is_some(),
+                response.error.is_some()
+            );
 
             let Some(id) = response.id else {
                 tracing::debug!(
@@ -118,18 +191,21 @@ pub fn spawn_jsonrpc_reader<R: AsyncBufRead + Unpin + Send + 'static>(
             };
 
             let mut map = pending.lock().await;
+            tracing::info!("[{}] Looking for pending request id={}, pending_count={}", server_name, id, map.len());
             if let Some(tx) = map.remove(&id) {
+                tracing::info!("[{}] Found pending request id={}, sending response", server_name, id);
                 let _ = tx.send(response);
             } else {
-                tracing::debug!(
-                    "[{}] Received response for unknown request id {}",
+                tracing::warn!(
+                    "[{}] Received response for unknown request id {}, pending_ids: {:?}",
                     server_name,
-                    id
+                    id,
+                    map.keys().collect::<Vec<_>>()
                 );
             }
         }
 
-        tracing::debug!("[{}] JSON-RPC reader finished", server_name);
+        tracing::info!("[{}] JSON-RPC reader finished, total lines read: {}", server_name, line_count);
     })
 }
 
@@ -145,6 +221,7 @@ pub(crate) async fn stream_transport_send<W: AsyncWrite + Unpin>(
 ) -> Result<McpResponse, ToolError> {
     // Notifications are fire-and-forget
     if request.id.is_none() {
+        tracing::info!("[{}] Sending notification: method={}", server_name, request.method);
         let mut w = writer.lock().await;
         write_jsonrpc_line(&mut *w, request).await?;
         return Ok(McpResponse {
@@ -158,26 +235,41 @@ pub(crate) async fn stream_transport_send<W: AsyncWrite + Unpin>(
     let id = request.id.unwrap_or(0);
     let (tx, rx) = oneshot::channel();
 
+    tracing::info!(
+        "[{}] Preparing to send request: id={}, method={}",
+        server_name, id, request.method
+    );
+
     // Register pending response before writing
     {
         let mut map = pending.lock().await;
+        tracing::info!("[{}] Registering pending request id={}, pending_count_before={}", server_name, id, map.len());
         map.insert(id, tx);
+        tracing::info!("[{}] Pending request registered, pending_count_after={}", server_name, map.len());
     }
 
     // Write the request
     {
+        tracing::info!("[{}] Writing request id={} to stdin", server_name, id);
         let mut w = writer.lock().await;
         if let Err(e) = write_jsonrpc_line(&mut *w, request).await {
+            tracing::error!("[{}] Failed to write request id={}: {}", server_name, id, e);
             let mut map = pending.lock().await;
             map.remove(&id);
             return Err(e);
         }
+        tracing::info!("[{}] Request id={} written and flushed to stdin", server_name, id);
     }
 
     // Wait for response with timeout
+    tracing::info!("[{}] Waiting for response to request id={}, timeout={:?}", server_name, id, timeout_duration);
     match tokio::time::timeout(timeout_duration, rx).await {
-        Ok(Ok(response)) => Ok(response),
+        Ok(Ok(response)) => {
+            tracing::info!("[{}] Received response for request id={}", server_name, id);
+            Ok(response)
+        }
         Ok(Err(_)) => {
+            tracing::error!("[{}] Channel closed for request id={}, no response received", server_name, id);
             let mut map = pending.lock().await;
             map.remove(&id);
             Err(ToolError::ExecutionFailed(format!(
@@ -186,7 +278,9 @@ pub(crate) async fn stream_transport_send<W: AsyncWrite + Unpin>(
             )))
         }
         Err(_) => {
+            tracing::error!("[{}] Timeout waiting for response to request id={} after {:?}", server_name, id, timeout_duration);
             let mut map = pending.lock().await;
+            tracing::error!("[{}] Timeout: pending_count={}, pending_ids: {:?}", server_name, map.len(), map.keys().collect::<Vec<_>>());
             map.remove(&id);
             Err(ToolError::ExecutionFailed(format!(
                 "[{}] Timeout waiting for response to request {:?} after {:?}",
