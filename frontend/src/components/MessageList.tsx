@@ -28,6 +28,8 @@ export interface MessageListProps {
   className?: string;
   /// Custom empty state component
   customEmptyState?: React.ReactNode;
+  /// Whether to auto-scroll to bottom on new messages (default: true)
+  autoScroll?: boolean;
 }
 
 /// Filter out agent_request/agent_result messages in group chat mode
@@ -113,6 +115,7 @@ export function MessageList({
   emptySubText,
   sortPlaceholdersLast = true,
   customEmptyState,
+  autoScroll = true,
 }: MessageListProps) {
   const { t } = useTranslation();
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -131,17 +134,18 @@ export function MessageList({
     return sortMessagesWithPlaceholdersLast(deduped);
   }, [messages, mode, sortPlaceholdersLast]);
 
-  // Auto-scroll when messages change
-  // First render: instant scroll (no animation)
-  // Subsequent updates: smooth scroll
+  // Auto-scroll only on first render (initial load)
+  // After that, never auto-scroll - let user's scroll position stay
   useEffect(() => {
+    if (!autoScroll) return;
+
+    // Only scroll on first render
     if (isFirstRender.current) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'instant' });
       isFirstRender.current = false;
-    } else {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [sortedMessages]);
+    // Subsequent renders: don't auto-scroll
+  }, [sortedMessages, autoScroll]);
 
   // Loading state
   if (loading) {

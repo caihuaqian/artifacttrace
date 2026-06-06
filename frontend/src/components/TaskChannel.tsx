@@ -4,7 +4,7 @@
 //! 当 showInput=true 时，底部使用 TargetedInputBox
 //! mode: 'overview' 显示 Run Feed, 'workspace' 显示 WorkspaceChatView, 'agent' 显示 AgentChatPanel, 'run_detail' 显示 RunProcessViewer
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useTaskChannelStore } from '../store/taskChannelStore';
 import type { RunFeedCard } from '../types/runFeed';
@@ -18,7 +18,7 @@ import { AgentChatPanel } from './AgentChatPanel';
 import { RunFeed } from './RunFeed';
 import { RunProcessViewer } from './RunProcessViewer';
 import { HistoryStatusBar } from './HistoryStatusBar';
-import { Activity, Users, X } from './Icons';
+import { Activity, Users, X, Loader2 } from './Icons';
 
 export type TaskChannelMode = 'overview' | 'workspace' | 'agent' | 'run_detail';
 
@@ -72,6 +72,9 @@ const DEFAULT_TASK_STATE = {
   feedCardsLoaded: false,
   historyLoaded: false,
   pendingQueue: [] as any[],
+  totalRunsCount: 0,
+  historyOffset: 0,
+  hasMoreHistory: false,
 };
 
 export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, selectedFilePath, selectedAgent, selectedRunId, showInput = true, mode = 'overview', onCloseAgent, onToggleChannelMode, onCloseRunDetail }: TaskChannelProps) {
@@ -80,11 +83,55 @@ export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, sel
   // All hooks must be called before any early returns
   const taskState = useTaskChannelStore((state) => state.taskStates[taskId] || DEFAULT_TASK_STATE);
   const loadHistoryRuns = useTaskChannelStore((state) => state.loadHistoryRuns);
+  const appendHistoryRuns = useTaskChannelStore((state) => state.appendHistoryRuns);
   const setHistoryLoaded = useTaskChannelStore((state) => state.setHistoryLoaded);
   const removeFeedCard = useTaskChannelStore((state) => state.removeFeedCard);
   const updateFeedCard = useTaskChannelStore((state) => state.updateFeedCard);
   const setTaskTokens = useTaskChannelStore((state) => state.setTaskTokens);
   const [loadingHistory, setLoadingHistory] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadingTriggered, setLoadingTriggered] = useState(false);
+
+  // Scroll refs for each mode
+  const overviewScrollRef = useRef<HTMLDivElement>(null);
+  const workspaceScrollRef = useRef<HTMLDivElement>(null);
+  const runDetailScrollRef = useRef<HTMLDivElement>(null);
+  // Track previous scroll position when loading more
+  const prevScrollHeightRef = useRef<number>(0);
+  // Track which mode triggered the load (to adjust scroll for that mode)
+  const loadTriggeredModeRef = useRef<'overview' | 'workspace' | null>(null);
+  // Track initial scroll for each mode
+  const initialScrollDoneRef = useRef<Record<string, boolean>>({
+    overview: false,
+    workspace: false,
+    run_detail: false,
+  });
+
+  // Initial scroll to bottom when content is loaded
+  useEffect(() => {
+    // Skip agent mode (handled by AgentChatPanel's MessageList)
+    if (mode === 'agent') return;
+
+    const activeMode = mode as 'overview' | 'workspace' | 'run_detail';
+    const scrollRefMap: Record<'overview' | 'workspace' | 'run_detail', React.RefObject<HTMLDivElement | null>> = {
+      overview: overviewScrollRef,
+      workspace: workspaceScrollRef,
+      run_detail: runDetailScrollRef,
+    };
+
+    const isReady: Record<'overview' | 'workspace' | 'run_detail', boolean> = {
+      overview: taskState.feedCardsLoaded,
+      workspace: mode === 'workspace',
+      run_detail: Boolean(mode === 'run_detail' && selectedRunId && (taskState?.runs[selectedRunId]?.messages?.length ?? 0) > 0),
+    };
+
+    // Scroll current active mode to bottom if not done yet
+    const ref = scrollRefMap[activeMode];
+    if (ref?.current && isReady[activeMode] && !initialScrollDoneRef.current[activeMode]) {
+      ref.current.scrollTop = ref.current.scrollHeight;
+      initialScrollDoneRef.current[activeMode] = true;
+    }
+  }, [mode as TaskChannelMode, taskState.feedCardsLoaded, selectedRunId ?? '', taskState?.runs[selectedRunId ?? '']?.messages?.length ?? 0]);
 
   // Default agent for context estimation
   const defaultAgentId = agents[0]?.id;
@@ -102,6 +149,106 @@ export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, sel
     console.log('[TaskChannel] removeFeedCard done');
   };
 
+  // Handle load more history runs
+  const handleLoadMore = () => {
+    if (!taskState.hasMoreHistory || loadingMore || loadingHistory) return;
+
+    console.log('[TaskChannel] handleLoadMore triggered');
+    // Note: scroll height is recorded in handleScroll before calling this
+
+    setLoadingMore(true);
+    const offset = taskState.historyOffset;
+    runsList({ task_id: taskId, offset, count: 20 })
+      .then((result) => {
+        console.log('[TaskChannel] load more result:', result);
+        appendHistoryRuns(taskId, result.runs, agents, result.total);
+      })
+      .catch((e) => {
+        if (!(e instanceof Error && e.message === 'WebSocket disconnected')) {
+          console.error('Failed to load more runs:', e);
+        }
+      })
+      .finally(() => {
+        setLoadingMore(false);
+      });
+  };
+
+  // Handle scroll event for load more (works for overview and workspace modes)
+  const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    // Skip agent and run_detail modes (no load more needed)
+    if (mode === 'agent' || mode === 'run_detail') return;
+
+    const container = e.currentTarget;
+    const scrollTop = container.scrollTop;
+    const scrollHeight = container.scrollHeight;
+    const clientHeight = container.clientHeight;
+
+    console.log('[TaskChannel] scroll event:', {
+      mode,
+      scrollTop,
+      scrollHeight,
+      clientHeight,
+      hasMoreHistory: taskState.hasMoreHistory,
+      loadingMore,
+      loadingTriggered,
+    });
+
+    if (scrollHeight <= clientHeight) {
+      return;
+    }
+
+    // Simple detection: near top and not already loading
+    if (scrollTop < 100 && taskState.hasMoreHistory && !loadingMore && !loadingTriggered) {
+      console.log('[TaskChannel] triggering load more, scrollTop:', scrollTop, 'mode:', mode);
+      console.log('[TaskChannel] recording scroll height:', container.scrollHeight);
+      setLoadingTriggered(true);
+
+      // Record scroll height before loading - use the actual container from the event
+      prevScrollHeightRef.current = container.scrollHeight;
+      // Also record which mode triggered this load
+      loadTriggeredModeRef.current = mode as 'overview' | 'workspace';
+
+      handleLoadMore();
+    }
+  };
+
+  // Reset loadingTriggered when loadingMore changes
+  // Use useLayoutEffect to adjust scroll position BEFORE browser paints
+  useLayoutEffect(() => {
+    if (!loadingMore) {
+      setLoadingTriggered(false);
+
+      // After loading more, adjust scroll position to maintain visual position
+      // Use the mode that triggered the load, not the current active mode
+      const triggeredMode = loadTriggeredModeRef.current;
+      if (!triggeredMode) return;
+
+      const containerMap = {
+        overview: overviewScrollRef.current,
+        workspace: workspaceScrollRef.current,
+      };
+
+      const container = containerMap[triggeredMode];
+      if (container && prevScrollHeightRef.current > 0) {
+        const newScrollHeight = container.scrollHeight;
+        const addedHeight = newScrollHeight - prevScrollHeightRef.current;
+        console.log('[TaskChannel] adjusting scroll:', {
+          triggeredMode,
+          activeMode: mode,
+          addedHeight,
+          prevScrollHeight: prevScrollHeightRef.current,
+          newScrollHeight,
+          oldScrollTop: container.scrollTop,
+          newScrollTop: container.scrollTop + addedHeight,
+        });
+        // Adjust scrollTop to account for added content at top
+        container.scrollTop = container.scrollTop + addedHeight;
+        prevScrollHeightRef.current = 0;
+        loadTriggeredModeRef.current = null;
+      }
+    }
+  }, [loadingMore, mode]);
+
   // Load history runs on mount - wait for agents to be loaded first
   useEffect(() => {
     // Wait for agents to be available before loading history
@@ -110,7 +257,7 @@ export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, sel
       runsList({ task_id: taskId, count: 20 })
         .then((result) => {
           console.log('[TaskChannel] runsList result:', result);
-          loadHistoryRuns(taskId, result.runs, agents);
+          loadHistoryRuns(taskId, result.runs, agents, result.total);
         })
         .catch((e) => {
           // Don't log "WebSocket disconnected" errors - this is expected when connection closes
@@ -145,43 +292,282 @@ export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, sel
   const inputTokens = taskState.totalInputTokens;
   const outputTokens = taskState.totalOutputTokens;
 
-  // Now we can do conditional rendering
-  // If in workspace mode, render WorkspaceChatView instead
-  if (mode === 'workspace') {
-    return (
-      <WorkspaceChatView
-        taskId={taskId}
-        agents={agents}
-        selectedFilePath={selectedFilePath}
-        currentSelection={currentSelection}
-        onToggleToOverview={onToggleChannelMode}
-      />
-    );
-  }
-
-  // If in agent mode with a selected agent, render AgentChatPanel
-  if (mode === 'agent' && selectedAgent) {
-    return (
-      <AgentChatPanel
-        agent={selectedAgent}
-        taskId={taskId}
-        mode="task"
-        showInput={true}
-        onClose={onCloseAgent}
-        agents={agents}
-        selectedFilePath={selectedFilePath}
-        currentSelection={currentSelection}
-      />
-    );
-  }
-
-  // If in run_detail mode with a selected run, render RunProcessViewer
-  if (mode === 'run_detail' && selectedRunId) {
-    const run = taskState?.runs[selectedRunId];
-
-    return (
+  // Render all views simultaneously, use display:none to toggle
+  // This preserves scroll position for each view
+  return (
+    <div style={{
+      height: '100%',
+      position: 'relative',
+    }}>
+      {/* Overview mode */}
       <div style={{
+        display: mode === 'overview' ? 'flex' : 'none',
+        flexDirection: 'column',
+        height: '100%',
+        background: 'var(--bg)',
+      }}>
+      {/* Header with mode label, toggle button, and Task token stats */}
+      <div style={{
+        padding: 'var(--space-3) var(--space-4)',
+        borderBottom: '1px solid var(--separator)',
+        flexShrink: 0,
+        background: 'var(--bg)',
         display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+      }}>
+        <div>
+          <div style={{
+            fontSize: 'var(--text-footnote)',
+            fontWeight: 'var(--weight-medium)',
+            color: 'var(--text-primary)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 'var(--space-2)',
+          }}>
+            <Activity size={14} />
+            {t('taskDetail.workingOverview')}
+            {(inputTokens > 0 || outputTokens > 0) && (
+              <span style={{
+                fontSize: 'var(--text-caption2)',
+                color: 'var(--text-tertiary)',
+                marginLeft: 'var(--space-2)',
+              }}>
+                {formatTokenUsage(inputTokens, outputTokens)}
+              </span>
+            )}
+          </div>
+          <div style={{ fontSize: 'var(--text-caption2)', color: 'var(--text-tertiary)' }}>
+            {taskState.runningRunIds.length > 0
+              ? t('taskDetail.agentsWorking', { count: taskState.runningRunIds.length })
+              : taskState.hasMoreHistory
+                ? `${taskState.totalRunsCount} 条执行记录（已加载 ${taskState.feedCards.length} 条）`
+                : `${taskState.totalRunsCount} 条执行记录（已全部加载）`
+            }
+          </div>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+          {/* Toggle button */}
+          {onToggleChannelMode && (
+            <button
+              onClick={onToggleChannelMode}
+              className="focus-ring"
+              title={t('taskDetail.switchToWorkspace')}
+              style={{
+                padding: '4px 8px',
+                border: '1px solid var(--separator)',
+                background: 'transparent',
+                borderRadius: 'var(--radius-sm)',
+                cursor: 'pointer',
+                color: 'var(--text-secondary)',
+                fontSize: 'var(--text-caption2)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 'var(--space-1)',
+              }}
+            >
+              <Users size={12} />
+              {t('taskDetail.switchToWorkspace')}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* History Status Bar - 显示历史上下文状态 */}
+      <HistoryStatusBar
+        taskId={taskId}
+        defaultAgentId={defaultAgentId}
+      />
+
+      {/* Run Feed area */}
+      <div
+        ref={overviewScrollRef}
+        onScroll={handleScroll}
+        style={{
+          flex: 1,
+          minHeight: 0,
+          overflow: 'auto',
+          padding: 'var(--space-4)',
+          background: 'var(--bg-secondary)',
+        }}
+      >
+        <RunFeed
+          feedCards={taskState.feedCards}
+          loading={!taskState.feedCardsLoaded}
+          loadingText={t('taskDetail.loadingHistory')}
+          emptyText={t('taskDetail.noExecutionRecords')}
+          emptySubText={t('taskDetail.startWorkHint')}
+          onCardClick={(card) => {
+            onRunSelect(card.runId);
+          }}
+          onStop={handleStopRun}
+          onDelete={handleDeleteRun}
+          hasMore={taskState.hasMoreHistory}
+          loadingMore={loadingMore}
+        />
+      </div>
+
+      {/* Input area - use TargetedInputBox */}
+      {showInput && (
+        <TargetedInputBox
+          taskId={taskId}
+          agents={agents}
+          selectedAgent={selectedAgent || null}
+          selectedFilePath={selectedFilePath}
+          currentSelection={currentSelection}
+        />
+      )}
+    </div>
+
+      {/* Workspace mode */}
+      <div style={{
+        display: mode === 'workspace' ? 'flex' : 'none',
+        flexDirection: 'column',
+        height: '100%',
+        background: 'var(--bg)',
+      }}>
+        {/* Header */}
+        <div style={{
+          padding: 'var(--space-3) var(--space-4)',
+          borderBottom: '1px solid var(--separator)',
+          flexShrink: 0,
+          background: 'var(--bg)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+        }}>
+          <div>
+            <div style={{
+              fontSize: 'var(--text-footnote)',
+              fontWeight: 'var(--weight-medium)',
+              color: 'var(--text-primary)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 'var(--space-2)',
+            }}>
+              <Users size={14} />
+              {t('taskDetail.workspaceChat')}
+              {(inputTokens > 0 || outputTokens > 0) && (
+                <span style={{
+                  fontSize: 'var(--text-caption2)',
+                  color: 'var(--text-tertiary)',
+                  marginLeft: 'var(--space-2)',
+                }}>
+                  {formatTokenUsage(inputTokens, outputTokens)}
+                </span>
+              )}
+            </div>
+            <div style={{ fontSize: 'var(--text-caption2)', color: 'var(--text-tertiary)' }}>
+              {taskState.runningRunIds.length > 0
+                ? t('taskDetail.agentsWorking', { count: taskState.runningRunIds.length })
+                : taskState.hasMoreHistory
+                  ? `${taskState.totalRunsCount} 条执行记录（已加载 ${taskState.feedCards.length} 条）`
+                  : `${taskState.totalRunsCount} 条执行记录（已全部加载）`
+              }
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+            {onToggleChannelMode && (
+              <button
+                onClick={onToggleChannelMode}
+                className="focus-ring"
+                title={t('taskDetail.switchToOverview')}
+                style={{
+                  padding: '4px 8px',
+                  border: '1px solid var(--separator)',
+                  background: 'transparent',
+                  borderRadius: 'var(--radius-sm)',
+                  cursor: 'pointer',
+                  color: 'var(--text-secondary)',
+                  fontSize: 'var(--text-caption2)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 'var(--space-1)',
+                }}
+              >
+                <Activity size={12} />
+                {t('taskDetail.switchToOverview')}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* History Status Bar */}
+        <HistoryStatusBar
+          taskId={taskId}
+          defaultAgentId={defaultAgentId}
+        />
+
+        {/* Workspace messages */}
+        <div
+          ref={workspaceScrollRef}
+          onScroll={handleScroll}
+          style={{
+            flex: 1,
+            minHeight: 0,
+            overflow: 'auto',
+            padding: 'var(--space-4)',
+            background: 'var(--bg-secondary)',
+          }}
+        >
+          {/* Load more indicator */}
+          {taskState.hasMoreHistory && (
+            <div style={{
+              display: 'flex',
+              justifyContent: 'center',
+              padding: 'var(--space-2)',
+              color: 'var(--text-tertiary)',
+            }}>
+              {loadingMore ? (
+                <Loader2 size={16} className="animate-spin" />
+              ) : (
+                <span style={{ fontSize: 'var(--text-caption2)' }}>
+                  ↑ 向上滚动加载更多
+                </span>
+              )}
+            </div>
+          )}
+          <WorkspaceChatView
+            taskId={taskId}
+            agents={agents}
+          />
+        </div>
+
+        {/* Input area */}
+        {showInput && (
+          <TargetedInputBox
+            taskId={taskId}
+            agents={agents}
+            selectedAgent={selectedAgent || null}
+            selectedFilePath={selectedFilePath}
+            currentSelection={currentSelection}
+          />
+        )}
+      </div>
+
+      {/* Agent mode - only render when selectedAgent exists to avoid null access */}
+      {(mode === 'agent' && selectedAgent) && (
+        <div style={{
+          display: 'flex',
+          flexDirection: 'column',
+          height: '100%',
+        }}>
+          <AgentChatPanel
+            agent={selectedAgent}
+            taskId={taskId}
+            mode="task"
+            showInput={true}
+            onClose={onCloseAgent}
+            agents={agents}
+            selectedFilePath={selectedFilePath}
+            currentSelection={currentSelection}
+          />
+        </div>
+      )}
+
+      {/* Run detail mode */}
+      <div style={{
+        display: mode === 'run_detail' && selectedRunId ? 'flex' : 'none',
         flexDirection: 'column',
         height: '100%',
         background: 'var(--bg)',
@@ -224,139 +610,27 @@ export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, sel
           )}
         </div>
         {/* RunProcessViewer */}
-        <div style={{ flex: 1, overflow: 'hidden' }}>
+        <div
+          ref={runDetailScrollRef}
+          style={{ flex: 1, overflow: 'auto' }}
+        >
           <RunProcessViewer
-            run={run ? {
-              runId: run.runId,
-              agentId: run.agentId,
-              agentName: run.agentName,
-              agentAvatar: run.agentAvatar,
-              status: run.status,
-              startedAt: run.startedAt,
-              completedAt: run.completedAt,
-              messages: run.messages,
+            run={taskState?.runs[selectedRunId!] ? {
+              runId: taskState.runs[selectedRunId!].runId,
+              agentId: taskState.runs[selectedRunId!].agentId,
+              agentName: taskState.runs[selectedRunId!].agentName,
+              agentAvatar: taskState.runs[selectedRunId!].agentAvatar,
+              status: taskState.runs[selectedRunId!].status,
+              startedAt: taskState.runs[selectedRunId!].startedAt,
+              completedAt: taskState.runs[selectedRunId!].completedAt,
+              messages: taskState.runs[selectedRunId!].messages,
             } as RunState : undefined}
-            runId={selectedRunId}
+            runId={selectedRunId!}
             taskId={taskId}
             agents={agents.map(a => ({ id: a.id, name: a.name, avatar: a.avatar }))}
           />
         </div>
       </div>
-    );
-  }
-
-  // Below is the Run Feed (overview mode)
-
-  return (
-    <div style={{
-      display: 'flex',
-      flexDirection: 'column',
-      height: '100%',
-      background: 'var(--bg)',
-    }}>
-      {/* Header with mode label, toggle button, and Task token stats */}
-      <div style={{
-        padding: 'var(--space-3) var(--space-4)',
-        borderBottom: '1px solid var(--separator)',
-        flexShrink: 0,
-        background: 'var(--bg)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-      }}>
-        <div>
-          <div style={{
-            fontSize: 'var(--text-footnote)',
-            fontWeight: 'var(--weight-medium)',
-            color: 'var(--text-primary)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 'var(--space-2)',
-          }}>
-            <Activity size={14} />
-            {t('taskDetail.workingOverview')}
-            {(inputTokens > 0 || outputTokens > 0) && (
-              <span style={{
-                fontSize: 'var(--text-caption2)',
-                color: 'var(--text-tertiary)',
-                marginLeft: 'var(--space-2)',
-              }}>
-                {formatTokenUsage(inputTokens, outputTokens)}
-              </span>
-            )}
-          </div>
-          <div style={{ fontSize: 'var(--text-caption2)', color: 'var(--text-tertiary)' }}>
-            {taskState.runningRunIds.length > 0
-              ? t('taskDetail.agentsWorking', { count: taskState.runningRunIds.length })
-              : t('taskDetail.executionRecords', { count: taskState.feedCards.length })
-            }
-          </div>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-          {/* Toggle button */}
-          {onToggleChannelMode && (
-            <button
-              onClick={onToggleChannelMode}
-              className="focus-ring"
-              title={t('taskDetail.switchToWorkspace')}
-              style={{
-                padding: '4px 8px',
-                border: '1px solid var(--separator)',
-                background: 'transparent',
-                borderRadius: 'var(--radius-sm)',
-                cursor: 'pointer',
-                color: 'var(--text-secondary)',
-                fontSize: 'var(--text-caption2)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 'var(--space-1)',
-              }}
-            >
-              <Users size={12} />
-              {t('taskDetail.switchToWorkspace')}
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* History Status Bar - 显示历史上下文状态 */}
-      <HistoryStatusBar
-        taskId={taskId}
-        defaultAgentId={defaultAgentId}
-      />
-
-      {/* Run Feed area */}
-      <div style={{
-        flex: 1,
-        minHeight: 0,
-        overflow: 'auto',
-        padding: 'var(--space-4)',
-        background: 'var(--bg-secondary)',
-      }}>
-        <RunFeed
-          feedCards={taskState.feedCards}
-          loading={!taskState.feedCardsLoaded}
-          loadingText={t('taskDetail.loadingHistory')}
-          emptyText={t('taskDetail.noExecutionRecords')}
-          emptySubText={t('taskDetail.startWorkHint')}
-          onCardClick={(card) => {
-            onRunSelect(card.runId);
-          }}
-          onStop={handleStopRun}
-          onDelete={handleDeleteRun}
-        />
-      </div>
-
-      {/* Input area - use TargetedInputBox */}
-      {showInput && (
-        <TargetedInputBox
-          taskId={taskId}
-          agents={agents}
-          selectedAgent={selectedAgent || null}
-          selectedFilePath={selectedFilePath}
-          currentSelection={currentSelection}
-        />
-      )}
     </div>
   );
 }

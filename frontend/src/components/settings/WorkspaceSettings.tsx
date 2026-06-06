@@ -350,10 +350,11 @@ export default function WorkspaceSettings() {
 
   // OAuth login - open in current tab
   const handleOAuthLogin = async () => {
-    const oauthUrl = 'https://account.opl.chat/oidc/auth?client_id=7wf1j4lyz6kboz7vrac4m&redirect_uri=at://auth/callback&response_type=code&scope=openid%20custom_data';
+    // 使用 Web OAuth 回调（而非 at:// URI scheme）
+    const redirectUri = encodeURIComponent('http://127.0.0.1:8816/auth/callback');
+    const oauthUrl = `https://account.opl.chat/oidc/auth?client_id=7wf1j4lyz6kboz7vrac4m&redirect_uri=${redirectUri}&response_type=code&scope=openid%20custom_data`;
 
     // 直接在当前标签页打开 OAuth 授权页面
-    // 回调后会通过 at:// URI scheme 返回到应用
     window.location.href = oauthUrl;
   };
 

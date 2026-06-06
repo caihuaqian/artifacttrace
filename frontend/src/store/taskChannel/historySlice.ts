@@ -17,14 +17,21 @@ export interface HistorySlice {
     events?: TraceEvent[];
     created_at?: string;
     completed_at?: string;
-  }[], agents?: { id: string; name: string; avatar?: string }[]) => void;
+  }[], agents?: { id: string; name: string; avatar?: string }[], total?: number) => void;
+  appendHistoryRuns: (taskId: string, runs: {
+    id: string;
+    status: string;
+    events?: TraceEvent[];
+    created_at?: string;
+    completed_at?: string;
+  }[], agents?: { id: string; name: string; avatar?: string }[], total?: number) => void;
   setHistoryLoaded: (taskId: string, loaded: boolean) => void;
 }
 
 //! Create history slice
 export const createHistorySlice: StateCreator<TaskChannelStore, [], [], HistorySlice> = (set) => ({
-  loadHistoryRuns: (taskId, runs, agents) => {
-    console.log('[loadHistoryRuns] taskId:', taskId, 'runs count:', runs?.length, 'agents:', agents);
+  loadHistoryRuns: (taskId, runs, agents, total) => {
+    console.log('[loadHistoryRuns] taskId:', taskId, 'runs count:', runs?.length, 'agents:', agents, 'total:', total);
     set((state) => {
       const taskState = state.taskStates[taskId] || { ...DEFAULT_TASK_STATE };
 
@@ -223,6 +230,9 @@ export const createHistorySlice: StateCreator<TaskChannelStore, [], [], HistoryS
             feedCards,
             feedCardsLoaded: true,
             historyLoaded: true,
+            totalRunsCount: total ?? runs.length,
+            historyOffset: runs.length,
+            hasMoreHistory: runs.length < (total ?? runs.length),
           },
         },
       };
@@ -238,6 +248,87 @@ export const createHistorySlice: StateCreator<TaskChannelStore, [], [], HistoryS
         taskStates: {
           ...state.taskStates,
           [taskId]: { ...taskState, historyLoaded: loaded },
+        },
+      };
+    });
+  },
+
+  appendHistoryRuns: (taskId, runs, agents, total) => {
+    console.log('[appendHistoryRuns] taskId:', taskId, 'runs count:', runs?.length, 'agents:', agents, 'total:', total);
+    set((state) => {
+      const taskState = state.taskStates[taskId];
+      if (!taskState) return state;
+
+      const existingRuns = taskState.runs;
+      const existingRunIds = taskState.runIds;
+      const existingFeedCards = taskState.feedCards;
+      const agentsList = agents || [];
+
+      // Build new runs and runIds
+      const newRuns: Record<string, RunState> = { ...existingRuns };
+      const newRunIds: string[] = [];
+
+      // Build new feed cards
+      const agentList = agentsList.map(a => ({ id: a.id, name: a.name, avatar: a.avatar }));
+      const newFeedCards = buildFeedCardsFromHistory(runs, agentList);
+
+      // Filter out duplicates
+      const uniqueNewCards = newFeedCards.filter(card => !existingFeedCards.some(c => c.runId === card.runId));
+
+      // Process each run to update runs state
+      for (const runDetail of runs) {
+        if (newRuns[runDetail.id]) continue; // Skip existing
+
+        const events = (runDetail.events || []) as TraceEvent[];
+        let agentId = '';
+        let agentName = '';
+        let agentAvatar: string | undefined;
+
+        if (events.length > 0) {
+          agentId = events[0].agent_id || '';
+          const agent = agentsList.find(a => a.id === agentId);
+          agentName = agent?.name || agentId;
+          agentAvatar = agent?.avatar;
+        }
+
+        const messages = parseTraceEventsToMessages(
+          events,
+          runDetail.id,
+          agentList
+        );
+
+        newRuns[runDetail.id] = {
+          runId: runDetail.id,
+          agentId,
+          agentName,
+          agentAvatar,
+          status: runDetail.status as 'running' | 'completed' | 'failed',
+          messages,
+          startedAt: runDetail.created_at ? new Date(runDetail.created_at).getTime() : Date.now(),
+          completedAt: runDetail.completed_at ? new Date(runDetail.completed_at).getTime() : undefined,
+        };
+        newRunIds.push(runDetail.id);
+      }
+
+      // Append new runIds at the END (oldest position)
+      const combinedRunIds = [...existingRunIds, ...newRunIds];
+      const combinedFeedCards = [...existingFeedCards, ...uniqueNewCards];
+
+      // Calculate new offset and hasMore
+      const newOffset = taskState.historyOffset + runs.length;
+      const newHasMore = newOffset < (total ?? taskState.totalRunsCount);
+
+      return {
+        taskStates: {
+          ...state.taskStates,
+          [taskId]: {
+            ...taskState,
+            runs: newRuns,
+            runIds: combinedRunIds,
+            feedCards: combinedFeedCards,
+            historyOffset: newOffset,
+            hasMoreHistory: newHasMore,
+          },
         },
       };
     });
