@@ -351,7 +351,7 @@ export default function WorkspaceSettings() {
   // OAuth login - open in current tab
   const handleOAuthLogin = async () => {
     // 使用 Web OAuth 回调（而非 at:// URI scheme）
-    const redirectUri = encodeURIComponent('http://127.0.0.1:8816/auth/callback');
+    const redirectUri = encodeURIComponent('http://localhost:8816/auth/callback');
     const oauthUrl = `https://account.opl.chat/oidc/auth?client_id=7wf1j4lyz6kboz7vrac4m&redirect_uri=${redirectUri}&response_type=code&scope=openid%20custom_data`;
 
     // 直接在当前标签页打开 OAuth 授权页面

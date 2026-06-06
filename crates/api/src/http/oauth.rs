@@ -20,7 +20,7 @@ const CLIENT_SECRET: &str = "sf47VE8gyCkBxHkwv4vWHtXOvybcjBzo";
 const TOKEN_ENDPOINT: &str = "https://account.opl.chat/oidc/token";
 const USERINFO_ENDPOINT: &str = "https://account.opl.chat/oidc/me";
 const LLM_PROVIDER_BASE_URL: &str = "http://8.130.212.230:21062/v1/";
-const REDIRECT_URI: &str = "http://127.0.0.1:8816/auth/callback";
+const REDIRECT_URI: &str = "http://localhost:8816/auth/callback";
 
 /// OPL 认证信息存储结构
 #[derive(Debug, Serialize, Deserialize)]
