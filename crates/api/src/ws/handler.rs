@@ -149,24 +149,11 @@ async fn ws_handler(
     // 订阅追踪器
     let subscription_tracker = SubscriptionTracker::new();
 
-    // 订阅 OAuth 事件广播
-    let mut oauth_rx = crate::oauth_event::subscribe_oauth_events();
-
     // 心跳定时器
     let mut heartbeat = interval(Duration::from_secs(HEARTBEAT_INTERVAL_SECS));
     let mut last_pong = Instant::now();
 
     loop {
-        // 创建 OAuth 事件的 future
-        let oauth_future = async {
-            if let Some(ref mut rx) = oauth_rx {
-                rx.recv().await.ok()
-            } else {
-                // 如果没有订阅，返回 pending 永不完成
-                std::future::pending::<Option<crate::oauth_event::OAuthProviderReady>>().await
-            }
-        };
-
         // 使用 biased 模式确保心跳检测能执行，不会被大量事件饿死
         tokio::select! {
             biased;
@@ -184,17 +171,6 @@ async fn ws_handler(
                     break;
                 }
                 // 后端不再主动发 ping，由前端负责心跳
-            }
-
-            // 处理 OAuth Provider Ready 事件
-            Some(provider) = oauth_future => {
-                tracing::info!("Session {} received OAuth provider ready: {}", session_id, provider.provider_name);
-                let server_msg = ServerMessage::event("oauth-provider-ready", serde_json::to_value(&provider).unwrap_or(serde_json::Value::Null));
-                if let Ok(json) = server_msg.to_json() {
-                    if session.text(json).await.is_err() {
-                        tracing::error!("Failed to send oauth-provider-ready event");
-                    }
-                }
             }
 
             // 处理客户端消息

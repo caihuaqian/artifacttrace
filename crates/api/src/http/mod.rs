@@ -14,4 +14,4 @@ pub use models::fetch_models;
 pub use docs::{get_user_guide, get_user_guide_image};
 pub use versions::{list_versions, get_version_content, restore_version, delete_version};
 pub use templates::list_templates;
-pub use oauth::{oauth_status, oauth_logout};
+pub use oauth::{oauth_callback, oauth_status, oauth_logout};

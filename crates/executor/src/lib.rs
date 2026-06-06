@@ -12,6 +12,7 @@ pub mod mcp;
 pub mod tool_context;
 pub mod tool_context_registry;
 pub mod external_loop;
+pub mod bundled_node;
 
 pub use error::ExecutorError;
 pub use tool::{Tool, ToolError, ToolOutput};

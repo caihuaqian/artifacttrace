@@ -88,10 +88,14 @@ bash start.sh
 Settings path: .at/settings.json
 Loaded settings from: .at/settings.json
 Host: 127.0.0.1
-Port: 9090
+Port: 8816
 Workspace: .at/../
-Starting ArtifactTrace WebSocket API server at 127.0.0.1:9090/ws
+Starting ArtifactTrace WebSocket API server at 127.0.0.1:8816/ws
 ```
+
+### 浏览器操作依赖
+
+如需使用浏览器操作功能（Playwright MCP），请参阅 [README.dependencies.md](README.dependencies.md)。
 
 ### 访问界面
 

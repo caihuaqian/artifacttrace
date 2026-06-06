@@ -7,8 +7,6 @@ use std::path::PathBuf;
 use tracing_subscriber::EnvFilter;
 
 mod commands;
-mod uri_scheme;
-mod oauth;
 
 /// ArtifactTrace CLI
 #[derive(Parser)]
@@ -195,71 +193,6 @@ async fn main() -> anyhow::Result<()> {
             };
 
             println!("Settings path: {}", settings_path.display());
-
-            // 注册 URI scheme (at://)
-            let exe_path = std::env::current_exe()
-                .unwrap_or_else(|_| PathBuf::from("./at"));
-
-            tracing::info!("Executable path: {}", exe_path.display());
-            println!("Executable path: {}", exe_path.display());
-
-            if !uri_scheme::is_registered("at") {
-                println!("Registering at:// URI scheme for OAuth callbacks...");
-                tracing::info!("Attempting to register at:// URI scheme...");
-
-                match uri_scheme::register("at", &exe_path) {
-                    Ok(_) => {
-                        tracing::info!("Successfully registered at:// URI scheme");
-                        println!("✅ Successfully registered at:// URI scheme");
-                    }
-                    Err(e) => {
-                        tracing::error!("Failed to register URI scheme: {}", e);
-                        eprintln!("⚠️ Warning: Failed to register URI scheme: {}", e);
-                        eprintln!("   OAuth callbacks may not work properly.");
-                        eprintln!("   You may need to manually register or use HTTP callback.");
-                    }
-                }
-            } else {
-                tracing::info!("at:// URI scheme already registered");
-                println!("✅ at:// URI scheme already registered");
-            }
-
-            // 检查是否通过 URI scheme 启动（处理 OAuth 回调）
-            let args: Vec<String> = std::env::args().collect();
-            if args.len() > 1 && args[1].starts_with("at://") {
-                // 处理 OAuth 回调
-                println!("Detected URI scheme callback: {}", args[1]);
-                if let Some((host, code)) = uri_scheme::handle_uri_callback(&args[1]) {
-                    println!("OAuth callback from {}: code={}", host, code);
-
-                    if host == "opl.chat" {
-                        // 获取 workspace_root（在 settings 加载前）
-                        let exe_dir = std::env::current_exe()
-                            .ok()
-                            .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-                            .unwrap_or_else(|| PathBuf::from("."));
-
-                        // 处理 OAuth 回调，换取 token 和 api_key
-                        match oauth::handle_oauth_callback(&exe_dir, &code).await {
-                            Ok(auth_info) => {
-                                println!("✅ OAuth authentication successful!");
-                                println!("   User ID: {}", auth_info.user_id);
-                                println!("   API Key: {} chars", auth_info.llm_api_key.len());
-                                println!("   Provider URL: {}", auth_info.provider_base_url);
-                                println!("   Saved to: .at/opl.chat.auth.json");
-                                println!("\nYou can now use the 'opl' provider in your settings.");
-                            }
-                            Err(e) => {
-                                eprintln!("❌ OAuth authentication failed: {}", e);
-                                return Err(anyhow::anyhow!("OAuth failed: {}", e));
-                            }
-                        }
-                    } else {
-                        println!("Unknown OAuth provider: {}", host);
-                    }
-                    return Ok(());
-                }
-            }
 
             if settings_path.exists() {
                 match artifacttrace_api::init_settings_from(&settings_path) {

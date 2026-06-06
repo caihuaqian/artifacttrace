@@ -8,6 +8,7 @@ use std::time::Duration;
 use portable_pty::{PtySize, CommandBuilder, native_pty_system, ExitStatus, ChildKiller};
 
 use crate::error::ExecutorError;
+use crate::bundled_node::build_env_for_external_agent;
 
 use super::types::OutputCallback;
 
@@ -47,6 +48,13 @@ pub async fn execute_with_pty(
         cmd.arg("-c");
         cmd.arg(shell_cmd);
         cmd.cwd(working_dir);
+
+        // 设置打包的 Node/Playwright 环境（兼容已有 PATH）
+        if let Some((path, node_path)) = build_env_for_external_agent() {
+            cmd.env("PATH", path);
+            cmd.env("NODE_PATH", node_path);
+            tracing::info!("execute_with_pty: set bundled PATH and NODE_PATH");
+        }
     }
 
     #[cfg(windows)]
@@ -55,6 +63,13 @@ pub async fn execute_with_pty(
     {
         cmd.args(["/C", shell_cmd]);
         cmd.cwd(working_dir);
+
+        // 设置打包的 Node/Playwright 环境（兼容已有 PATH）
+        if let Some((path, node_path)) = build_env_for_external_agent() {
+            cmd.env("PATH", path);
+            cmd.env("NODE_PATH", node_path);
+            tracing::info!("execute_with_pty: set bundled PATH and NODE_PATH");
+        }
     }
 
     let mut child = match pair.slave.spawn_command(cmd) {

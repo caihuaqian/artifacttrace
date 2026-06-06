@@ -97,9 +97,6 @@ pub fn create_app(frontend_path: Option<PathBuf>) -> App<impl actix_web::dev::Se
         .route("/api/files/{task_id}/move", web::post().to(crate::http::move_file))
         // Models API - 代理获取 LLM 模型列表
         .route("/api/models/fetch", web::post().to(crate::http::fetch_models))
-        // OAuth API - 认证状态
-        .route("/api/oauth/status", web::get().to(crate::http::oauth_status))
-        .route("/api/oauth/logout", web::delete().to(crate::http::oauth_logout))
         // Docs API - 用户手册
         .route("/api/docs/user-guide", web::get().to(crate::http::get_user_guide))
         .route("/api/docs/user-guide/images/{filename}", web::get().to(crate::http::get_user_guide_image))
@@ -110,6 +107,11 @@ pub fn create_app(frontend_path: Option<PathBuf>) -> App<impl actix_web::dev::Se
         .route("/api/tasks/{task_id}/files/{path}/versions/{blob_id}", web::delete().to(crate::http::delete_version))
         // Templates API - 模板列表
         .route("/api/templates", web::get().to(crate::http::list_templates))
+        // OAuth API - 认证状态和注销
+        .route("/api/oauth/status", web::get().to(crate::http::oauth_status))
+        .route("/api/oauth/logout", web::delete().to(crate::http::oauth_logout))
+        // OAuth callback - Web OAuth 认证回调
+        .route("/auth/callback", web::get().to(crate::http::oauth_callback))
         // WebSocket 入口
         .route("/ws", actix_web::web::get().to(ws::ws_index))
         // Terminal WebSocket 入口 (PTY streaming)
@@ -175,9 +177,6 @@ pub async fn run_server(host: &str, port: u16) -> std::io::Result<()> {
 
     // Initialize HistoryManager for context optimization
     init_history_manager(workspace_root.clone());
-
-    // Initialize OAuth event broadcast channel
-    crate::oauth_event::init_oauth_event_channel();
 
     // Initialize Agent Registry
     if let Err(e) = crate::agent_registry::init_agent_registry(&workspace_root) {

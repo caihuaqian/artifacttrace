@@ -16,6 +16,7 @@ use tokio::task::JoinHandle;
 use super::protocol::{McpRequest, McpResponse};
 use super::transport::{McpTransport, spawn_jsonrpc_reader, stream_transport_send};
 use crate::tool::ToolError;
+use crate::bundled_node::{find_bundled_node_playwright, build_compatible_path, build_compatible_node_path, BundledNodeInfo};
 
 /// MCP transport that communicates with a child process over stdin/stdout.
 ///
@@ -43,19 +44,50 @@ pub struct StdioTransport {
 
 /// Load user's shell environment variables (PATH, etc.)
 /// This is needed because GUI apps don't inherit shell profile settings.
+///
+/// Priority order:
+/// 1. Bundled Node.js in node_playwright directory (CLI/打包部署)
+/// 2. Bundled Node.js in app bundle (macOS app structure)
+/// 3. Shell profile environment (fallback)
 fn load_shell_env() -> HashMap<String, String> {
     let mut env = HashMap::new();
 
     tracing::info!("=== Loading Shell Environment ===");
 
-    // First, check for bundled Node.js in the app bundle
+    // First, check for bundled Node.js in node_playwright directory (CLI/打包部署)
+    let bundled_info = find_bundled_node_playwright();
+    if bundled_info.found {
+        tracing::info!("Found bundled Node.js at: {:?}", bundled_info.node_bin);
+        tracing::info!("Found bundled Playwright at: {:?}", bundled_info.playwright_path);
+
+        // Build PATH with bundled node prepended (兼容已有 PATH)
+        let path = build_compatible_path(&bundled_info);
+        // Build NODE_PATH with bundled playwright prepended (兼容已有 NODE_PATH)
+        let node_path = build_compatible_node_path(&bundled_info);
+
+        env.insert("PATH".to_string(), path.clone());
+        env.insert("NODE_PATH".to_string(), node_path.clone());
+
+        // Also set HOME
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/Users".to_string());
+        env.insert("HOME".to_string(), home);
+
+        tracing::info!("=== Bundled Node Environment Loaded ===");
+        tracing::info!("PATH: {}", path);
+        tracing::info!("NODE_PATH: {}", node_path);
+        return env;
+    }
+
+    tracing::info!("No bundled Node.js found in node_playwright, checking app bundle...");
+
+    // Second, check for bundled Node.js in the app bundle (macOS app structure)
     // This is typically at: <app>/Contents/MacOS/node/
     let exe_path = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("/"));
     let app_dir = exe_path.parent().unwrap_or(std::path::Path::new("/"));
     let bundled_node_path = app_dir.join("node");
 
     if bundled_node_path.exists() {
-        tracing::info!("Found bundled Node.js at: {:?}", bundled_node_path);
+        tracing::info!("Found bundled Node.js in app bundle at: {:?}", bundled_node_path);
         let bundled_npx = bundled_node_path.join("npx");
         let bundled_node_bin = bundled_node_path.join("node");
 
@@ -72,7 +104,7 @@ fn load_shell_env() -> HashMap<String, String> {
             let home = std::env::var("HOME").unwrap_or_else(|_| "/Users".to_string());
             env.insert("HOME".to_string(), home);
 
-            tracing::info!("=== Bundled Node Environment Loaded ===");
+            tracing::info!("=== App Bundle Node Environment Loaded ===");
             tracing::info!("PATH: {}", env.get("PATH").unwrap());
             return env;
         }
@@ -85,7 +117,7 @@ fn load_shell_env() -> HashMap<String, String> {
     tracing::info!("Current HOME: {}", std::env::var("HOME").unwrap_or_else(|_| "not set".to_string()));
     tracing::info!("Current SHELL: {}", std::env::var("SHELL").unwrap_or_else(|_| "not set".to_string()));
 
-    // Try to get shell environment using the user's default shell
+    // Fallback: Try to get shell environment using the user's default shell
     // This captures PATH and other variables from ~/.zshrc, ~/.bash_profile, etc.
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
     tracing::info!("Attempting to load environment from shell: {}", shell);
@@ -239,10 +271,27 @@ impl StdioTransport {
             .envs(&combined_env)
             .output();
 
+        // 特别处理 node 命令，显示使用的是打包的还是系统的
+        let bundled_info = find_bundled_node_playwright();
+        if command == "node" && bundled_info.found {
+            tracing::info!("[{}] Bundled Node.js location: {:?}", server_name, bundled_info.node_bin);
+            tracing::info!("[{}] Bundled Node.js bin dir: {:?}", server_name, bundled_info.node_bin_dir);
+            tracing::info!("[{}] Bundled Playwright NODE_PATH: {:?}", server_name, bundled_info.playwright_path);
+        }
+
         match which_result {
             Ok(output) if output.status.success() => {
-                let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                tracing::info!("[{}] Command '{}' found at: {}", server_name, command, path);
+                let resolved_path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                // 判断是否使用了打包的 node
+                if command == "node" && bundled_info.found {
+                    if resolved_path.contains("node_playwright") {
+                        tracing::info!("[{}] ✓ Using BUNDLED Node.js: {}", server_name, resolved_path);
+                    } else {
+                        tracing::warn!("[{}] ⚠ Using SYSTEM Node.js: {} (bundled Node at {:?} was not selected)",
+                            server_name, resolved_path, bundled_info.node_bin);
+                    }
+                }
+                tracing::info!("[{}] Command '{}' resolved to: {}", server_name, command, resolved_path);
             }
             Ok(_) => {
                 tracing::error!(

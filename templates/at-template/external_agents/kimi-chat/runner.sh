@@ -582,9 +582,10 @@ PYEOF
   }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "0")
   debug_log "Initial segment count: $initial_count"
 
-  # 阶段1：等待新 segment 出现（最长等待 30 秒）
+  # 阶段1：等待新 segment 出现或完成标志出现（最长等待 15 秒）
+  # 优化：如果完成标志已出现，直接跳过此阶段
   local segment_wait=0
-  local max_segment_wait=30
+  local max_segment_wait=15
 
   while [[ $segment_wait -lt $max_segment_wait ]] && [[ $total_waited -lt $max_total_wait ]]; do
     pw_cli eval "() => { window.scrollTo(0, document.body.scrollHeight); }" 2>&1 || true
@@ -594,14 +595,29 @@ PYEOF
       return String(segments.length);
     }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "0")
 
+    # 同时检测完成标志（快速跳过）
+    local early_flag=$(pw_cli eval "() => {
+      const segments = document.querySelectorAll('.segment-content');
+      const lastSegment = segments.length > 0 ? segments[segments.length - 1] : null;
+      if (!lastSegment) return '0';
+      if (lastSegment.querySelector('.segment-assistant-actions')) return '1';
+      if (lastSegment.querySelectorAll('.icon-button').length > 0) return '1';
+      return '0';
+    }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "0")
+
+    # 如果 segment 数量增加 或 完成标志已出现，跳过等待
     if [[ "$current_count" -gt "$initial_count" ]]; then
       debug_log "New segment appeared: $current_count"
       break
     fi
+    if [[ "$early_flag" == "1" ]]; then
+      debug_log "Completion flag already present, skipping segment wait"
+      break
+    fi
 
-    sleep 2
-    segment_wait=$((segment_wait + 2))
-    total_waited=$((total_waited + 2))
+    sleep 1
+    segment_wait=$((segment_wait + 1))
+    total_waited=$((total_waited + 1))
   done
 
   # 阶段2：等待内容稳定（完成条件：完成标志出现 + 内容稳定 3 秒）
@@ -653,19 +669,21 @@ PYEOF
       return String(contentBox.innerText.length);
     }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "0")
 
-    # 内容稳定计数：长度不变 + 有完成标志（或内容足够长时只依赖稳定）
-    if [[ "$current_len" == "$last_len" ]] && [[ "$current_len" -gt 50 ]]; then
+    # 内容稳定计数：长度不变
+    # 逻辑：有完成标志时，只要内容稳定即可（不要求长度）
+    #       无完成标志时，需要内容足够长（>50）才计数
+    if [[ "$current_len" == "$last_len" ]] && [[ "$current_len" -gt 0 ]]; then
       if [[ "$has_completion_flag" == "1" ]]; then
+        # 有完成标志，只要内容稳定就计数（不限长度）
         stable_count=$((stable_count + 1))
         debug_log "Stable with completion flag: len=$current_len, stable_count=$stable_count"
-      elif [[ "$current_len" -gt 200 ]]; then
-        # 如果内容足够长且稳定，即使没有完成标志也计数（兜底）
+      elif [[ "$current_len" -gt 50 ]]; then
+        # 无完成标志，但内容足够长且稳定，计数（兜底）
         stable_count=$((stable_count + 1))
         debug_log "Stable (long content fallback): len=$current_len, stable_count=$stable_count"
       else
         stable_count=0
-        last_len="$current_len"
-        debug_log "Stable but no flag and short: len=$current_len, flag=$has_completion_flag"
+        debug_log "Stable but short and no flag: len=$current_len, flag=$has_completion_flag"
       fi
     else
       stable_count=0
@@ -673,13 +691,13 @@ PYEOF
       debug_log "Changed: len=$current_len, flag=$has_completion_flag"
     fi
 
-    # 完成条件：连续 3 秒稳定（有完成标志或长内容兜底）
+    # 完成条件：连续稳定检测（有完成标志或长内容兜底）
     if [[ $stable_count -ge 3 ]]; then
-      debug_log "Reply completed: stable for 3 seconds (len=$current_len, flag=$has_completion_flag)"
+      debug_log "Reply completed: stable for $stable_count checks (len=$current_len, flag=$has_completion_flag)"
       break
     fi
 
-    sleep 1
+    sleep 0.5
     total_waited=$((total_waited + 1))
   done
 

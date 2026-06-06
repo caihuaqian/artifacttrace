@@ -33,44 +33,11 @@ log_info() { echo -e "${GREEN}[INFO]${NC} $1"; }
 log_warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
 log_error() { echo -e "${RED}[ERROR]${NC} $1"; }
 
-# 创建启动脚本
-create_start_scripts() {
-    local TARGET_DIR=$1
-
-    # Linux/macOS 启动脚本
-    cat > "${TARGET_DIR}/start.sh" << 'EOF'
-#!/bin/bash
-cd "$(dirname "$0")"
-SETTINGS_FILE=".at/settings.json"
-if [ ! -f "$SETTINGS_FILE" ]; then
-    echo "Error: $SETTINGS_FILE not found"
-    exit 1
-fi
-if [ "$1" == "--debug" ]; then
-    export RUST_LOG=debug
-    echo "Starting with debug logging..."
-else
-    export RUST_LOG=info
-fi
-./at serve -s "$SETTINGS_FILE"
-EOF
-    chmod +x "${TARGET_DIR}/start.sh"
-
-    # Windows 启动脚本
-    cat > "${TARGET_DIR}/start.bat" << 'EOF'
-@echo off
-cd /d "%~dp0"
-if not exist ".at\settings.json" (
-    echo Error: .at\settings.json not found
-    exit /b 1
-)
-at.exe serve -s .at\settings.json
-EOF
-}
-
 # 复制公共文件（从 at-template 复制完整结构）
+# 参数: TARGET_DIR, PLATFORM (linux/macos/windows)
 copy_common_files() {
     local TARGET_DIR=$1
+    local PLATFORM=$2
 
     # 复制整个模板目录结构
     cp -r "${TEMPLATE_DIR}/agents" "${TARGET_DIR}/"
@@ -89,6 +56,27 @@ copy_common_files() {
     cp "${TEMPLATE_DIR}/AGENTS.md" "${TARGET_DIR}/" 2>/dev/null || true
     cp "${TEMPLATE_DIR}/TOOLS.md" "${TARGET_DIR}/" 2>/dev/null || true
 
+    # 复制 docs 目录（项目文档）
+    if [ -d "./docs" ]; then
+        cp -r "./docs" "${TARGET_DIR}/"
+    else
+        log_warn "./docs not found, skipping"
+    fi
+
+    # 复制 README.md
+    if [ -f "README.md" ]; then
+        cp "README.md" "${TARGET_DIR}/"
+    else
+        log_warn "README.md not found, skipping"
+    fi
+
+    # 复制 README.dependencies.md
+    if [ -f "README.dependencies.md" ]; then
+        cp "README.dependencies.md" "${TARGET_DIR}/"
+    else
+        log_warn "README.dependencies.md not found, skipping"
+    fi
+
     # 复制前端
     if [ -d "frontend/dist" ]; then
         mkdir -p "${TARGET_DIR}/frontend"
@@ -97,8 +85,68 @@ copy_common_files() {
         log_warn "frontend/dist not found, skipping frontend"
     fi
 
-    # 创建启动脚本（覆盖模板中的）
-    create_start_scripts "${TARGET_DIR}"
+    # 复制启动脚本（按平台区分）
+    if [ "$PLATFORM" == "windows" ]; then
+        # Windows 只需要 .bat
+        cp "scripts/start.bat" "${TARGET_DIR}/"
+    else
+        # Linux/macOS 只需要 .sh
+        cp "scripts/start.sh" "${TARGET_DIR}/"
+        chmod +x "${TARGET_DIR}/start.sh"
+    fi
+
+    # 复制打包的 Node.js 和 Playwright（node_playwright 目录）
+    # 位置：项目根目录 ../node_playwright/
+    NODE_PLAYWRIGHT_DIR="../node_playwright"
+    if [ -d "${NODE_PLAYWRIGHT_DIR}" ]; then
+        log_info "Copying bundled Node.js and Playwright..."
+
+        # 创建 node_playwright 目录结构
+        mkdir -p "${TARGET_DIR}/node_playwright"
+
+        # 复制 dependentlib（所有平台共用）
+        if [ -d "${NODE_PLAYWRIGHT_DIR}/dependentlib" ]; then
+            cp -r "${NODE_PLAYWRIGHT_DIR}/dependentlib" "${TARGET_DIR}/node_playwright/"
+            log_info "  ✓ copied dependentlib/playwright"
+        else
+            log_warn "  dependentlib not found"
+        fi
+
+        # 根据平台复制对应的 Node.js
+        local NODE_SUBDIR=""
+        case "$PLATFORM" in
+            linux)
+                NODE_SUBDIR="node-linux-x64"
+                ;;
+            macos)
+                # macOS ARM64 使用 node-darwin-arm64，Intel 使用 node-darwin-x64
+                # 这个函数不知道具体的 macos-arm 还是 macos-x86，由调用方决定
+                # 这里 macos 默认使用 arm64（更常见）
+                NODE_SUBDIR="node-darwin-arm64"
+                ;;
+            macos-arm)
+                NODE_SUBDIR="node-darwin-arm64"
+                ;;
+            macos-x86)
+                NODE_SUBDIR="node-darwin-x64"
+                ;;
+            windows)
+                NODE_SUBDIR="node-win-x64"
+                ;;
+            *)
+                log_warn "  Unknown platform for Node.js: $PLATFORM"
+                ;;
+        esac
+
+        if [ -n "$NODE_SUBDIR" ] && [ -d "${NODE_PLAYWRIGHT_DIR}/${NODE_SUBDIR}" ]; then
+            cp -r "${NODE_PLAYWRIGHT_DIR}/${NODE_SUBDIR}" "${TARGET_DIR}/node_playwright/"
+            log_info "  ✓ copied ${NODE_SUBDIR}"
+        else
+            log_warn "  Node.js for ${NODE_SUBDIR} not found"
+        fi
+    else
+        log_warn "node_playwright directory not found at ${NODE_PLAYWRIGHT_DIR}"
+    fi
 }
 
 # 构建 Linux x86_64
@@ -118,7 +166,7 @@ build_linux() {
     cp target/x86_64-unknown-linux-gnu/release/at "${DIST_DIR}/at-linux-x86_64/at/"
     cp target/x86_64-unknown-linux-gnu/release/atc "${DIST_DIR}/at-linux-x86_64/at/"
 
-    copy_common_files "${DIST_DIR}/at-linux-x86_64/at"
+    copy_common_files "${DIST_DIR}/at-linux-x86_64/at" "linux"
 
     tar -czf "${DIST_DIR}/artifacttrace-${VERSION}-linux-x86_64.tar.gz" -C "${DIST_DIR}/at-linux-x86_64" at
     rm -rf "${DIST_DIR}/at-linux-x86_64"
@@ -136,7 +184,7 @@ build_macos_arm() {
     cp target/aarch64-apple-darwin/release/at "${DIST_DIR}/at-macos-arm64/at/"
     cp target/aarch64-apple-darwin/release/atc "${DIST_DIR}/at-macos-arm64/at/"
 
-    copy_common_files "${DIST_DIR}/at-macos-arm64/at"
+    copy_common_files "${DIST_DIR}/at-macos-arm64/at" "macos-arm"
 
     tar -czf "${DIST_DIR}/artifacttrace-${VERSION}-macos-arm64.tar.gz" -C "${DIST_DIR}/at-macos-arm64" at
     rm -rf "${DIST_DIR}/at-macos-arm64"
@@ -154,7 +202,7 @@ build_macos_x86() {
     cp target/x86_64-apple-darwin/release/at "${DIST_DIR}/at-macos-x86_64/at/"
     cp target/x86_64-apple-darwin/release/atc "${DIST_DIR}/at-macos-x86_64/at/"
 
-    copy_common_files "${DIST_DIR}/at-macos-x86_64/at"
+    copy_common_files "${DIST_DIR}/at-macos-x86_64/at" "macos-x86"
 
     tar -czf "${DIST_DIR}/artifacttrace-${VERSION}-macos-x86_64.tar.gz" -C "${DIST_DIR}/at-macos-x86_64" at
     rm -rf "${DIST_DIR}/at-macos-x86_64"
@@ -184,7 +232,7 @@ build_windows() {
     cp target/x86_64-pc-windows-gnu/release/at.exe "${DIST_DIR}/at-windows-x86_64/at/"
     cp target/x86_64-pc-windows-gnu/release/atc.exe "${DIST_DIR}/at-windows-x86_64/at/"
 
-    copy_common_files "${DIST_DIR}/at-windows-x86_64/at"
+    copy_common_files "${DIST_DIR}/at-windows-x86_64/at" "windows"
 
     cd "${DIST_DIR}"
     zip -r "artifacttrace-${VERSION}-windows-x86_64.zip" at-windows-x86_64/at
@@ -199,26 +247,21 @@ show_help() {
     echo "ArtifactTrace Build Script"
     echo ""
     echo "Usage:"
-    echo "  $0                    Build all platforms (with frontend)"
-    echo "  $0 --skip-frontend    Skip frontend build"
-    echo "  $0 linux              Build Linux x86_64 only (with frontend)"
+    echo "  $0                    Build all platforms"
+    echo "  $0 linux              Build Linux x86_64 only"
     echo "  $0 macos-arm          Build macOS ARM64 only"
     echo "  $0 macos-x86          Build macOS x86_64 only"
     echo "  $0 windows            Build Windows x86_64 only"
     echo "  $0 linux macos-arm    Build multiple platforms"
     echo ""
-    echo "Options:"
-    echo "  --skip-frontend       Skip frontend build (use existing dist)"
-    echo "  -h, --help            Show this help"
-    echo ""
     echo "Available platforms:"
-    echo "  linux        - Linux x86_64 (uses rustup target)"
+    echo "  linux        - Linux x86_64 (uses cargo-zigbuild)"
     echo "  macos-arm    - macOS ARM64 (Apple Silicon)"
     echo "  macos-x86    - macOS x86_64 (Intel Mac)"
     echo "  windows      - Windows x86_64 (requires cargo-zigbuild)"
     echo ""
     echo "Requirements:"
-    echo "  - cargo-zigbuild: cargo install cargo-zigbuild (for windows on macOS)"
+    echo "  - cargo-zigbuild: cargo install cargo-zigbuild (for linux/windows on macOS)"
     echo "  - pnpm: for frontend build"
 }
 
@@ -228,39 +271,27 @@ show_help() {
 
 cd "$(dirname "$0")"
 
-# 构建前端（默认构建，除非指定 --skip-frontend）
-if [ "$SKIP_FRONTEND" = false ]; then
-    log_info "Building frontend..."
-    if [ -d "frontend" ]; then
-        cd frontend
-        pnpm install
-        pnpm build
-        cd ..
-        log_info "✓ Frontend build completed"
-    else
-        log_error "frontend directory not found!"
-        exit 1
-    fi
+# 构建前端
+log_info "Building frontend..."
+if [ -d "frontend" ]; then
+    cd frontend
+    pnpm install
+    pnpm build
+    cd ..
+    log_info "✓ Frontend build completed"
 else
-    log_warn "Skipping frontend build (--skip-frontend)"
-    if [ ! -d "frontend/dist" ]; then
-        log_error "frontend/dist not found! Cannot skip frontend build."
-        exit 1
-    fi
+    log_error "frontend directory not found!"
+    exit 1
 fi
 
 # 解析参数
 PLATFORMS=()
-SKIP_FRONTEND=false
 
 for arg in "$@"; do
     case $arg in
         -h|--help|help)
             show_help
             exit 0
-            ;;
-        --skip-frontend)
-            SKIP_FRONTEND=true
             ;;
         linux|macos-arm|macos-x86|windows)
             PLATFORMS+=("$arg")
@@ -322,9 +353,3 @@ fi
 echo ""
 log_info "Output files in ${DIST_DIR}/:"
 ls -lh "${DIST_DIR}"/*.tar.gz "${DIST_DIR}"/*.zip 2>/dev/null || log_warn "No output files found"
-
-echo ""
-log_info "Installation:"
-echo "  tar -xzf artifacttrace-${VERSION}-linux-x86_64.tar.gz"
-echo "  cd at"
-echo "  ./start.sh"
