@@ -177,6 +177,14 @@ export {
   type ToolsListResponse,
 } from './toolsApi';
 
+// Memory Import API
+export {
+  createImportRun,
+  type ImportSourceRequest,
+  type ImportSourceResult,
+  type CreateImportRunResponse,
+} from './memoryApi';
+
 //! Export prompt context (from runApi context)
 export { tasksExportPrompt, type ExportPromptParams, type ExportPromptResult } from './exportApi';
 
