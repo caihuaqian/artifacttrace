@@ -479,6 +479,20 @@
     "openInTab": "在 Tab 中打开",
     "triggerMessage": "触发消息"
   },
+  "memoryImport": {
+    "button": "导入 Qwen 记忆",
+    "importing": "导入中...",
+    "result.conversations": "对话数",
+    "result.messages": "消息数",
+    "result.outputFile": "输出文件",
+    "error.BROWSER_UNAVAILABLE": "Chrome 浏览器未启动，请先启动",
+    "error.SOURCE_LOGIN_REQUIRED": "请先登录 Qwen",
+    "error.PLAYWRIGHT_FAILED": "Playwright 执行失败",
+    "error.SOURCE_COLLECT_FAILED": "抓取失败，Qwen 页面可能已变化",
+    "error.UNSUPPORTED_SOURCE": "不支持的来源",
+    "error.INVALID_PARAMS": "请求参数错误",
+    "error.default": "导入失败"
+  },
   "preview": {
     "loading": "加载中...",
     "zoom": "缩放",

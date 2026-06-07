@@ -479,6 +479,20 @@
     "openInTab": "Open in Tab",
     "triggerMessage": "Trigger Message"
   },
+  "memoryImport": {
+    "button": "Import Qwen Memory",
+    "importing": "Importing...",
+    "result.conversations": "Conversations",
+    "result.messages": "Messages",
+    "result.outputFile": "Output File",
+    "error.BROWSER_UNAVAILABLE": "Chrome browser not running, please start it first",
+    "error.SOURCE_LOGIN_REQUIRED": "Please login to Qwen first",
+    "error.PLAYWRIGHT_FAILED": "Playwright execution failed",
+    "error.SOURCE_COLLECT_FAILED": "Collection failed, Qwen page may have changed",
+    "error.UNSUPPORTED_SOURCE": "Unsupported source",
+    "error.INVALID_PARAMS": "Invalid request parameters",
+    "error.default": "Import failed"
+  },
   "preview": {
     "loading": "Loading...",
     "zoom": "Zoom",

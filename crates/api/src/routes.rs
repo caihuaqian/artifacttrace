@@ -3,20 +3,20 @@
 //! HTTP 接口：健康检查 + Chrome 管理 + 前端静态文件服务 + History API
 //! 业务操作通过 WebSocket 实现
 
-use actix_web::{App, HttpServer, get, web, HttpRequest, HttpResponse, Responder};
+use crate::callagent_handler::init_call_agent_handler;
+use crate::config::get_workspace_root;
+use crate::file_watcher::{start_file_watcher, EventDispatcher};
+use crate::history::init_history_manager;
+use crate::run_registry::init_run_registry;
+use crate::ws;
+use crate::ws::methods::init_scheduler;
 use actix_files::NamedFile;
+use actix_web::{get, web, App, HttpRequest, HttpResponse, HttpServer, Responder};
+use artifacttrace_core::{DpmlDataRef, DpmlHead, DpmlTail, TraceEvent};
+use artifacttrace_executor::mcp::manager::get_mcp_manager;
+use artifacttrace_executor::{get_tool_context_registry, init_tool_context_registry};
 use std::path::PathBuf;
 use std::sync::Arc;
-use crate::ws;
-use crate::file_watcher::{start_file_watcher, EventDispatcher};
-use crate::config::get_workspace_root;
-use crate::run_registry::init_run_registry;
-use crate::ws::methods::init_scheduler;
-use crate::callagent_handler::init_call_agent_handler;
-use crate::history::init_history_manager;
-use artifacttrace_executor::mcp::manager::get_mcp_manager;
-use artifacttrace_executor::{init_tool_context_registry, get_tool_context_registry};
-use artifacttrace_core::{TraceEvent, DpmlTail, DpmlHead, DpmlDataRef};
 
 /// 前端静态文件目录（相对于可执行文件）
 const FRONTEND_DIST: &str = "frontend/dist";
@@ -63,18 +63,21 @@ async fn serve_spa(req: HttpRequest, frontend_dir: web::Data<Arc<PathBuf>>) -> i
 }
 
 /// 创建 Actix-web App
-pub fn create_app(frontend_path: Option<PathBuf>) -> App<impl actix_web::dev::ServiceFactory<
-    actix_web::dev::ServiceRequest,
-    Config = (),
-    Response = actix_web::dev::ServiceResponse,
-    Error = actix_web::Error,
-    InitError = (),
->> {
+pub fn create_app(
+    frontend_path: Option<PathBuf>,
+) -> App<
+    impl actix_web::dev::ServiceFactory<
+        actix_web::dev::ServiceRequest,
+        Config = (),
+        Response = actix_web::dev::ServiceResponse,
+        Error = actix_web::Error,
+        InitError = (),
+    >,
+> {
     tracing::info!("Creating app with frontend_path: {:?}", frontend_path);
 
     // 文件上传大小限制 (100MB)
-    let payload_config = web::PayloadConfig::default()
-        .limit(100 * 1024 * 1024);
+    let payload_config = web::PayloadConfig::default().limit(100 * 1024 * 1024);
 
     let app = App::new()
         // 全局 Payload 配置
@@ -90,27 +93,71 @@ pub fn create_app(frontend_path: Option<PathBuf>) -> App<impl actix_web::dev::Se
         // MCP 管理 API
         .service(crate::mcp::mcp_restart)
         // 文件操作 API
-        .route("/api/files/{task_id}/{path:.*}", web::get().to(crate::http::read_file))
-        .route("/api/files/{task_id}/{path:.*}", web::put().to(crate::http::write_file))
-        .route("/api/files/{task_id}/{path:.*}", web::delete().to(crate::http::delete_file))
-        .route("/api/files/{task_id}/{path:.*}", web::head().to(crate::http::head_file))
-        .route("/api/files/{task_id}/move", web::post().to(crate::http::move_file))
+        .route(
+            "/api/files/{task_id}/{path:.*}",
+            web::get().to(crate::http::read_file),
+        )
+        .route(
+            "/api/files/{task_id}/{path:.*}",
+            web::put().to(crate::http::write_file),
+        )
+        .route(
+            "/api/files/{task_id}/{path:.*}",
+            web::delete().to(crate::http::delete_file),
+        )
+        .route(
+            "/api/files/{task_id}/{path:.*}",
+            web::head().to(crate::http::head_file),
+        )
+        .route(
+            "/api/files/{task_id}/move",
+            web::post().to(crate::http::move_file),
+        )
         // Models API - 代理获取 LLM 模型列表
-        .route("/api/models/fetch", web::post().to(crate::http::fetch_models))
+        .route(
+            "/api/models/fetch",
+            web::post().to(crate::http::fetch_models),
+        )
+        // Memory Import API - 外部记忆导入
+        .route(
+            "/api/memory/import-runs",
+            web::post().to(crate::http::create_import_run),
+        )
         // Docs API - 用户手册
-        .route("/api/docs/user-guide", web::get().to(crate::http::get_user_guide))
-        .route("/api/docs/user-guide/images/{filename}", web::get().to(crate::http::get_user_guide_image))
+        .route(
+            "/api/docs/user-guide",
+            web::get().to(crate::http::get_user_guide),
+        )
+        .route(
+            "/api/docs/user-guide/images/{filename}",
+            web::get().to(crate::http::get_user_guide_image),
+        )
         // Version API - 文件版本管理
-        .route("/api/tasks/{task_id}/files/{path}/versions", web::get().to(crate::http::list_versions))
-        .route("/api/tasks/{task_id}/files/{path}/versions/{blob_id}", web::get().to(crate::http::get_version_content))
-        .route("/api/tasks/{task_id}/files/{path}/restore/{blob_id}", web::post().to(crate::http::restore_version))
-        .route("/api/tasks/{task_id}/files/{path}/versions/{blob_id}", web::delete().to(crate::http::delete_version))
+        .route(
+            "/api/tasks/{task_id}/files/{path}/versions",
+            web::get().to(crate::http::list_versions),
+        )
+        .route(
+            "/api/tasks/{task_id}/files/{path}/versions/{blob_id}",
+            web::get().to(crate::http::get_version_content),
+        )
+        .route(
+            "/api/tasks/{task_id}/files/{path}/restore/{blob_id}",
+            web::post().to(crate::http::restore_version),
+        )
+        .route(
+            "/api/tasks/{task_id}/files/{path}/versions/{blob_id}",
+            web::delete().to(crate::http::delete_version),
+        )
         // Templates API - 模板列表
         .route("/api/templates", web::get().to(crate::http::list_templates))
         // WebSocket 入口
         .route("/ws", actix_web::web::get().to(ws::ws_index))
         // Terminal WebSocket 入口 (PTY streaming)
-        .route("/ws/terminal/{tool_context_id}", actix_web::web::get().to(ws::terminal_ws_index));
+        .route(
+            "/ws/terminal/{tool_context_id}",
+            actix_web::web::get().to(ws::terminal_ws_index),
+        );
 
     tracing::info!("Chrome and MCP API services registered");
 
@@ -118,13 +165,9 @@ pub fn create_app(frontend_path: Option<PathBuf>) -> App<impl actix_web::dev::Se
     if let Some(frontend_dir) = frontend_path {
         let assets_path = frontend_dir.join("assets");
 
-        app
-            .app_data(web::Data::new(Arc::new(frontend_dir)))
+        app.app_data(web::Data::new(Arc::new(frontend_dir)))
             // 静态资源目录 /assets
-            .service(
-                actix_files::Files::new("/assets", assets_path)
-                    .show_files_listing()
-            )
+            .service(actix_files::Files::new("/assets", assets_path).show_files_listing())
             // SPA 路由处理 - 所有其他路径（包括根目录静态文件和 SPA 路由）
             .default_service(web::get().to(serve_spa))
     } else {
@@ -137,7 +180,11 @@ pub fn create_app(frontend_path: Option<PathBuf>) -> App<impl actix_web::dev::Se
 
 /// 启动 API 服务器（带优雅关闭）
 pub async fn run_server(host: &str, port: u16) -> std::io::Result<()> {
-    tracing::info!("Starting ArtifactTrace WebSocket API server at {}:{}/ws", host, port);
+    tracing::info!(
+        "Starting ArtifactTrace WebSocket API server at {}:{}/ws",
+        host,
+        port
+    );
 
     // Get workspace root
     let workspace_root = get_workspace_root();
@@ -175,7 +222,10 @@ pub async fn run_server(host: &str, port: u16) -> std::io::Result<()> {
 
     // Initialize Agent Registry
     if let Err(e) = crate::agent_registry::init_agent_registry(&workspace_root) {
-        tracing::warn!("Failed to initialize Agent Registry: {}. Team Context layer will be unavailable.", e);
+        tracing::warn!(
+            "Failed to initialize Agent Registry: {}. Team Context layer will be unavailable.",
+            e
+        );
     }
 
     // Initialize Run scheduler
@@ -197,7 +247,10 @@ pub async fn run_server(host: &str, port: u16) -> std::io::Result<()> {
             tracing::info!("ArtifactStore initialized successfully");
         }
         Err(e) => {
-            tracing::warn!("Failed to initialize ArtifactStore: {:?}. Relation queries will fail.", e);
+            tracing::warn!(
+                "Failed to initialize ArtifactStore: {:?}. Relation queries will fail.",
+                e
+            );
         }
     }
 
@@ -208,10 +261,17 @@ pub async fn run_server(host: &str, port: u16) -> std::io::Result<()> {
         match mcp_manager.initialize(&settings).await {
             Ok(_) => {
                 let server_names = mcp_manager.get_server_names().await;
-                tracing::info!("MCP Manager initialized with {} server(s): {:?}", server_names.len(), server_names);
+                tracing::info!(
+                    "MCP Manager initialized with {} server(s): {:?}",
+                    server_names.len(),
+                    server_names
+                );
             }
             Err(e) => {
-                tracing::warn!("Failed to initialize MCP Manager: {}. MCP tools will not be available.", e);
+                tracing::warn!(
+                    "Failed to initialize MCP Manager: {}. MCP tools will not be available.",
+                    e
+                );
             }
         }
     } else {
@@ -230,7 +290,10 @@ pub async fn run_server(host: &str, port: u16) -> std::io::Result<()> {
             tracing::info!("File watcher started successfully");
         }
         Err(e) => {
-            tracing::warn!("Failed to start file watcher: {:?}. File changes will not be tracked.", e);
+            tracing::warn!(
+                "Failed to start file watcher: {:?}. File changes will not be tracked.",
+                e
+            );
         }
     }
 
@@ -253,7 +316,9 @@ pub async fn run_server(host: &str, port: u16) -> std::io::Result<()> {
 
     // 监听 Ctrl+C 信号
     let ctrl_c = async {
-        tokio::signal::ctrl_c().await.expect("Failed to install Ctrl+C handler");
+        tokio::signal::ctrl_c()
+            .await
+            .expect("Failed to install Ctrl+C handler");
         tracing::info!("Received Ctrl+C signal, shutting down gracefully...");
 
         // First: shutdown all PTY processes
