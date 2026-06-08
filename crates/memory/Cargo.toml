@@ -1,0 +1,17 @@
+[package]
+name = "artifacttrace-memory"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+artifacttrace-llm.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+reqwest.workspace = true
+rusqlite = { version = "0.32", features = ["bundled"] }

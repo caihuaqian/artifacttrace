@@ -9,6 +9,7 @@ import {
   MenuFoldOutlined,
   BookOutlined,
   CopyOutlined,
+  DatabaseOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useLayoutStore } from '../store/layoutStore';
@@ -33,6 +34,11 @@ export default function MainLayout() {
       key: '/artifacts',
       icon: <FileSearchOutlined />,
       label: t('nav.artifacts'),
+    },
+    {
+      key: '/memory',
+      icon: <DatabaseOutlined />,
+      label: t('nav.memory'),
     },
     {
       key: '/agents',
