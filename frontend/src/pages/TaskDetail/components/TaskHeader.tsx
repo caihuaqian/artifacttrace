@@ -40,6 +40,9 @@ export function TaskHeader({ task, isRunning, activeAgentCount, onBack, agentSta
     if (msg.includes('login is required')) return t('memoryImport.error.SOURCE_LOGIN_REQUIRED');
     if (msg.includes('Playwright failed')) return t('memoryImport.error.PLAYWRIGHT_FAILED');
     if (msg.includes('Failed to collect')) return t('memoryImport.error.SOURCE_COLLECT_FAILED');
+    if (msg.includes('TencentDB-Agent-Memory') || msg.includes('/seed')) {
+      return t('memoryImport.error.TENCENTDB_SEED_FAILED');
+    }
     if (msg.includes('Unsupported')) return t('memoryImport.error.UNSUPPORTED_SOURCE');
     if (msg.includes('Invalid parameters')) return t('memoryImport.error.INVALID_PARAMS');
     return t('memoryImport.error.default');

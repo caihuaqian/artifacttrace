@@ -13,13 +13,13 @@ use super::types::{
     ExternalConversationBatchFile, ImportBatchRunResult, ImportSourceRunResult, MemoryImportError,
     QWEN_SOURCE_TYPE, SUPPORTED_IMPORT_SOURCES,
 };
+use crate::backend::tencentdb_seed::TencentDbSeedBackend;
+use crate::config::{MemoryBackendMode, MemoryImportConfig};
 use crate::engine::{
     IngestConversationsInput, IngestConversationsOutput, IngestStatus, MemoryEngine,
     MemoryEngineConfig, MemoryImportStopReason,
 };
-
-const DEFAULT_IMPORT_BATCH_SIZE: usize = 10;
-const DEFAULT_MAX_BATCH_COUNT: usize = 100;
+use crate::tencentdb::SeedResponse;
 
 /// 创建一次外部记忆导入运行。
 ///
@@ -54,39 +54,64 @@ pub async fn create_import_run_with_l1_llm(
     let started_at = chrono::Utc::now();
     let import_run_id = generate_import_run_id(started_at);
     let run_dir = storage::create_import_run_dir(workspace_root, &import_run_id)?;
+    let import_config = MemoryImportConfig::from_env();
 
-    let l1_enabled = l1_llm.is_some();
-    let mut config = MemoryEngineConfig::new(workspace_root);
-    if !l1_enabled {
-        config.l1_round_threshold = usize::MAX;
-    }
-    let engine = if let Some(l1_llm) = l1_llm {
-        MemoryEngine::new_with_l1_llm(config, l1_llm)
-    } else {
-        MemoryEngine::new(config)
+    tracing::info!(
+        "Memory import config: backend={:?}, batch_size={}, max_batch_count={}",
+        import_config.backend,
+        import_config.batch_size,
+        import_config.max_batch_count
+    );
+
+    let run_result = match import_config.backend {
+        MemoryBackendMode::LocalRust => {
+            let l1_enabled = l1_llm.is_some();
+            let mut config = MemoryEngineConfig::new(workspace_root);
+            if !l1_enabled {
+                config.l1_round_threshold = usize::MAX;
+            }
+            let engine = if let Some(l1_llm) = l1_llm {
+                MemoryEngine::new_with_l1_llm(config, l1_llm)
+            } else {
+                MemoryEngine::new(config)
+            };
+            engine
+                .start()
+                .await
+                .map_err(|err| MemoryImportError::MemoryIngestFailed {
+                    message: err.to_string(),
+                })?;
+
+            let result = run_import_sources_local(
+                &run_dir,
+                &import_run_id,
+                &input,
+                started_at,
+                &engine,
+                l1_enabled,
+                &import_config,
+            )
+            .await;
+
+            if let Err(err) = engine.shutdown().await {
+                tracing::warn!("MemoryEngine shutdown after import failed: {}", err);
+            }
+
+            result
+        }
+        MemoryBackendMode::TencentDbSeed => {
+            run_import_sources_tencentdb_seed(
+                &run_dir,
+                &import_run_id,
+                &input,
+                started_at,
+                &import_config,
+            )
+            .await
+        }
     };
-    engine
-        .start()
-        .await
-        .map_err(|err| MemoryImportError::MemoryIngestFailed {
-            message: err.to_string(),
-        })?;
 
-    let run_result = run_import_sources(
-        &run_dir,
-        &import_run_id,
-        &input,
-        started_at,
-        &engine,
-        l1_enabled,
-    )
-    .await;
-
-    if let Err(err) = engine.shutdown().await {
-        tracing::warn!("MemoryEngine shutdown after import failed: {}", err);
-    }
-
-    let (source_results, all_conversations, memory_ingests) = match run_result {
+    let (source_results, all_conversations, memory_ingests, tencentdb_seed) = match run_result {
         Ok(output) => output,
         Err(err) => {
             let _ = storage::write_debug_log(
@@ -106,7 +131,10 @@ pub async fn create_import_run_with_l1_llm(
     let finished_at = chrono::Utc::now();
     let conversation_count = all_conversations.len();
     let message_count = count_messages(&all_conversations);
-    let batch_count = memory_ingests.len();
+    let batch_count = source_results
+        .iter()
+        .map(|source| source.batch_count)
+        .sum::<usize>();
     let should_continue_import = !source_results.is_empty()
         && source_results
             .iter()
@@ -131,7 +159,7 @@ pub async fn create_import_run_with_l1_llm(
     let payload = CreateImportRunPayload {
         import_run_id: import_run_id.clone(),
         output_file: storage::external_conversations_output_file(&import_run_id),
-        status: import_run_status(&memory_ingests).to_string(),
+        status: overall_import_status(&memory_ingests, &source_results).to_string(),
         source_count: source_results.len(),
         conversation_count,
         message_count,
@@ -139,6 +167,7 @@ pub async fn create_import_run_with_l1_llm(
         started_at: started_at.to_rfc3339_opts(SecondsFormat::Secs, true),
         finished_at: finished_at.to_rfc3339_opts(SecondsFormat::Secs, true),
         memory_ingests,
+        tencentdb_seed,
         should_continue_import,
         stop_reason,
         sources: source_results,
@@ -149,7 +178,7 @@ pub async fn create_import_run_with_l1_llm(
     storage::write_debug_log(
         &run_dir,
         &format!(
-            "import_run_id={}\nstatus={}\nsource_count={}\nbatch_count={}\nconversation_count={}\nmessage_count={}\nshould_continue_import={}\nstop_reason={:?}\n{}\n",
+            "import_run_id={}\nstatus={}\nsource_count={}\nbatch_count={}\nconversation_count={}\nmessage_count={}\nshould_continue_import={}\nstop_reason={:?}\n{}\n{}\n",
             payload.import_run_id,
             payload.status,
             payload.source_count,
@@ -159,27 +188,29 @@ pub async fn create_import_run_with_l1_llm(
             payload.should_continue_import,
             payload.stop_reason,
             memory_ingests_debug(&payload.memory_ingests),
+            tencentdb_seed_debug(&payload.tencentdb_seed),
         ),
     )?;
 
     Ok(payload)
 }
 
-async fn run_import_sources(
+type ImportSourcesOutput = (
+    Vec<ImportSourceRunResult>,
+    Vec<ExternalConversation>,
+    Vec<IngestConversationsOutput>,
+    Option<SeedResponse>,
+);
+
+async fn run_import_sources_local(
     run_dir: &Path,
     import_run_id: &str,
     input: &CreateImportRunInput,
     started_at: chrono::DateTime<chrono::Utc>,
     engine: &MemoryEngine,
     l1_enabled: bool,
-) -> Result<
-    (
-        Vec<ImportSourceRunResult>,
-        Vec<ExternalConversation>,
-        Vec<IngestConversationsOutput>,
-    ),
-    MemoryImportError,
-> {
+    import_config: &MemoryImportConfig,
+) -> Result<ImportSourcesOutput, MemoryImportError> {
     let mut source_results = Vec::new();
     let mut all_conversations = Vec::new();
     let mut all_memory_ingests = Vec::new();
@@ -190,9 +221,15 @@ async fn run_import_sources(
         let source_type = source.source_type.trim();
         match source_type {
             QWEN_SOURCE_TYPE => {
-                let source_output =
-                    run_qwen_import_source(run_dir, import_run_id, started_at, engine, l1_enabled)
-                        .await?;
+                let source_output = run_qwen_import_source_local(
+                    run_dir,
+                    import_run_id,
+                    started_at,
+                    engine,
+                    l1_enabled,
+                    import_config,
+                )
+                .await?;
                 all_conversations.extend(source_output.conversations);
                 all_memory_ingests.extend(source_output.memory_ingests);
                 source_results.push(source_output.source_result);
@@ -205,21 +242,72 @@ async fn run_import_sources(
         }
     }
 
-    Ok((source_results, all_conversations, all_memory_ingests))
+    Ok((source_results, all_conversations, all_memory_ingests, None))
+}
+
+async fn run_import_sources_tencentdb_seed(
+    run_dir: &Path,
+    import_run_id: &str,
+    input: &CreateImportRunInput,
+    started_at: chrono::DateTime<chrono::Utc>,
+    import_config: &MemoryImportConfig,
+) -> Result<ImportSourcesOutput, MemoryImportError> {
+    let mut source_results = Vec::new();
+    let mut all_conversations = Vec::new();
+    let mut tencentdb_seed = None;
+
+    for source in &input.sources {
+        let source_type = source.source_type.trim();
+        match source_type {
+            QWEN_SOURCE_TYPE => {
+                let SourceImportOutput {
+                    source_result,
+                    conversations,
+                    memory_ingests: _,
+                    tencentdb_seed: source_seed,
+                } = run_qwen_import_source_tencentdb_seed(
+                    run_dir,
+                    import_run_id,
+                    started_at,
+                    import_config,
+                )
+                .await?;
+                all_conversations.extend(conversations);
+                if let Some(source_seed) = source_seed {
+                    merge_tencentdb_seed(&mut tencentdb_seed, &source_seed);
+                }
+                source_results.push(source_result);
+            }
+            _ => {
+                return Err(MemoryImportError::UnsupportedSource {
+                    source_type: source_type.to_string(),
+                });
+            }
+        }
+    }
+
+    Ok((
+        source_results,
+        all_conversations,
+        Vec::new(),
+        tencentdb_seed,
+    ))
 }
 
 struct SourceImportOutput {
     source_result: ImportSourceRunResult,
     conversations: Vec<ExternalConversation>,
     memory_ingests: Vec<IngestConversationsOutput>,
+    tencentdb_seed: Option<SeedResponse>,
 }
 
-async fn run_qwen_import_source(
+async fn run_qwen_import_source_local(
     run_dir: &Path,
     import_run_id: &str,
     started_at: chrono::DateTime<chrono::Utc>,
     engine: &MemoryEngine,
     l1_enabled: bool,
+    import_config: &MemoryImportConfig,
 ) -> Result<SourceImportOutput, MemoryImportError> {
     let collector = sources::qwen::QwenCollector::from_env();
     collector.start().await?;
@@ -241,13 +329,15 @@ async fn run_qwen_import_source(
             .collect_next_batch(
                 import_run_id,
                 collected_at,
-                DEFAULT_IMPORT_BATCH_SIZE,
+                import_config.batch_size,
                 &mut seen_conversation_ids,
             )
             .await?;
-        let source_has_more = !collect_result.source_exhausted;
+        let collector_source_exhausted = collect_result.source_exhausted;
         let source_stop_reason = collect_result.stop_reason.clone();
         let batch_conversations = collect_result.conversations;
+        let batch_is_full = batch_conversations.len() >= import_config.batch_size;
+        let source_has_more = batch_is_full && !collector_source_exhausted;
 
         if batch_conversations.is_empty() {
             no_batch_stop_reason = source_stop_reason;
@@ -284,10 +374,14 @@ async fn run_qwen_import_source(
             memory_wants_more,
             &ingest_output,
         );
-        let should_continue_import = stop_reason.is_none() && batch_index < DEFAULT_MAX_BATCH_COUNT;
+        let should_continue_import =
+            stop_reason.is_none() && batch_index < import_config.max_batch_count;
         let stop_reason = if should_continue_import {
             None
-        } else if batch_index >= DEFAULT_MAX_BATCH_COUNT && source_has_more && memory_wants_more {
+        } else if batch_index >= import_config.max_batch_count
+            && source_has_more
+            && memory_wants_more
+        {
             Some("max_batch_count_reached".to_string())
         } else {
             stop_reason
@@ -356,7 +450,150 @@ async fn run_qwen_import_source(
         source_result,
         conversations,
         memory_ingests,
+        tencentdb_seed: None,
     })
+}
+
+async fn run_qwen_import_source_tencentdb_seed(
+    run_dir: &Path,
+    import_run_id: &str,
+    started_at: chrono::DateTime<chrono::Utc>,
+    import_config: &MemoryImportConfig,
+) -> Result<SourceImportOutput, MemoryImportError> {
+    let collector = sources::qwen::QwenCollector::from_env();
+    collector.start().await?;
+
+    let mut seen_conversation_ids = HashSet::new();
+    let mut conversations = Vec::new();
+    let mut batches = Vec::new();
+    let mut batch_index = 1;
+    let mut no_batch_stop_reason = None;
+    let mut tencentdb_seed = None;
+    let backend = TencentDbSeedBackend::new(import_config.tencentdb.clone())?;
+
+    loop {
+        let collected_at = if batch_index == 1 {
+            started_at
+        } else {
+            chrono::Utc::now()
+        };
+        let collect_result = collector
+            .collect_next_batch(
+                import_run_id,
+                collected_at,
+                import_config.batch_size,
+                &mut seen_conversation_ids,
+            )
+            .await?;
+        let collector_source_exhausted = collect_result.source_exhausted;
+        let source_stop_reason = collect_result.stop_reason.clone();
+        let batch_conversations = collect_result.conversations;
+        let batch_is_full = batch_conversations.len() >= import_config.batch_size;
+        let source_has_more = batch_is_full && !collector_source_exhausted;
+
+        if batch_conversations.is_empty() {
+            no_batch_stop_reason = source_stop_reason;
+            break;
+        }
+
+        let batch_message_count = count_messages(&batch_conversations);
+        let batch_file = ExternalConversationBatchFile {
+            schema_version: 2,
+            import_run_id: import_run_id.to_string(),
+            source_type: QWEN_SOURCE_TYPE.to_string(),
+            collected_at: collected_at.to_rfc3339_opts(SecondsFormat::Secs, true),
+            batch_index: Some(batch_index),
+            conversations: batch_conversations.clone(),
+        };
+        storage::write_external_conversation_batch(run_dir, batch_index, &batch_file)?;
+
+        let seed_output = backend
+            .seed_conversations(QWEN_SOURCE_TYPE, &batch_conversations)
+            .await?;
+        let memory_wants_more = seed_output.l0_recorded > 0;
+        let stop_reason = tencentdb_batch_stop_reason(
+            source_has_more,
+            source_stop_reason.as_deref(),
+            memory_wants_more,
+        );
+        let should_continue_import =
+            stop_reason.is_none() && batch_index < import_config.max_batch_count;
+        let stop_reason = if should_continue_import {
+            None
+        } else if batch_index >= import_config.max_batch_count
+            && source_has_more
+            && memory_wants_more
+        {
+            Some("max_batch_count_reached".to_string())
+        } else {
+            stop_reason
+        };
+
+        batches.push(ImportBatchRunResult {
+            batch_index,
+            conversation_count: batch_conversations.len(),
+            message_count: batch_message_count,
+            l0_recorded_count: seed_output.l0_recorded,
+            duplicate_count: 0,
+            failed_count: 0,
+            source_has_more,
+            memory_wants_more,
+            should_continue_import,
+            stop_reason: stop_reason.clone(),
+        });
+
+        merge_tencentdb_seed(&mut tencentdb_seed, &seed_output);
+        conversations.extend(batch_conversations);
+
+        if !should_continue_import {
+            break;
+        }
+
+        batch_index += 1;
+    }
+
+    let message_count = count_messages(&conversations);
+
+    let (source_should_continue, source_stop_reason) = batches
+        .last()
+        .map(|batch| (batch.should_continue_import, batch.stop_reason.clone()))
+        .unwrap_or((
+            false,
+            no_batch_stop_reason.or_else(|| Some("source_exhausted".to_string())),
+        ));
+    let source_result = ImportSourceRunResult {
+        source_type: QWEN_SOURCE_TYPE.to_string(),
+        status: "completed".to_string(),
+        conversation_count: conversations.len(),
+        message_count,
+        batch_count: batches.len(),
+        should_continue_import: source_should_continue,
+        stop_reason: source_stop_reason,
+        batches,
+    };
+
+    Ok(SourceImportOutput {
+        source_result,
+        conversations,
+        memory_ingests: Vec::new(),
+        tencentdb_seed,
+    })
+}
+
+fn tencentdb_batch_stop_reason(
+    source_has_more: bool,
+    source_stop_reason: Option<&str>,
+    memory_wants_more: bool,
+) -> Option<String> {
+    if !source_has_more {
+        return Some(source_stop_reason.unwrap_or("source_exhausted").to_string());
+    }
+
+    if !memory_wants_more {
+        return Some("reached_existing_records".to_string());
+    }
+
+    None
 }
 
 fn batch_stop_reason(
@@ -388,6 +625,22 @@ fn memory_stop_reason(ingest_output: &IngestConversationsOutput) -> String {
     .to_string()
 }
 
+fn merge_tencentdb_seed(total: &mut Option<SeedResponse>, seed: &SeedResponse) {
+    match total {
+        Some(total) => {
+            total.sessions_processed += seed.sessions_processed;
+            total.rounds_processed += seed.rounds_processed;
+            total.messages_processed += seed.messages_processed;
+            total.l0_recorded += seed.l0_recorded;
+            total.duration_ms += seed.duration_ms;
+            total.output_dir = seed.output_dir.clone();
+        }
+        None => {
+            *total = Some(seed.clone());
+        }
+    }
+}
+
 fn import_run_status(memory_ingests: &[IngestConversationsOutput]) -> &'static str {
     if memory_ingests
         .iter()
@@ -401,6 +654,22 @@ fn import_run_status(memory_ingests: &[IngestConversationsOutput]) -> &'static s
         "partial_failed"
     } else {
         "completed"
+    }
+}
+
+fn overall_import_status(
+    memory_ingests: &[IngestConversationsOutput],
+    sources: &[ImportSourceRunResult],
+) -> &'static str {
+    if sources.iter().any(|source| source.status == "failed") {
+        "failed"
+    } else if sources
+        .iter()
+        .any(|source| source.status == "partial_failed")
+    {
+        "partial_failed"
+    } else {
+        import_run_status(memory_ingests)
     }
 }
 
@@ -429,6 +698,21 @@ fn memory_ingests_debug(memory_ingests: &[IngestConversationsOutput]) -> String 
         duplicate_count,
         failed_count,
     )
+}
+
+fn tencentdb_seed_debug(tencentdb_seed: &Option<SeedResponse>) -> String {
+    match tencentdb_seed {
+        Some(seed) => format!(
+            "tencentdb_seed_status=completed\ntencentdb_sessions_processed={}\ntencentdb_rounds_processed={}\ntencentdb_messages_processed={}\ntencentdb_l0_recorded={}\ntencentdb_duration_ms={}\ntencentdb_output_dir={}",
+            seed.sessions_processed,
+            seed.rounds_processed,
+            seed.messages_processed,
+            seed.l0_recorded,
+            seed.duration_ms,
+            seed.output_dir,
+        ),
+        None => "tencentdb_seed_status=skipped".to_string(),
+    }
 }
 
 /// 校验请求中的 sources。

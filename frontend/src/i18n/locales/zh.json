@@ -489,6 +489,7 @@
     "error.SOURCE_LOGIN_REQUIRED": "请先登录 Qwen",
     "error.PLAYWRIGHT_FAILED": "Playwright 执行失败",
     "error.SOURCE_COLLECT_FAILED": "抓取失败，Qwen 页面可能已变化",
+    "error.TENCENTDB_SEED_FAILED": "TencentDB 记忆服务写入失败",
     "error.UNSUPPORTED_SOURCE": "不支持的来源",
     "error.INVALID_PARAMS": "请求参数错误",
     "error.default": "导入失败"

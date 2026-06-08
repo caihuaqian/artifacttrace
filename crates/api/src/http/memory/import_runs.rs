@@ -143,6 +143,7 @@ fn memory_import_http_status(err: &MemoryImportError) -> StatusCode {
         MemoryImportError::BrowserUnavailable { .. }
         | MemoryImportError::PlaywrightFailed { .. } => StatusCode::SERVICE_UNAVAILABLE,
         MemoryImportError::SourceCollectFailed { .. } => StatusCode::BAD_GATEWAY,
+        MemoryImportError::TencentDbSeedFailed { .. } => StatusCode::BAD_GATEWAY,
         MemoryImportError::CreateFailed { .. }
         | MemoryImportError::StorageFailed { .. }
         | MemoryImportError::MemoryIngestFailed { .. } => StatusCode::INTERNAL_SERVER_ERROR,

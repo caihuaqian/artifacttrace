@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::engine::IngestConversationsOutput;
+use crate::tencentdb::SeedResponse;
 
 pub const QWEN_SOURCE_TYPE: &str = "qwen";
 
@@ -64,6 +65,10 @@ pub struct CreateImportRunPayload {
 
     /// 每个 batch 写入 MemoryEngine/L0 的结果。
     pub memory_ingests: Vec<IngestConversationsOutput>,
+
+    /// TencentDB `/seed` 写入结果。仅在 `MEMORY_BACKEND=tencentdb-seed` 时返回。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tencentdb_seed: Option<SeedResponse>,
 
     /// 当前 source 是否还需要继续抓取更旧的对话。
     pub should_continue_import: bool,
@@ -264,6 +269,10 @@ pub enum MemoryImportError {
     /// 写入 MemoryEngine / L0 失败。
     #[error("Failed to ingest imported memory into L0: {message}")]
     MemoryIngestFailed { message: String },
+
+    /// TencentDB-Agent-Memory `/seed` 调用失败。
+    #[error("Failed to seed imported memory into TencentDB-Agent-Memory: {message}")]
+    TencentDbSeedFailed { message: String },
 }
 
 impl MemoryImportError {
@@ -280,6 +289,7 @@ impl MemoryImportError {
             Self::CreateFailed { .. } => "IMPORT_RUN_CREATE_FAILED",
             Self::StorageFailed { .. } => "IMPORT_OUTPUT_WRITE_FAILED",
             Self::MemoryIngestFailed { .. } => "MEMORY_INGEST_FAILED",
+            Self::TencentDbSeedFailed { .. } => "TENCENTDB_SEED_FAILED",
         }
     }
 

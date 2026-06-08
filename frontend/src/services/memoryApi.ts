@@ -9,6 +9,40 @@ export interface ImportSourceResult {
   status: string;
   conversation_count: number;
   message_count: number;
+  batch_count: number;
+  should_continue_import: boolean;
+  stop_reason?: string | null;
+  batches: ImportBatchResult[];
+}
+
+export interface ImportBatchResult {
+  batch_index: number;
+  conversation_count: number;
+  message_count: number;
+  l0_recorded_count: number;
+  duplicate_count: number;
+  failed_count: number;
+  source_has_more: boolean;
+  memory_wants_more: boolean;
+  should_continue_import: boolean;
+  stop_reason?: string | null;
+}
+
+export interface MemoryIngestResult {
+  status: string;
+  l0_recorded_count: number;
+  duplicate_count: number;
+  failed_count: number;
+  should_continue_import: boolean;
+}
+
+export interface TencentDbSeedResponse {
+  sessions_processed: number;
+  rounds_processed: number;
+  messages_processed: number;
+  l0_recorded: number;
+  duration_ms: number;
+  output_dir: string;
 }
 
 export interface CreateImportRunResponse {
@@ -18,8 +52,13 @@ export interface CreateImportRunResponse {
   source_count: number;
   conversation_count: number;
   message_count: number;
+  batch_count: number;
   started_at: string;
   finished_at: string;
+  memory_ingests: MemoryIngestResult[];
+  tencentdb_seed?: TencentDbSeedResponse;
+  should_continue_import: boolean;
+  stop_reason?: string | null;
   sources: ImportSourceResult[];
 }
 

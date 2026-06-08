@@ -180,9 +180,12 @@ export {
 // Memory Import API
 export {
   createImportRun,
+  type ImportBatchResult,
+  type MemoryIngestResult,
   type ImportSourceRequest,
   type ImportSourceResult,
   type CreateImportRunResponse,
+  type TencentDbSeedResponse,
 } from './memoryApi';
 
 //! Export prompt context (from runApi context)
