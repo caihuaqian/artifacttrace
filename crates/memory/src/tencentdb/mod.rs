@@ -3,5 +3,8 @@
 pub mod client;
 pub mod types;
 
-pub use client::TencentDbMemoryClient;
-pub use types::SeedResponse;
+pub use client::{TencentDbClientError, TencentDbMemoryClient};
+pub use types::{
+    ListMarkdownFilesPayload, MarkdownFileDetail, MarkdownFileInfo, SeedResponse,
+    UpdateMarkdownFileRequest,
+};

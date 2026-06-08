@@ -69,6 +69,33 @@ export interface ApiResponse<T> {
   timestamp: number;
 }
 
+export type MemoryMarkdownView = 'domain' | 'profile';
+
+export interface MemoryMarkdownFileInfo {
+  file_id: string;
+  view: MemoryMarkdownView;
+  title: string;
+  updated_at: string;
+  version: string;
+  summary?: string;
+  heat?: number;
+}
+
+export interface ListMemoryMarkdownFilesResponse {
+  files: MemoryMarkdownFileInfo[];
+}
+
+export interface MemoryMarkdownFileDetail extends MemoryMarkdownFileInfo {
+  content: string;
+  created_at?: string;
+  scene_navigation?: string;
+}
+
+export interface UpdateMemoryMarkdownFileRequest {
+  expected_version: string;
+  content: string;
+}
+
 export async function createImportRun(sources: ImportSourceRequest[]): Promise<CreateImportRunResponse> {
   const res = await fetch('/api/memory/import-runs', {
     method: 'POST',
@@ -80,6 +107,50 @@ export async function createImportRun(sources: ImportSourceRequest[]): Promise<C
 
   if (!data.success || !data.payload) {
     throw new Error(data.error?.message || 'Import failed');
+  }
+
+  return data.payload;
+}
+
+export async function listMemoryMarkdownFiles(
+  view: MemoryMarkdownView,
+): Promise<ListMemoryMarkdownFilesResponse> {
+  const res = await fetch(`/api/memory/markdown-files?view=${encodeURIComponent(view)}`);
+  const data: ApiResponse<ListMemoryMarkdownFilesResponse> = await res.json();
+
+  if (!data.success || !data.payload) {
+    throw new Error(data.error?.message || 'Failed to list memory markdown files');
+  }
+
+  return data.payload;
+}
+
+export async function getMemoryMarkdownFile(
+  fileId: string,
+): Promise<MemoryMarkdownFileDetail> {
+  const res = await fetch(`/api/memory/markdown-files/${encodeURIComponent(fileId)}`);
+  const data: ApiResponse<MemoryMarkdownFileDetail> = await res.json();
+
+  if (!data.success || !data.payload) {
+    throw new Error(data.error?.message || 'Failed to read memory markdown file');
+  }
+
+  return data.payload;
+}
+
+export async function updateMemoryMarkdownFile(
+  fileId: string,
+  request: UpdateMemoryMarkdownFileRequest,
+): Promise<MemoryMarkdownFileDetail> {
+  const res = await fetch(`/api/memory/markdown-files/${encodeURIComponent(fileId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+  });
+  const data: ApiResponse<MemoryMarkdownFileDetail> = await res.json();
+
+  if (!data.success || !data.payload) {
+    throw new Error(data.error?.message || 'Failed to update memory markdown file');
   }
 
   return data.payload;

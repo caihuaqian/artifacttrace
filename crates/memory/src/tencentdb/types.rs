@@ -2,6 +2,21 @@ use serde::{Deserialize, Serialize};
 
 use crate::import::{ExternalConversation, ExternalMessageRole};
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct TencentApiResponse<T> {
+    pub success: bool,
+    pub payload: Option<T>,
+    pub error: Option<TencentApiError>,
+    #[allow(dead_code)]
+    pub timestamp: Option<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TencentApiError {
+    pub code: String,
+    pub message: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct SeedRequest {
     pub data: SeedData,
@@ -47,6 +62,48 @@ pub struct GatewayErrorResponse {
     pub error: String,
     #[serde(default)]
     pub code: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ListMarkdownFilesPayload {
+    pub files: Vec<MarkdownFileInfo>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct MarkdownFileInfo {
+    pub file_id: String,
+    pub view: String,
+    pub title: String,
+    pub updated_at: String,
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heat: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct MarkdownFileDetail {
+    pub file_id: String,
+    pub view: String,
+    pub title: String,
+    pub updated_at: String,
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heat: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene_navigation: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct UpdateMarkdownFileRequest {
+    pub expected_version: String,
+    pub content: String,
 }
 
 impl SeedRequest {

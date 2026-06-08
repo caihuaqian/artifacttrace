@@ -14,6 +14,7 @@ import ArtifactDetailPage from './pages/ArtifactDetail';
 import TracePage from './pages/Trace';
 import DocsPage from './pages/Docs';
 import TemplatesPage from './pages/Templates';
+import MemoryPage from './pages/Memory';
 import SetupWizard, { isSetupComplete } from './components/SetupWizard';
 import { useSettingsStore } from './store/settingsStore';
 import { useEffect, useState, useRef } from 'react';
@@ -71,6 +72,7 @@ function AppContent() {
           <Route path="artifacts" element={<ArtifactsPage />} />
           <Route path="artifacts/:id" element={<ArtifactDetailPage />} />
           <Route path="trace" element={<TracePage />} />
+          <Route path="memory" element={<MemoryPage />} />
           <Route path="agents" element={<AgentsPage />} />
           <Route path="docs" element={<DocsPage />} />
           <Route path="templates" element={<TemplatesPage />} />

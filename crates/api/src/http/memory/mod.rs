@@ -8,5 +8,7 @@
 //! 真正干活的代码放在 `artifacttrace_memory`。
 
 mod import_runs;
+mod markdown_files;
 
 pub use import_runs::create_import_run;
+pub use markdown_files::{get_markdown_file, list_markdown_files, update_markdown_file};

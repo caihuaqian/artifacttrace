@@ -123,6 +123,18 @@ pub fn create_app(
             "/api/memory/import-runs",
             web::post().to(crate::http::create_import_run),
         )
+        .route(
+            "/api/memory/markdown-files",
+            web::get().to(crate::http::list_markdown_files),
+        )
+        .route(
+            "/api/memory/markdown-files/{file_id}",
+            web::get().to(crate::http::get_markdown_file),
+        )
+        .route(
+            "/api/memory/markdown-files/{file_id}",
+            web::patch().to(crate::http::update_markdown_file),
+        )
         // Docs API - 用户手册
         .route(
             "/api/docs/user-guide",

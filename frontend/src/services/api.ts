@@ -186,6 +186,14 @@ export {
   type ImportSourceResult,
   type CreateImportRunResponse,
   type TencentDbSeedResponse,
+  listMemoryMarkdownFiles,
+  getMemoryMarkdownFile,
+  updateMemoryMarkdownFile,
+  type MemoryMarkdownView,
+  type MemoryMarkdownFileInfo,
+  type ListMemoryMarkdownFilesResponse,
+  type MemoryMarkdownFileDetail,
+  type UpdateMemoryMarkdownFileRequest,
 } from './memoryApi';
 
 //! Export prompt context (from runApi context)
