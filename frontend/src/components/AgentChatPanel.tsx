@@ -205,7 +205,7 @@ export function AgentChatPanel({
   // Load history for task mode
   async function loadTaskModeHistory() {
     try {
-      const result = await runsList({ task_id: effectiveTaskId, agent_id: agent.id, count: 50 });
+      const result = await runsList({ task_id: effectiveTaskId, agent_id: agent.id, count: 20 });
       loadHistoryRuns(effectiveTaskId, result.runs, [agent]);
       setTaskHistoryLoaded(effectiveTaskId, true);
     } catch (e) {

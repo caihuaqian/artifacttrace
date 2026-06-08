@@ -6,10 +6,7 @@
 //! 2. 传入单独属性 (向后兼容): <RunProcessViewer runId={...} taskId={...} ... />
 
 import { useEffect, useState } from 'react';
-import { runsList } from '../services/api';
-import type { TraceEvent } from '../services/api';
 import type { RunState } from '../store/taskChannelStore';
-import { parseTraceEventsToMessages } from '../utils/traceEventParser';
 import { MessageList } from './MessageList';
 import type { ChatMessage } from './MessageBubble';
 import { Loader2, Check, XCircle, User } from './Icons';
@@ -150,7 +147,6 @@ export function RunProcessViewer(props: RunProcessViewerProps) {
 
   const { runId, agentName, status: propStatus, startedAt, completedAt, messages: propMessages, inputTokens, outputTokens } = runData;
 
-  const [loading, setLoading] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>(propMessages || []);
   const [status, setStatus] = useState(propStatus);
 
@@ -161,45 +157,12 @@ export function RunProcessViewer(props: RunProcessViewerProps) {
     }
   }, [propStatus]);
 
-  // Fetch run events if messages not provided
+  // Sync messages from props (数据已在内存中，无需网络请求)
   useEffect(() => {
     if (propMessages && propMessages.length > 0) {
       setMessages(propMessages);
-      return;
     }
-
-    if (!taskId || !runId) return;
-
-    setLoading(true);
-    runsList({ task_id: taskId, count: 100 })
-      .then((result) => {
-        const run = result.runs.find(r => r.id === runId);
-        if (run) {
-          // Only update status if propStatus is not provided (avoid overwriting real-time status)
-          if (!propStatus) {
-            setStatus(run.status as 'running' | 'completed' | 'failed');
-          }
-          if (run.events && run.events.length > 0) {
-            // Build agents list: current agent from runData + any additional agents from props
-            const agentsList = props.agents || [];
-            const currentAgentIncluded = agentsList.some(a => a.id === runData?.agentId);
-            const allAgents = currentAgentIncluded
-              ? agentsList
-              : runData?.agentId
-                ? [...agentsList, { id: runData.agentId, name: runData.agentName || runData.agentId, avatar: runData.agentAvatar }]
-                : agentsList;
-            const parsedMessages = parseTraceEventsToMessages(run.events as TraceEvent[], runId, allAgents);
-            setMessages(parsedMessages);
-          }
-        }
-      })
-      .catch((err) => {
-        console.error('Failed to load run history:', err);
-      })
-      .finally(() => {
-        setLoading(false);
-      });
-  }, [runId, taskId, propMessages, propStatus]);
+  }, [propMessages]);
 
   // Use MessageList component for rendering messages
   return (
@@ -256,7 +219,7 @@ export function RunProcessViewer(props: RunProcessViewerProps) {
           messages={messages}
           agents={props.agents}
           taskId={taskId}
-          loading={loading}
+          loading={false}
           loadingText="加载 Run 过程..."
           emptyText="暂无消息记录"
           sortPlaceholdersLast={true}

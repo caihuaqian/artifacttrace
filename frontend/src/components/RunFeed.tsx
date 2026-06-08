@@ -1,8 +1,9 @@
 //! Run Feed - RUN Feed 列表展示
 //!
 //! 以 RUN 为粒度展示，替代 MessageList
+//! 支持向上滚动加载更多历史记录（滚动事件由父组件处理）
 
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { RunFeedCard } from '../types/runFeed';
 import { RunFeedCardComponent } from './RunFeedCard';
@@ -25,6 +26,10 @@ interface RunFeedProps {
   onStop?: (card: RunFeedCard) => void;
   /// Delete callback (for completed/failed cards)
   onDelete?: (card: RunFeedCard) => void;
+  /// 是否有更多历史记录可加载
+  hasMore?: boolean;
+  /// 正在加载更多
+  loadingMore?: boolean;
 }
 
 export function RunFeed({
@@ -36,20 +41,11 @@ export function RunFeed({
   onCardClick,
   onStop,
   onDelete,
+  hasMore = false,
+  loadingMore = false,
 }: RunFeedProps) {
   const { t } = useTranslation();
   const feedEndRef = useRef<HTMLDivElement>(null);
-  const isFirstRender = useRef(true);
-
-  // Auto-scroll when cards change
-  useEffect(() => {
-    if (isFirstRender.current) {
-      feedEndRef.current?.scrollIntoView({ behavior: 'instant' });
-      isFirstRender.current = false;
-    } else {
-      feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [feedCards]);
 
   // Loading state
   if (loading) {
@@ -98,7 +94,28 @@ export function RunFeed({
   const displayCards = [...feedCards].reverse();
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
+    <div style={{
+      display: 'flex',
+      flexDirection: 'column',
+      gap: 'var(--space-3)',
+    }}>
+      {/* Load more indicator at top */}
+      {hasMore && (
+        <div style={{
+          display: 'flex',
+          justifyContent: 'center',
+          padding: 'var(--space-2)',
+          color: 'var(--text-tertiary)',
+        }}>
+          {loadingMore ? (
+            <Loader2 size={16} className="animate-spin" />
+          ) : (
+            <span style={{ fontSize: 'var(--text-caption2)' }}>
+              ↑ 向上滚动加载更多
+            </span>
+          )}
+        </div>
+      )}
       {displayCards.map((card) => (
         <RunFeedCardComponent
           key={card.runId}

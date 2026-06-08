@@ -80,8 +80,11 @@ impl McpManager {
         let mut clients = self.clients.write().await;
         let mut tool_cache = self.tool_cache.write().await;
 
+        // Extract workspace_root from settings
+        let workspace_root = Some(settings.workspace_path.clone());
+
         for server_config in enabled_servers {
-            match self.init_server(server_config).await {
+            match self.init_server(server_config, workspace_root.clone()).await {
                 Ok((client, tools)) => {
                     let server_name = server_config.name.clone();
                     clients.insert(server_name.clone(), client);
@@ -114,6 +117,7 @@ impl McpManager {
     async fn init_server(
         &self,
         config: &McpServerConfig,
+        workspace_root: Option<String>,
     ) -> Result<(Arc<McpClient>, Vec<CachedToolInfo>), String> {
         tracing::info!(
             "[{}] Initializing MCP server (transport: {})",
@@ -145,6 +149,7 @@ impl McpManager {
                     command,
                     args.clone(),
                     env.clone(),
+                    workspace_root,
                     Duration::from_secs(config.timeout_seconds),
                     Duration::from_secs(config.init_timeout_seconds),
                 )
@@ -274,7 +279,8 @@ impl McpManager {
         }
 
         // Initialize new client
-        let (client, tools) = self.init_server(server_config).await?;
+        let workspace_root = Some(settings.workspace_path.clone());
+        let (client, tools) = self.init_server(server_config, workspace_root).await?;
 
         // Store new client
         {

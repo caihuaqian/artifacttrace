@@ -317,46 +317,55 @@ export default function TaskDetailPage() {
       />
 
       <div style={{ flex: 1, display: 'flex', minHeight: 0, overflow: 'hidden', position: 'relative' }}>
-        {/* Left: File tree */}
-        <div style={{
-          width: 240,
-          borderRight: '1px solid var(--separator)',
-          display: 'flex',
-          flexDirection: 'column',
-          flexShrink: 0,
-          overflow: 'hidden',
-        }}>
-          <div style={{
-            padding: 'var(--space-2) var(--space-4)',
-            fontSize: 'var(--text-caption1)',
-            color: 'var(--text-tertiary)',
-            borderBottom: '1px solid var(--separator)',
-          }}>
-            {t('taskDetail.fileArea')}
-          </div>
-          <div style={{ flex: 1, overflow: 'auto' }}>
-            <TaskBrowseTree
-              taskId={task.id}
-              selectedFilePath={selectedFilePath}
-              onFileSelect={setSelectedFilePath}
-              onArtifactChange={() => {
-                artifactsList(task.id)
-                  .then((paths) => setArtifactPaths(paths))
-                  .catch((e) => {
-                    // Don't log "WebSocket disconnected" errors - this is expected when connection closes
-                    if (!(e instanceof Error && e.message === 'WebSocket disconnected')) {
-                      console.error('Failed to reload artifacts:', e);
-                    }
-                  });
-              }}
-              refreshKey={fileTreeKey}
-            />
-          </div>
-        </div>
-
-        {/* Middle + Right: Resizable panels */}
+        {/* Full layout: Left (File Tree) + Middle (Detail) + Right (Channel) - all resizable */}
         <Group orientation="horizontal" style={{ flex: 1, width: '100%', height: '100%' }}>
-          <Panel defaultSize="70%" minSize="30%" style={{ height: '100%' }}>
+          {/* Left: File tree */}
+          <Panel defaultSize="15%" minSize="10%" maxSize="35%" style={{ height: '100%' }}>
+            <div style={{
+              height: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+              borderRight: '1px solid var(--separator)',
+              overflow: 'hidden',
+            }}>
+              <div style={{
+                padding: 'var(--space-2) var(--space-4)',
+                fontSize: 'var(--text-caption1)',
+                color: 'var(--text-tertiary)',
+                borderBottom: '1px solid var(--separator)',
+              }}>
+                {t('taskDetail.fileArea')}
+              </div>
+              <div style={{ flex: 1, overflow: 'auto' }}>
+                <TaskBrowseTree
+                  taskId={task.id}
+                  selectedFilePath={selectedFilePath}
+                  onFileSelect={setSelectedFilePath}
+                  onArtifactChange={() => {
+                    artifactsList(task.id)
+                      .then((paths) => setArtifactPaths(paths))
+                      .catch((e) => {
+                        // Don't log "WebSocket disconnected" errors - this is expected when connection closes
+                        if (!(e instanceof Error && e.message === 'WebSocket disconnected')) {
+                          console.error('Failed to reload artifacts:', e);
+                        }
+                      });
+                  }}
+                  refreshKey={fileTreeKey}
+                />
+              </div>
+            </div>
+          </Panel>
+
+          <Separator style={{
+            width: '4px',
+            background: 'var(--separator)',
+            cursor: 'col-resize',
+            transition: 'background 0.2s',
+          }} />
+
+          {/* Middle: Task detail view */}
+          <Panel defaultSize="55%" minSize="30%" style={{ height: '100%' }}>
             <div style={{
               height: '100%',
               display: 'flex',
@@ -383,6 +392,7 @@ export default function TaskDetailPage() {
             transition: 'background 0.2s',
           }} />
 
+          {/* Right: Task channel */}
           <Panel defaultSize="30%" minSize="15%" maxSize="50%" style={{ height: '100%' }}>
             <div style={{
               height: '100%',

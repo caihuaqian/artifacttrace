@@ -58,13 +58,23 @@ pub async fn handle_settings(msg: &ClientMessage) -> ServerMessage {
     }
 }
 
-/// settings.get - 获取当前配置
+/// settings.get - 获取当前配置（从文件读取）
 fn handle_settings_get(msg: &ClientMessage) -> ServerMessage {
     tracing::info!("=== settings.get START === id={:?}", msg.id);
 
-    match get_settings() {
-        Some(settings) => {
-            tracing::info!("settings.get: settings found, building MCP status");
+    // 从文件读取最新的 settings
+    let workspace_root = get_workspace_root();
+    let settings_path = workspace_root.join(".at").join("settings.json");
+
+    match Settings::from_file(&settings_path) {
+        Ok(settings) => {
+            tracing::info!("settings.get: settings loaded from file, building MCP status");
+
+            // 同步更新内存中的全局配置
+            if let Err(e) = reload_settings() {
+                tracing::warn!("settings.get: failed to reload global settings: {}", e);
+            }
+
             // 构建 MCP server 状态
             let mcp_status = get_mcp_status();
 
@@ -74,13 +84,13 @@ fn handle_settings_get(msg: &ClientMessage) -> ServerMessage {
                 "mcp_status": mcp_status
             }))
         }
-        None => {
-            tracing::error!("settings.get: settings not initialized");
+        Err(e) => {
+            tracing::error!("settings.get: failed to load settings from file: {}", e);
             ServerMessage::error(
                 &msg.msg_type,
                 msg.id.clone(),
-                ErrorCode::WorkspaceNotInitialized,
-                "Settings not initialized"
+                ErrorCode::WorkspaceError,
+                &format!("Failed to load settings: {}", e)
             )
         },
     }

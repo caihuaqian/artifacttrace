@@ -31,6 +31,7 @@ interface Props {
 /// Exposed methods for parent component
 export interface ModelProviderFormRef {
   handleAddProvider: () => void;
+  handleAddProviderWithValues: (values: { provider_name: string; api_type: string; api_key: string; base_url: string }) => void;
 }
 
 /// Model info from API
@@ -58,6 +59,7 @@ const ModelProviderForm = forwardRef<ModelProviderFormRef, Props>(
     /// Expose method to parent via ref
     useImperativeHandle(ref, () => ({
       handleAddProvider,
+      handleAddProviderWithValues,
     }), []);
 
     /// Handle add new provider
@@ -65,6 +67,22 @@ const ModelProviderForm = forwardRef<ModelProviderFormRef, Props>(
       form.resetFields();
       setCurrentProviderModels([]);
       setCurrentProviderApi('');
+      setRemoteModels([]);
+      setEditingProvider(null);
+      setIsModalOpen(true);
+    };
+
+    /// Handle add new provider with preset values (OAuth flow)
+    const handleAddProviderWithValues = (values: { provider_name: string; api_type: string; api_key: string; base_url: string }) => {
+      form.resetFields();
+      form.setFieldsValue({
+        name: values.provider_name,
+        baseUrl: values.base_url,
+        apiKey: values.api_key,
+        api: values.api_type,
+      });
+      setCurrentProviderModels([]);
+      setCurrentProviderApi(values.api_type);
       setRemoteModels([]);
       setEditingProvider(null);
       setIsModalOpen(true);

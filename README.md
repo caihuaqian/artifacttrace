@@ -88,10 +88,14 @@ bash start.sh
 Settings path: .at/settings.json
 Loaded settings from: .at/settings.json
 Host: 127.0.0.1
-Port: 9090
+Port: 8816
 Workspace: .at/../
-Starting ArtifactTrace WebSocket API server at 127.0.0.1:9090/ws
+Starting ArtifactTrace WebSocket API server at 127.0.0.1:8816/ws
 ```
+
+### 浏览器操作依赖
+
+如需使用浏览器操作功能（Playwright MCP），请参阅 [README.dependencies.md](README.dependencies.md)。
 
 ### 访问界面
 
@@ -103,6 +107,32 @@ Starting ArtifactTrace WebSocket API server at 127.0.0.1:9090/ws
 后续可通过直接修改`.at/settings.json`来修改模型配置。
 
 ## Changelog
+
+### v0.8.0 (2026-05-26)
+
+**MCP 协议修复**
+- 修复 MCP `roots/list` 请求无响应导致的工具调用超时
+- 现在正确响应 `roots/list` 并返回实际 workspace 路径
+- 解决 Playwright MCP 等需要 workspace roots 的 MCP server 首次调用卡死问题
+
+**浏览器进程独立化**
+- Chrome 浏览器子进程现在独立于主进程运行
+- 主进程退出时浏览器保持运行（使用 shell double-fork 技术）
+- 新增 `start-chrome-debug.sh` 脚本用于手动启动调试浏览器
+
+**Shell 工具 PATH 修复**
+- Shell 工具现在使用与 MCP stdio transport 相同的 PATH 加载算法
+- GUI 模式下正确找到 `npx`、`node` 等命令（解决 bundled Node.js 路径问题）
+- 支持从 shell profile (`~/.zshrc`, `~/.bash_profile`) 加载环境变量
+
+**Chrome 调试端口调整**
+- 默认调试端口从 9223 改为 9222（与 Chrome 默认一致）
+- 前端 chromeStore 和后端 chrome.rs 统一端口设置
+
+**界面微调**
+- 输入框最小高度从 22px 增加到 44px，改善输入体验
+
+---
 
 ### v0.7.0 (2026-05-22)
 

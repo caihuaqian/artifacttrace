@@ -10,7 +10,7 @@ use super::stdio_transport::StdioTransport;
 use crate::tool::ToolError;
 
 /// Create an MCP client from server configuration.
-pub async fn create_client_from_config(config: &McpServerConfig) -> Result<McpClient, ToolError> {
+pub async fn create_client_from_config(config: &McpServerConfig, workspace_root: Option<String>) -> Result<McpClient, ToolError> {
     match &config.transport {
         McpTransportConfig::Http { url } => {
             tracing::info!("[{}] Creating HTTP MCP client for {}", config.name, url);
@@ -34,6 +34,7 @@ pub async fn create_client_from_config(config: &McpServerConfig) -> Result<McpCl
                 command,
                 args.clone(),
                 env.clone(),
+                workspace_root,
                 Duration::from_secs(config.timeout_seconds),
                 Duration::from_secs(config.init_timeout_seconds),
             )
@@ -70,7 +71,7 @@ pub async fn register_mcp_tools(
 
     for server_config in enabled_servers {
         // Create client
-        let client = match create_client_from_config(server_config).await {
+        let client = match create_client_from_config(server_config, Some(settings.workspace_path.clone())).await {
             Ok(c) => c,
             Err(e) => {
                 tracing::error!(

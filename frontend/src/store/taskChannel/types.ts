@@ -73,6 +73,12 @@ export interface TaskRunsState {
   feedCards: RunFeedCard[];
   //! Run Feed 是否已加载
   feedCardsLoaded: boolean;
+  //! Run 总数（来自 API，用于 Header 显示）
+  totalRunsCount: number;
+  //! 历史加载偏移量（用于分页）
+  historyOffset: number;
+  //! 是否有更多历史记录可加载
+  hasMoreHistory: boolean;
   //! History Stats（精确统计，由后端推送）
   historyStats: {
     //! History Summary token 数
@@ -141,6 +147,9 @@ export const DEFAULT_TASK_STATE: TaskRunsState = {
   agentQueues: {},
   feedCards: [],
   feedCardsLoaded: false,
+  totalRunsCount: 0,
+  historyOffset: 0,
+  hasMoreHistory: false,
   historyStats: {
     historySummaryTokens: 0,
     historyMessagesTokens: 0,
@@ -190,7 +199,16 @@ export interface TaskChannelStore {
     events?: TraceEvent[];
     created_at?: string;
     completed_at?: string;
-  }[], agents?: { id: string; name: string; avatar?: string }[]) => void;
+  }[], agents?: { id: string; name: string; avatar?: string }[], total?: number) => void;
+
+  //! 追加更多历史 runs（分页加载）
+  appendHistoryRuns: (taskId: string, runs: {
+    id: string;
+    status: string;
+    events?: TraceEvent[];
+    created_at?: string;
+    completed_at?: string;
+  }[], agents?: { id: string; name: string; avatar?: string }[], total?: number) => void;
 
   //! 设置历史已加载
   setHistoryLoaded: (taskId: string, loaded: boolean) => void;

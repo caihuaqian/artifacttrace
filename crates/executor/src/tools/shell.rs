@@ -13,6 +13,7 @@
 use std::time::Instant;
 use std::sync::Arc;
 use std::io::{Read, Write};
+use std::collections::HashMap;
 
 use async_trait::async_trait;
 use portable_pty::{PtySize, CommandBuilder, native_pty_system, Child, ExitStatus};
@@ -30,6 +31,158 @@ const HISTORY_TAIL_SIZE: usize = 32 * 1024;
 const MAX_BACKGROUND_TIMEOUT_SECS: u64 = 24 * 3600;
 /// Default foreground timeout (60 seconds)
 const DEFAULT_FOREGROUND_TIMEOUT_SECS: u64 = 60;
+
+/// Load user's shell environment variables (PATH, etc.)
+/// This is needed because GUI apps don't inherit shell profile settings.
+/// Same algorithm as MCP stdio_transport::load_shell_env()
+fn load_shell_env_for_pty() -> HashMap<String, String> {
+    let mut env = HashMap::new();
+
+    tracing::info!("=== ShellTool: Loading Shell Environment ===");
+
+    // First, check for bundled Node.js in the app bundle
+    // This is typically at: <app>/Contents/MacOS/node/
+    let exe_path = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("/"));
+    let app_dir = exe_path.parent().unwrap_or(std::path::Path::new("/"));
+    let bundled_node_path = app_dir.join("node");
+
+    if bundled_node_path.exists() {
+        tracing::info!("ShellTool: Found bundled Node.js at: {:?}", bundled_node_path);
+        let bundled_npx = bundled_node_path.join("npx");
+        let bundled_node_bin = bundled_node_path.join("node");
+
+        if bundled_npx.exists() && bundled_node_bin.exists() {
+            // Add bundled node to PATH
+            let bundled_path = bundled_node_path.to_string_lossy().to_string();
+            tracing::info!("ShellTool: Using bundled Node.js: {}", bundled_path);
+
+            // Set PATH to include bundled node
+            env.insert("PATH".to_string(), format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", bundled_path));
+            env.insert("NODE_PATH".to_string(), bundled_path);
+
+            // Also set HOME
+            let home = std::env::var("HOME").unwrap_or_else(|_| "/Users".to_string());
+            env.insert("HOME".to_string(), home);
+
+            tracing::info!("ShellTool: Bundled Node Environment Loaded, PATH: {}", env.get("PATH").unwrap());
+            return env;
+        }
+    }
+
+    tracing::info!("ShellTool: No bundled Node.js found, loading shell environment...");
+
+    // Log the current minimal environment
+    tracing::info!("ShellTool: Current minimal PATH: {}", std::env::var("PATH").unwrap_or_else(|_| "not set".to_string()));
+    tracing::info!("ShellTool: Current HOME: {}", std::env::var("HOME").unwrap_or_else(|_| "not set".to_string()));
+    tracing::info!("ShellTool: Current SHELL: {}", std::env::var("SHELL").unwrap_or_else(|_| "not set".to_string()));
+
+    // Try to get shell environment using the user's default shell
+    // This captures PATH and other variables from ~/.zshrc, ~/.bash_profile, etc.
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+    tracing::info!("ShellTool: Attempting to load environment from shell: {}", shell);
+
+    let shell_result = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!("{} -l -c 'env'", shell))
+        .output();
+
+    if let Ok(output) = shell_result {
+        if output.status.success() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            tracing::info!("ShellTool: Shell env output ({} bytes)", stdout.len());
+            for line in stdout.lines() {
+                if let Some((key, value)) = line.split_once('=') {
+                    env.insert(key.to_string(), value.to_string());
+                    // Log important variables
+                    if key == "PATH" || key == "HOME" || key == "SHELL" || key == "NODE_PATH" || key == "NVM_DIR" {
+                        tracing::info!("ShellTool: Loaded: {}={}", key, value);
+                    }
+                }
+            }
+            tracing::info!("ShellTool: Loaded {} environment variables from shell", env.len());
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            tracing::warn!("ShellTool: Failed to load shell env: {}", stderr);
+        }
+    } else {
+        tracing::warn!("ShellTool: Could not execute shell to get environment");
+    }
+
+    // Also add common npm/node paths manually as fallback
+    let current_path = env.get("PATH").cloned().unwrap_or_else(|| {
+        std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_string())
+    });
+
+    tracing::info!("ShellTool: PATH from shell (or fallback): {}", current_path);
+
+    let npm_paths = [
+        "/usr/local/bin",
+        "/opt/homebrew/bin",
+        "/opt/homebrew/sbin",
+        "/opt/local/bin",
+    ];
+
+    // Expand $HOME in paths
+    let home = std::env::var("HOME").unwrap_or_else(|_| {
+        env.get("HOME").cloned().unwrap_or_else(|| "/Users".to_string())
+    });
+
+    // Also check common npm global locations in home
+    let home_npm_paths = [
+        format!("{}/.npm-global/bin", home),
+        format!("{}/.local/bin", home),
+        format!("{}/.nvm/versions/node/*/bin", home),  // nvm path pattern
+    ];
+
+    tracing::info!("ShellTool: Home directory: {}", home);
+
+    // Combine paths - need to convert to owned Strings
+    let mut all_paths: Vec<String> = current_path.split(':').map(|s| s.to_string()).collect();
+
+    // Add system npm paths
+    for p in npm_paths.iter() {
+        if !all_paths.iter().any(|x| x == *p) {
+            tracing::info!("ShellTool: Adding npm path: {}", p);
+            all_paths.push(p.to_string());
+        }
+    }
+
+    // Add home npm paths (check if they exist)
+    for p in home_npm_paths.iter() {
+        // For nvm pattern, try to expand
+        if p.contains('*') {
+            // Try to find actual nvm node versions
+            if let Ok(entries) = std::fs::read_dir(format!("{}/.nvm/versions/node", home)) {
+                for entry in entries.flatten() {
+                    let bin_path = entry.path().join("bin").to_string_lossy().to_string();
+                    if !all_paths.iter().any(|x| x == &bin_path) {
+                        tracing::info!("ShellTool: Adding nvm path: {}", bin_path);
+                        all_paths.push(bin_path);
+                    }
+                }
+            }
+        } else if std::path::Path::new(p).exists() {
+            if !all_paths.iter().any(|x| x == p) {
+                tracing::info!("ShellTool: Adding home npm path: {}", p);
+                all_paths.push(p.clone());
+            }
+        }
+    }
+
+    let new_path = all_paths.join(":");
+    tracing::info!("ShellTool: Final Combined PATH: {}", new_path);
+
+    env.insert("PATH".to_string(), new_path);
+
+    // Also ensure HOME is set
+    if !env.contains_key("HOME") {
+        env.insert("HOME".to_string(), home.clone());
+        tracing::info!("ShellTool: Set HOME to: {}", home);
+    }
+
+    tracing::info!("ShellTool: Shell Environment Loaded");
+    env
+}
 
 /// History buffer for PTY output (head + tail)
 /// Used when WebSocket reconnects to restore terminal state
@@ -288,7 +441,7 @@ impl ShellTool {
         };
         tracing::info!("ShellTool: actual_command='{}' (is_background={})", actual_command, is_background);
 
-        // Build command
+        // Build command with proper environment (PATH from shell)
         #[cfg(unix)]
         let mut cmd = CommandBuilder::new("sh");
         #[cfg(unix)]
@@ -296,6 +449,12 @@ impl ShellTool {
             cmd.arg("-c");
             cmd.arg(actual_command);
             cmd.cwd(working_dir);
+
+            // Load shell environment for proper PATH (npx, node, etc.)
+            let shell_env = load_shell_env_for_pty();
+            for (key, value) in shell_env.iter() {
+                cmd.env(key, value);
+            }
         }
 
         #[cfg(windows)]
@@ -304,6 +463,12 @@ impl ShellTool {
         {
             cmd.args(["/C", actual_command]);
             cmd.cwd(working_dir);
+
+            // Windows: also load environment
+            let shell_env = load_shell_env_for_pty();
+            for (key, value) in shell_env.iter() {
+                cmd.env(key, value);
+            }
         }
 
         // Spawn command in PTY slave - this gives us the Child handle

@@ -19,6 +19,7 @@ import { useTaskChannelStore } from '../store/taskChannelStore';
 import { useDefaultAgentStore } from '../store/defaultAgentStore';
 import { useFolderStatusStore } from '../store/folderStatusStore';
 import { useTabAttentionStore } from '../store/tabAttentionStore';
+import { useInputTextStore } from '../store/inputTextStore';
 import type { Agent } from '../services/api';
 import type { AgentInfo } from '../services/agentApi';
 import { runsStart, tasksExportPrompt } from '../services/api';
@@ -124,7 +125,12 @@ export function TargetedInputBox({
   historyMode = 'workgroup',
 }: TargetedInputBoxProps) {
   const { t } = useTranslation();
-  const [inputText, setInputText] = useState('');
+
+  // 使用 store 保存输入内容（切换组件时保持）
+  const inputText = useInputTextStore((state) => state.getInputText(taskId));
+  const setInputTextInStore = useInputTextStore((state) => state.setInputText);
+
+  // 本地状态
   const [showMentionList, setShowMentionList] = useState(false);
   const [mentionFilter, setMentionFilter] = useState('');
   const [mentionHighlightIndex, setMentionHighlightIndex] = useState(0);
@@ -133,11 +139,15 @@ export function TargetedInputBox({
   const [tokenEstimate, setTokenEstimate] = useState<TokenEstimate | null>(null);
   const [isEstimating, setIsEstimating] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
-  const [textareaRows, setTextareaRows] = useState(1);  // Fixed rows, updated via useEffect
   const [externalAgents, setExternalAgents] = useState<InitializedExternalAgent[]>([]);
   const [injectionPlanExpanded, setInjectionPlanExpanded] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const highlightItemRef = useRef<HTMLButtonElement>(null);
+
+  // 包装函数：更新 store 中的输入内容
+  const setInputText = (text: string) => {
+    setInputTextInStore(taskId, text);
+  };
 
   // Use shared injection plan store
   const injectionPlan = useInjectionPlanStore((state) => state.plan);
@@ -222,14 +232,6 @@ export function TargetedInputBox({
 
   // Track previous filtered length for highlight reset
   const prevFilteredLengthRef = useRef(filteredMentionItems.length);
-
-  // Update textarea rows via useEffect (not during render)
-  useEffect(() => {
-    const newRows = Math.min(5, Math.max(1, inputText.split('\n').length));
-    if (newRows !== textareaRows) {
-      setTextareaRows(newRows);
-    }
-  }, [inputText, textareaRows]);
 
   // Update mention highlight index via useEffect (not during render)
   useEffect(() => {
@@ -766,6 +768,12 @@ export function TargetedInputBox({
             const value = e.target.value;
             setInputText(value);
 
+            // 自动调整高度
+            const textarea = e.target;
+            textarea.style.height = 'auto';
+            const newHeight = Math.min(440, Math.max(44, textarea.scrollHeight));
+            textarea.style.height = newHeight + 'px';
+
             // Check if we're typing a mention
             const lastAtIndex = value.lastIndexOf('@');
             if (lastAtIndex !== -1 && lastAtIndex === value.length - 1) {
@@ -816,7 +824,6 @@ export function TargetedInputBox({
           }}
           placeholder={placeholderText}
           className="focus-ring"
-          rows={textareaRows}
           style={{
             flex: 1,
             padding: 'var(--space-2) var(--space-3)',
@@ -829,6 +836,10 @@ export function TargetedInputBox({
             resize: 'none',
             fontFamily: 'inherit',
             lineHeight: 1.5,
+            height: 44,
+            minHeight: 44,
+            maxHeight: 440,
+            overflow: 'hidden',
           }}
         />
         <button

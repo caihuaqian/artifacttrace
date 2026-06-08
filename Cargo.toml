@@ -13,7 +13,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.7.0"
+version = "0.8.6"
 edition = "2021"
 authors = ["ArtifactTrace Team"]
 license = "MIT"
@@ -73,6 +73,9 @@ glob = "0.3"
 
 # Directory walking
 walkdir = "2"
+
+# URL parsing
+url = "2"
 
 # PTY (pseudo terminal) support - cross platform
 portable-pty = "0.8"

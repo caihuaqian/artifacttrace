@@ -1,5 +1,5 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
-import { ConfigProvider, App as AntdApp, Spin } from 'antd';
+import { BrowserRouter, Routes, Route, useNavigate } from 'react-router-dom';
+import { ConfigProvider, App as AntdApp, Spin, message } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DndProvider } from 'react-dnd';
@@ -18,6 +18,50 @@ import MemoryPage from './pages/Memory';
 import SetupWizard, { isSetupComplete } from './components/SetupWizard';
 import { useSettingsStore } from './store/settingsStore';
 import { useEffect, useState, useRef } from 'react';
+import { getWsClient } from './services/ws';
+
+// OAuth Provider Ready 事件处理器
+function OAuthProviderReadyHandler() {
+  const navigate = useNavigate();
+  const { t } = useTranslation();
+  const { loadSettings } = useSettingsStore();
+
+  useEffect(() => {
+    const unsubscribe = getWsClient().subscribe('oauth-provider-ready', (msg) => {
+      console.log('[OAuth] Received oauth-provider-ready event:', msg.payload);
+      const payload = msg.payload as {
+        provider_name?: string;
+        api_type?: string;
+        api_key?: string;
+        base_url?: string;
+        user_id?: string;
+      };
+      const { provider_name, api_type, api_key, base_url, user_id } = payload || {};
+
+      // 保存 OAuth Provider 信息到 sessionStorage，供 Settings 页面使用
+      sessionStorage.setItem('oauth_provider_ready', JSON.stringify({
+        provider_name,
+        api_type,
+        api_key,
+        base_url,
+        user_id,
+      }));
+
+      // 刷新 settings，更新 provider 列表
+      loadSettings();
+
+      // 显示提示
+      message.success(t('oauth.providerReady', 'OAuth Provider ready! Please add it in Settings.'));
+
+      // 导航到 Settings 页面
+      navigate('/settings');
+    });
+
+    return () => unsubscribe();
+  }, [navigate, t, loadSettings]);
+
+  return null;
+}
 
 function AppContent() {
   const { t } = useTranslation();
@@ -64,6 +108,7 @@ function AppContent() {
   // 显示主应用
   return (
     <BrowserRouter>
+      <OAuthProviderReadyHandler />
       <Routes>
         <Route path="/" element={<MainLayout />}>
           <Route index element={<TasksListPage />} />

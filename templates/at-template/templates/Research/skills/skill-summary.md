@@ -4,8 +4,8 @@
 
 ### 1. paper-graph（优先 / AI & CV 研究）
 - **目录**: `./paper-graph`
-- **主要用途**: 通过 MCP tools 直接查询 Paper-Searcher 知识图谱（~6000 篇论文）。支持关键词搜索、标签过滤、论文详情、相关论文发现。无需 LLM 中间层，延迟低。
-- **接入方式**: MCP Server（`http://8.130.70.72:443/mcp`），需在 settings.json 中配置
+- **主要用途**: 调用我们自己的 Paper-Searcher 知识图谱（agentic chat API，多轮筛选至 ≤10 篇）。覆盖计算机视觉、跨模态、AI 方法等实验室自建语料。
+- **适合智能体**: @阿器（HTTP 请求）或 @阿嘴（直接解释多轮对话）
 - **状态**: active
 - **使用优先级**: 当任务涉及 AI / CV / 跨模态方法的检索时，**优先**于 `paper-lookup`。
 

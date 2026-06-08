@@ -32,6 +32,8 @@ import {
   CheckCircleOutlined,
   ExclamationCircleOutlined,
   CopyOutlined,
+  LoginOutlined,
+  LogoutOutlined,
 } from '@ant-design/icons';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useChromeStore } from '../../store/chromeStore';
@@ -68,7 +70,7 @@ function ChromeManagement() {
     clearError,
   } = useChromeStore();
 
-  const [port, setPort] = useState(9223);
+  const [port, setPort] = useState(9222);
 
   // 检测 Chrome 和 Playwright 状态
   useEffect(() => {
@@ -76,6 +78,13 @@ function ChromeManagement() {
     checkChromeStatus();
     checkPlaywrightStatus();
   }, []);
+
+  // 同步 port state 与 chromePort
+  useEffect(() => {
+    if (chromePort && chromePort !== port) {
+      setPort(chromePort);
+    }
+  }, [chromePort]);
 
   // 定时检查 Chrome 状态 (每 5 秒)
   useEffect(() => {
@@ -168,7 +177,7 @@ function ChromeManagement() {
           </label>
           <InputNumber
             value={port}
-            onChange={(v) => setPort(v || 9223)}
+            onChange={(v) => setPort(v || 9222)}
             min={1024}
             max={65535}
             style={{ width: 200 }}
@@ -313,6 +322,95 @@ export default function WorkspaceSettings() {
   const [mcpToolsLoading, setMcpToolsLoading] = useState(false);
   const [mcpTools, setMcpTools] = useState<ToolInfo[]>([]);
   const [mcpToolsError, setMcpToolsError] = useState<string | null>(null);
+
+  // OAuth state
+  const [oauthStatus, setOauthStatus] = useState<{
+    authenticated: boolean;
+    user_id?: string;
+    updated_at?: string;
+    expires_at?: number;
+    api_key_masked?: string;
+    base_url?: string;
+  } | null>(null);
+  const [oauthLoading, setOauthLoading] = useState(false);
+
+  // Fetch OAuth status
+  useEffect(() => {
+    const fetchOAuthStatus = async () => {
+      try {
+        const response = await fetch('/api/oauth/status');
+        const data = await response.json();
+        setOauthStatus(data);
+      } catch (e) {
+        console.error('Failed to fetch OAuth status:', e);
+      }
+    };
+    fetchOAuthStatus();
+  }, []);
+
+  // OAuth login - open in current tab
+  const handleOAuthLogin = async () => {
+    // 使用 Web OAuth 回调（而非 at:// URI scheme）
+    const redirectUri = encodeURIComponent('http://localhost:8868/auth/callback');
+    const oauthUrl = `https://account.opl.chat/oidc/auth?client_id=7wf1j4lyz6kboz7vrac4m&redirect_uri=${redirectUri}&response_type=code&scope=openid%20custom_data`;
+
+    // 直接在当前标签页打开 OAuth 授权页面
+    window.location.href = oauthUrl;
+  };
+
+  // Refresh OAuth status
+  const refreshOAuthStatus = async () => {
+    setOauthLoading(true);
+    try {
+      const response = await fetch('/api/oauth/status');
+      const data = await response.json();
+      setOauthStatus(data);
+      message.success(t('oauth.statusRefreshed', 'OAuth status refreshed'));
+    } catch (e) {
+      message.error(t('oauth.refreshFailed', 'Failed to refresh OAuth status'));
+    }
+    setOauthLoading(false);
+  };
+
+  // OAuth logout
+  const handleOAuthLogout = async () => {
+    setOauthLoading(true);
+    try {
+      const response = await fetch('/api/oauth/logout', { method: 'DELETE' });
+      const data = await response.json();
+      if (data.success) {
+        setOauthStatus({ authenticated: false });
+        message.success(t('oauth.loggedOut', 'Logged out successfully'));
+      } else {
+        message.error(data.error || t('oauth.logoutFailed', 'Failed to logout'));
+      }
+    } catch (e) {
+      message.error(t('oauth.logoutFailed', 'Failed to logout'));
+    }
+    setOauthLoading(false);
+  };
+
+  // Check for OAuth Provider Ready from sessionStorage
+  useEffect(() => {
+    const oauthProviderReady = sessionStorage.getItem('oauth_provider_ready');
+    if (oauthProviderReady) {
+      try {
+        const values = JSON.parse(oauthProviderReady);
+        console.log('[OAuth] Found oauth_provider_ready in sessionStorage:', values);
+
+        // Clear from sessionStorage
+        sessionStorage.removeItem('oauth_provider_ready');
+
+        // Open Add Provider dialog with preset values after a short delay
+        setTimeout(() => {
+          modelProviderFormRef.current?.handleAddProviderWithValues(values);
+        }, 500);
+      } catch (e) {
+        console.error('[OAuth] Failed to parse oauth_provider_ready:', e);
+        sessionStorage.removeItem('oauth_provider_ready');
+      }
+    }
+  }, []);
 
   // Load settings on mount
   useEffect(() => {
@@ -515,6 +613,81 @@ export default function WorkspaceSettings() {
               options={allModels}
             />
           </Form.Item>
+        </Card>
+
+        {/* OAuth Login */}
+        <Card
+          title={t('settings.oauthLogin', 'OPL OAuth Login')}
+          style={{ marginBottom: '16px' }}
+          extra={
+            oauthStatus?.authenticated && (
+              <Button
+                icon={<ReloadOutlined />}
+                onClick={refreshOAuthStatus}
+                loading={oauthLoading}
+              >
+                {t('settings.refresh', 'Refresh')}
+              </Button>
+            )
+          }
+        >
+          {oauthStatus?.authenticated ? (
+            <div>
+              <p style={{ marginBottom: '8px' }}>
+                <Tag color="success" icon={<CheckCircleOutlined />}>
+                  {t('oauth.connected', 'Connected')}
+                </Tag>
+              </p>
+              <div style={{ marginBottom: '8px' }}>
+                <Text strong>User ID: </Text>
+                <Text>{oauthStatus.user_id}</Text>
+              </div>
+              <div style={{ marginBottom: '8px' }}>
+                <Text strong>Updated: </Text>
+                <Text>{oauthStatus.updated_at ? new Date(oauthStatus.updated_at).toLocaleString() : 'N/A'}</Text>
+              </div>
+              <div style={{ marginBottom: '8px' }}>
+                <Text strong>Expires: </Text>
+                <Text>{oauthStatus.expires_at ? new Date(oauthStatus.expires_at * 1000).toLocaleString() : 'N/A'}</Text>
+              </div>
+              {oauthStatus.api_key_masked && (
+                <div style={{ marginBottom: '8px' }}>
+                  <Text strong>API Key: </Text>
+                  <Text type="secondary">{oauthStatus.api_key_masked}</Text>
+                </div>
+              )}
+              {oauthStatus.base_url && (
+                <div style={{ marginBottom: '8px' }}>
+                  <Text strong>Base URL: </Text>
+                  <Text type="secondary">{oauthStatus.base_url}</Text>
+                </div>
+              )}
+              <Divider style={{ margin: '12px 0' }} />
+              <Button
+                danger
+                icon={<LogoutOutlined />}
+                onClick={handleOAuthLogout}
+                loading={oauthLoading}
+              >
+                {t('oauth.logout', 'Logout')}
+              </Button>
+            </div>
+          ) : (
+            <div>
+              <p style={{ marginBottom: '16px' }}>
+                <Tag color="default" icon={<ExclamationCircleOutlined />}>
+                  {t('oauth.notLoggedIn', 'Not Logged In')}
+                </Tag>
+              </p>
+              <Button
+                type="primary"
+                icon={<LoginOutlined />}
+                onClick={handleOAuthLogin}
+              >
+                {t('oauth.loginWithOPL', 'Login with OPL')}
+              </Button>
+            </div>
+          )}
         </Card>
 
         {/* Model Providers */}

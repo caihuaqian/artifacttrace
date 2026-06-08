@@ -163,6 +163,11 @@ pub fn create_app(
         )
         // Templates API - 模板列表
         .route("/api/templates", web::get().to(crate::http::list_templates))
+        // OAuth API - 认证状态和注销
+        .route("/api/oauth/status", web::get().to(crate::http::oauth_status))
+        .route("/api/oauth/logout", web::delete().to(crate::http::oauth_logout))
+        // OAuth callback - Web OAuth 认证回调
+        .route("/auth/callback", web::get().to(crate::http::oauth_callback))
         // WebSocket 入口
         .route("/ws", actix_web::web::get().to(ws::ws_index))
         // Terminal WebSocket 入口 (PTY streaming)
