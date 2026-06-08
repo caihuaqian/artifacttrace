@@ -19,6 +19,7 @@ const CLIENT_ID: &str = "7wf1j4lyz6kboz7vrac4m";
 const CLIENT_SECRET: &str = "sf47VE8gyCkBxHkwv4vWHtXOvybcjBzo";
 const TOKEN_ENDPOINT: &str = "https://account.opl.chat/oidc/token";
 const USERINFO_ENDPOINT: &str = "https://account.opl.chat/oidc/me";
+const LOGOUT_ENDPOINT: &str = "https://account.opl.chat/oidc/logout";
 const LLM_PROVIDER_BASE_URL: &str = "http://8.130.212.230:21062/v1/";
 const REDIRECT_URI: &str = "http://localhost:8868/auth/callback";
 
@@ -27,7 +28,7 @@ const REDIRECT_URI: &str = "http://localhost:8868/auth/callback";
 pub struct OplAuthInfo {
     /// 用户唯一标识
     pub user_id: String,
-    /// Access token
+    /// Access token (OIDC token，用于 LLM provider)
     pub access_token: String,
     /// Refresh token (可选)
     pub refresh_token: Option<String>,
@@ -43,6 +44,8 @@ pub struct OplAuthInfo {
     pub llm_api_key: String,
     /// LLM Provider Base URL
     pub provider_base_url: String,
+    /// Web Token (来自 lds.opl.chat，用于知识库 API)
+    pub web_token: Option<String>,
     /// 创建时间
     pub created_at: String,
     /// 最后更新时间
@@ -184,18 +187,67 @@ pub async fn oauth_status() -> HttpResponse {
     }
 }
 
-/// DELETE /api/oauth/logout - 注销登录（删除 auth 文件）
+/// DELETE /api/oauth/logout - 注销登录（调用 OPL logout + 删除 auth 文件）
 pub async fn oauth_logout() -> HttpResponse {
+    tracing::info!("=== OAuth Logout ===");
     let workspace_root = crate::config::get_workspace_root();
     let auth_file = workspace_root.join(".at").join("opl.chat.auth.json");
 
     if !auth_file.exists() {
+        tracing::info!("No auth file found, already logged out");
         return HttpResponse::Ok().json(serde_json::json!({
             "success": true,
             "message": "Already logged out"
         }));
     }
 
+    // 读取 auth 文件获取 access_token
+    let auth_content = std::fs::read_to_string(&auth_file);
+    let access_token = match auth_content {
+        Ok(content) => {
+            match serde_json::from_str::<OplAuthInfo>(&content) {
+                Ok(auth_info) => {
+                    tracing::info!("Found auth info for user: {}", auth_info.user_id);
+                    Some(auth_info.access_token)
+                }
+                Err(e) => {
+                    tracing::warn!("Failed to parse auth file: {}", e);
+                    None
+                }
+            }
+        }
+        Err(e) => {
+            tracing::warn!("Failed to read auth file: {}", e);
+            None
+        }
+    };
+
+    // 调用 OPL logout API 来 invalidate token
+    if let Some(token) = access_token {
+        tracing::info!("Calling OPL logout endpoint to invalidate token...");
+
+        let client = reqwest::Client::new();
+        let logout_response = client
+            .post(LOGOUT_ENDPOINT)
+            .header("Authorization", format!("Bearer {}", token))
+            .send()
+            .await;
+
+        match logout_response {
+            Ok(resp) => {
+                tracing::info!("OPL logout response status: {}", resp.status());
+                if !resp.status().is_success() {
+                    let body = resp.text().await.unwrap_or_default();
+                    tracing::warn!("OPL logout failed: {}", body);
+                }
+            }
+            Err(e) => {
+                tracing::warn!("Failed to call OPL logout endpoint: {}", e);
+            }
+        }
+    }
+
+    // 删除本地 auth 文件
     match std::fs::remove_file(&auth_file) {
         Ok(_) => {
             tracing::info!("OAuth logout: removed auth file {}", auth_file.display());
@@ -214,14 +266,85 @@ pub async fn oauth_logout() -> HttpResponse {
     }
 }
 
+/// POST /api/oauth/web_token - 设置 web_token（用于知识库 API）
+pub async fn set_web_token(body: web::Json<WebTokenRequest>) -> HttpResponse {
+    tracing::info!("=== Set Web Token ===");
+    let workspace_root = crate::config::get_workspace_root();
+    let auth_file = workspace_root.join(".at").join("opl.chat.auth.json");
+
+    if !auth_file.exists() {
+        tracing::error!("Auth file not found, please login first");
+        return HttpResponse::BadRequest().json(serde_json::json!({
+            "success": false,
+            "error": "Please login first via OAuth"
+        }));
+    }
+
+    // 读取现有 auth 文件
+    let content = std::fs::read_to_string(&auth_file).unwrap_or_default();
+    let mut auth_info: OplAuthInfo = serde_json::from_str(&content).unwrap_or_else(|_| {
+        tracing::error!("Failed to parse auth file");
+        OplAuthInfo {
+            user_id: "".to_string(),
+            access_token: "".to_string(),
+            refresh_token: None,
+            expires_at: 0,
+            email: None,
+            name: None,
+            username: None,
+            llm_api_key: "".to_string(),
+            provider_base_url: "".to_string(),
+            web_token: None,
+            created_at: "".to_string(),
+            updated_at: "".to_string(),
+        }
+    });
+
+    // 更新 web_token
+    auth_info.web_token = Some(body.web_token.clone());
+    auth_info.updated_at = chrono::Utc::now().to_rfc3339();
+
+    // 保存更新后的 auth 文件
+    let new_content = serde_json::to_string_pretty(&auth_info)
+        .unwrap_or_else(|_| "{}".to_string());
+
+    match std::fs::write(&auth_file, new_content) {
+        Ok(_) => {
+            tracing::info!("Web token saved successfully");
+            HttpResponse::Ok().json(serde_json::json!({
+                "success": true,
+                "message": "Web token saved successfully"
+            }))
+        }
+        Err(e) => {
+            tracing::error!("Failed to save auth file: {}", e);
+            HttpResponse::InternalServerError().json(serde_json::json!({
+                "success": false,
+                "error": format!("Failed to save: {}", e)
+            }))
+        }
+    }
+}
+
+/// Web Token 请求结构
+#[derive(Debug, Deserialize)]
+pub struct WebTokenRequest {
+    pub web_token: String,
+}
+
 /// GET /auth/callback - OAuth callback handler
 pub async fn oauth_callback(req: HttpRequest) -> HttpResponse {
+    tracing::info!("=== OAuth Callback Handler ===");
+    tracing::info!("Full query string: {}", req.query_string());
+    tracing::info!("Request URI: {:?}", req.uri());
+
     // 获取 code 参数
     let query_string = req.query_string();
     let code = extract_query_param(query_string, "code");
 
     if code.is_none() {
         tracing::error!("OAuth callback missing code parameter");
+        tracing::error!("Query string was: {}", query_string);
         return HttpResponse::BadRequest().json(serde_json::json!({
             "success": false,
             "error": "Missing code parameter"
@@ -230,6 +353,7 @@ pub async fn oauth_callback(req: HttpRequest) -> HttpResponse {
 
     let code = code.unwrap();
     tracing::info!("OAuth callback received with code: {}", code);
+    tracing::info!("Using REDIRECT_URI: {}", REDIRECT_URI);
 
     // 获取 workspace root
     let workspace_root = crate::config::get_workspace_root();
@@ -271,6 +395,7 @@ pub async fn oauth_callback(req: HttpRequest) -> HttpResponse {
                         username: userinfo.username.clone(),
                         llm_api_key: llm_api_key.unwrap_or_default(),
                         provider_base_url: LLM_PROVIDER_BASE_URL.to_string(),
+                        web_token: None,  // 用户需要手动从 lds.opl.chat 获取
                         created_at: now.to_rfc3339(),
                         updated_at: now.to_rfc3339(),
                     };
@@ -291,30 +416,10 @@ pub async fn oauth_callback(req: HttpRequest) -> HttpResponse {
 
                     tracing::info!("OAuth authentication successful for user: {}", auth_info.user_id);
 
-                    // 返回成功页面
-                    let html = format!(r#"
-<!DOCTYPE html>
-<html>
-<head>
-    <title>OAuth Success</title>
-    <style>
-        body {{ font-family: sans-serif; text-align: center; padding: 50px; }}
-        .success {{ color: #52c41a; }}
-        .info {{ color: #666; margin-top: 10px; }}
-    </style>
-</head>
-<body>
-    <h1 class="success">登录成功!</h1>
-    <p class="info">用户: {}</p>
-    <p class="info">API Key 已获取</p>
-    <p class="info">请关闭此页面并返回应用设置页</p>
-</body>
-</html>
-"#, auth_info.user_id);
-
-                    HttpResponse::Ok()
-                        .content_type("text/html")
-                        .body(html)
+                    // 重定向到 settings 页面
+                    HttpResponse::Found()
+                        .insert_header(("Location", "/settings"))
+                        .finish()
                 }
                 Err(e) => {
                     tracing::error!("Failed to get user info: {}", e);
@@ -339,34 +444,59 @@ pub async fn oauth_callback(req: HttpRequest) -> HttpResponse {
 async fn exchange_code_for_token(code: &str) -> Result<TokenResponse, String> {
     let client = reqwest::Client::new();
 
-    let params = [
-        ("grant_type", "authorization_code"),
-        ("code", code),
-        ("redirect_uri", REDIRECT_URI),
-        ("client_id", CLIENT_ID),
-        ("client_secret", CLIENT_SECRET),
-    ];
+    tracing::info!("=== Exchange Code for Token ===");
+    tracing::info!("Token endpoint URL: {}", TOKEN_ENDPOINT);
+    tracing::info!("Code: {}", code);
+    tracing::info!("Redirect URI: {}", REDIRECT_URI);
+    tracing::info!("Client ID: {}", CLIENT_ID);
+    tracing::info!("Client Secret: {}", CLIENT_SECRET);
 
-    tracing::info!("Sending token request to {}", TOKEN_ENDPOINT);
+    // 手动构建请求体（模拟 curl 的行为，不自动 URL 编码）
+    // 注意：redirect_uri 中的 :// 不应该被编码
+    let request_body = format!(
+        "grant_type=authorization_code&code={}&redirect_uri={}&client_id={}&client_secret={}",
+        code, REDIRECT_URI, CLIENT_ID, CLIENT_SECRET
+    );
+    tracing::info!("Full request body: {}", request_body);
+    tracing::info!("Full request URL: {} (POST)", TOKEN_ENDPOINT);
 
+    tracing::info!("Sending POST request with manually constructed body...");
+
+    // 使用 .body() 而不是 .form()，避免自动 URL 编码
     let response = client
         .post(TOKEN_ENDPOINT)
-        .form(&params)
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(request_body.clone())
         .send()
         .await
-        .map_err(|e| format!("Token request failed: {}", e))?;
+        .map_err(|e| {
+            tracing::error!("Token request network error: {}", e);
+            format!("Token request failed: {}", e)
+        })?;
 
     let status = response.status();
+    tracing::info!("Token endpoint response status: {}", status);
+
     if !status.is_success() {
         let body = response.text().await.unwrap_or_default();
+        tracing::error!("Token exchange FAILED!");
+        tracing::error!("Status: {}", status);
+        tracing::error!("Response body: {}", body);
+        tracing::error!("Request that failed: POST {} with body: {}", TOKEN_ENDPOINT, request_body);
         return Err(format!("Token exchange failed ({}): {}", status, body));
     }
+
+    tracing::info!("Token exchange successful, parsing response...");
 
     let token: TokenResponse = response
         .json()
         .await
-        .map_err(|e| format!("Failed to parse token response: {}", e))?;
+        .map_err(|e| {
+            tracing::error!("Failed to parse token response: {}", e);
+            format!("Failed to parse token response: {}", e)
+        })?;
 
+    tracing::info!("Got token: access_token length={}, expires_in={}s", token.access_token.len(), token.expires_in);
     Ok(token)
 }
 
@@ -374,25 +504,41 @@ async fn exchange_code_for_token(code: &str) -> Result<TokenResponse, String> {
 async fn get_user_info(access_token: &str) -> Result<UserInfoResponse, String> {
     let client = reqwest::Client::new();
 
-    tracing::info!("Sending userinfo request to {}", USERINFO_ENDPOINT);
+    tracing::info!("=== Get User Info ===");
+    tracing::info!("Userinfo endpoint: {}", USERINFO_ENDPOINT);
+    tracing::info!("Access token length: {}", access_token.len());
 
     let response = client
         .get(USERINFO_ENDPOINT)
         .header("Authorization", format!("Bearer {}", access_token))
         .send()
         .await
-        .map_err(|e| format!("UserInfo request failed: {}", e))?;
+        .map_err(|e| {
+            tracing::error!("UserInfo request network error: {}", e);
+            format!("UserInfo request failed: {}", e)
+        })?;
 
     let status = response.status();
+    tracing::info!("Userinfo endpoint response status: {}", status);
+
     if !status.is_success() {
         let body = response.text().await.unwrap_or_default();
+        tracing::error!("UserInfo request failed with status {}: {}", status, body);
         return Err(format!("UserInfo request failed ({}): {}", status, body));
     }
+
+    tracing::info!("UserInfo request successful, parsing response...");
 
     let userinfo: UserInfoResponse = response
         .json()
         .await
-        .map_err(|e| format!("Failed to parse userinfo response: {}", e))?;
+        .map_err(|e| {
+            tracing::error!("Failed to parse userinfo response: {}", e);
+            format!("Failed to parse userinfo response: {}", e)
+        })?;
+
+    tracing::info!("Got userinfo: sub={}, name={}, email={}", userinfo.sub, userinfo.name.as_deref().unwrap_or(""), userinfo.email.as_deref().unwrap_or(""));
+    tracing::info!("Custom data present: {}", userinfo.custom_data.is_some());
 
     Ok(userinfo)
 }
@@ -464,4 +610,233 @@ fn extract_query_param(query: &str, param: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// 检查 JWT token 是否有效（未过期）
+///
+/// JWT 格式: header.payload.signature
+/// Payload 是 base64url 编码的 JSON，包含 exp 字段
+fn is_jwt_valid(token: &str) -> bool {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+
+    // JWT 分为三部分，用 . 分隔
+    let parts: Vec<&str> = token.split('.').collect();
+    if parts.len() != 3 {
+        tracing::warn!("Invalid JWT format");
+        return false;
+    }
+
+    // 解码 payload（第二部分）
+    let payload = parts[1];
+
+    // Base64url 解码（JWT 使用 URL_SAFE_NO_PAD）
+    let decoded = URL_SAFE_NO_PAD.decode(payload);
+
+    let decoded_bytes = match decoded {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            tracing::warn!("Failed to decode JWT payload: {}", e);
+            return false;
+        }
+    };
+
+    // 解析 JSON 获取 exp
+    let payload_json: serde_json::Value = serde_json::from_slice(&decoded_bytes)
+        .unwrap_or_else(|e| {
+            tracing::warn!("Failed to parse JWT payload JSON: {}", e);
+            serde_json::json!({})
+        });
+
+    let exp = payload_json.get("exp").and_then(|v| v.as_u64());
+
+    if let Some(exp_timestamp) = exp {
+        let now = chrono::Utc::now().timestamp() as u64;
+        // 给 60 秒的缓冲时间
+        let valid = exp_timestamp > now + 60;
+        tracing::info!(
+            "JWT exp: {}, now: {}, valid: {}",
+            exp_timestamp, now, valid
+        );
+        valid
+    } else {
+        tracing::warn!("JWT payload missing exp field");
+        false
+    }
+}
+
+/// POST /api/oauth/refresh_web_token - 刷新 web_token（通过 CDP 获取）
+///
+/// 先检查已有 web_token 是否有效，有效则直接返回，否则调用 skill 获取新 token
+pub async fn refresh_web_token() -> HttpResponse {
+    tracing::info!("=== Refresh Web Token ===");
+
+    let workspace_root = crate::config::get_workspace_root();
+    let auth_file = workspace_root.join(".at").join("opl.chat.auth.json");
+
+    // 检查 auth 文件是否存在
+    if !auth_file.exists() {
+        tracing::error!("Auth file not found, please login first");
+        return HttpResponse::BadRequest().json(serde_json::json!({
+            "success": false,
+            "error": "Please login first via OAuth"
+        }));
+    }
+
+    // 读取现有 auth 文件，检查 web_token 是否有效
+    let content = std::fs::read_to_string(&auth_file).unwrap_or_default();
+    let auth_info: OplAuthInfo = serde_json::from_str(&content).unwrap_or_else(|_| {
+        tracing::error!("Failed to parse auth file");
+        OplAuthInfo {
+            user_id: "".to_string(),
+            access_token: "".to_string(),
+            refresh_token: None,
+            expires_at: 0,
+            email: None,
+            name: None,
+            username: None,
+            llm_api_key: "".to_string(),
+            provider_base_url: "".to_string(),
+            web_token: None,
+            created_at: "".to_string(),
+            updated_at: "".to_string(),
+        }
+    });
+
+    // 检查现有的 web_token 是否有效
+    if let Some(existing_token) = &auth_info.web_token {
+        if is_jwt_valid(existing_token) {
+            tracing::info!("Existing web_token is still valid, skipping refresh");
+            return HttpResponse::Ok().json(serde_json::json!({
+                "success": true,
+                "web_token": existing_token,
+                "message": "Token is still valid, no refresh needed"
+            }));
+        } else {
+            tracing::info!("Existing web_token is expired, will refresh");
+        }
+    }
+
+    // 获取 skill 脚本路径
+    // skill 位于 {workspace}/skills/OplToken/get_opl_web_token.py
+    let skill_path = workspace_root.join("skills").join("OplToken").join("get_opl_web_token.py");
+
+    if !skill_path.exists() {
+        tracing::error!("Skill script not found at {}", skill_path.display());
+        return HttpResponse::BadRequest().json(serde_json::json!({
+            "success": false,
+            "error": "Skill script not found. Please ensure OplToken skill is installed."
+        }));
+    }
+
+    // 执行 Python 脚本
+    tracing::info!("Executing skill: {}", skill_path.display());
+
+    let output = std::process::Command::new("python3")
+        .arg(&skill_path)
+        .arg("--cdp-endpoint")
+        .arg("http://127.0.0.1:9222")
+        .output();
+
+    match output {
+        Ok(result) => {
+            let stdout = String::from_utf8_lossy(&result.stdout);
+            let stderr = String::from_utf8_lossy(&result.stderr);
+
+            tracing::info!("Skill stdout: {}", stdout);
+            if !stderr.is_empty() {
+                tracing::warn!("Skill stderr: {}", stderr);
+            }
+
+            if !result.status.success() {
+                tracing::error!("Skill failed with status: {}", result.status);
+                return HttpResponse::InternalServerError().json(serde_json::json!({
+                    "success": false,
+                    "error": format!("Skill execution failed: {}", stderr)
+                }));
+            }
+
+            // 解析输出获取 web_token
+            // 输出格式最后一行: {"success": true, "web_token": "xxx"}
+            // 其他行是调试信息，需要找到最后一行的 JSON
+            let last_line = stdout.lines().last().unwrap_or("");
+            tracing::info!("Parsing last line: {}", last_line);
+
+            let web_token_result: serde_json::Value = serde_json::from_str(last_line)
+                .unwrap_or_else(|e| {
+                    tracing::error!("Failed to parse JSON from last line: {}", e);
+                    serde_json::json!({"success": false, "error": "Invalid JSON output"})
+                });
+
+            if !web_token_result["success"].as_bool().unwrap_or(false) {
+                let error = web_token_result["error"].as_str().unwrap_or("Unknown error");
+                tracing::error!("Skill returned error: {}", error);
+                return HttpResponse::InternalServerError().json(serde_json::json!({
+                    "success": false,
+                    "error": error
+                }));
+            }
+
+            let web_token = web_token_result["web_token"].as_str().unwrap_or("");
+            if web_token.is_empty() {
+                tracing::error!("Skill returned empty web_token");
+                return HttpResponse::InternalServerError().json(serde_json::json!({
+                    "success": false,
+                    "error": "Empty web_token returned"
+                }));
+            }
+
+            tracing::info!("Got web_token: {}...", &web_token[..20.min(web_token.len())]);
+
+            // 更新 auth 文件
+            let content = std::fs::read_to_string(&auth_file).unwrap_or_default();
+            let mut auth_info: OplAuthInfo = serde_json::from_str(&content).unwrap_or_else(|_| {
+                tracing::error!("Failed to parse auth file");
+                OplAuthInfo {
+                    user_id: "".to_string(),
+                    access_token: "".to_string(),
+                    refresh_token: None,
+                    expires_at: 0,
+                    email: None,
+                    name: None,
+                    username: None,
+                    llm_api_key: "".to_string(),
+                    provider_base_url: "".to_string(),
+                    web_token: None,
+                    created_at: "".to_string(),
+                    updated_at: "".to_string(),
+                }
+            });
+
+            auth_info.web_token = Some(web_token.to_string());
+            auth_info.updated_at = chrono::Utc::now().to_rfc3339();
+
+            let new_content = serde_json::to_string_pretty(&auth_info)
+                .unwrap_or_else(|_| "{}".to_string());
+
+            match std::fs::write(&auth_file, new_content) {
+                Ok(_) => {
+                    tracing::info!("Web token saved to {}", auth_file.display());
+                    HttpResponse::Ok().json(serde_json::json!({
+                        "success": true,
+                        "message": "Web token refreshed successfully",
+                        "web_token": web_token
+                    }))
+                }
+                Err(e) => {
+                    tracing::error!("Failed to save auth file: {}", e);
+                    HttpResponse::InternalServerError().json(serde_json::json!({
+                        "success": false,
+                        "error": format!("Failed to save: {}", e)
+                    }))
+                }
+            }
+        }
+        Err(e) => {
+            tracing::error!("Failed to execute skill: {}", e);
+            HttpResponse::InternalServerError().json(serde_json::json!({
+                "success": false,
+                "error": format!("Failed to execute skill: {}", e)
+            }))
+        }
+    }
 }

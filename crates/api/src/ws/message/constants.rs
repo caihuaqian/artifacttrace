@@ -106,6 +106,15 @@ pub const MSG_PING: &str = "ping";
 pub const MSG_CONNECTED: &str = "connected";
 
 // ============================================================================
+// Knowledge sync methods
+// ============================================================================
+
+/// Knowledge sync methods (WebSocket with progress feedback)
+pub const MSG_KNOWLEDGE_SYNC: &str = "knowledge.sync";
+pub const MSG_KNOWLEDGE_SYNC_PROGRESS: &str = "knowledge.sync.progress";
+pub const MSG_KNOWLEDGE_SYNC_COMPLETED: &str = "knowledge.sync.completed";
+
+// ============================================================================
 // Event push types
 // ============================================================================
 

@@ -6,6 +6,7 @@ mod artifact;
 mod run;
 mod relation;
 mod query;
+mod sync;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::PathBuf;
@@ -65,6 +66,9 @@ impl ArtifactStore {
         // Migration: check and add token fields (version1 -> version2)
         Self::migrate_v2(&conn)?;
 
+        // Migration: create sync status table (version2 -> version3)
+        Self::migrate_v3(&conn)?;
+
         tracing::info!("ArtifactStore: database opened at {:?}", db_path);
         Ok(Self {
             db_path: db_path.clone(),
@@ -113,6 +117,72 @@ impl ArtifactStore {
         .map_err(IndexerError::Sqlite)?;
 
         tracing::info!("Schema migration to version 2 completed");
+        Ok(())
+    }
+
+    /// Migrate to version3: create artifact_sync_status table
+    fn migrate_v3(conn: &Connection) -> Result<()> {
+        // Check schema_version for version3
+        let version: i64 = conn
+            .query_row(
+                "SELECT COALESCE(MAX(version), 0) FROM schema_version",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(1);
+
+        if version >= 3 {
+            tracing::debug!("Schema already at version 3, skipping migration");
+            return Ok(());
+        }
+
+        // Check if artifact_sync_status table exists
+        let has_sync_table: bool = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='artifact_sync_status'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap_or(0) > 0;
+
+        if !has_sync_table {
+            tracing::info!("Migrating schema to version 3: creating artifact_sync_status table");
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS artifact_sync_status (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    artifact_path TEXT NOT NULL,
+                    knowledge_id TEXT NOT NULL,
+                    knowledge_file_id TEXT,
+                    local_hash TEXT,
+                    remote_hash TEXT,
+                    synced_at INTEGER,
+                    status TEXT DEFAULT 'synced',
+                    error TEXT,
+                    created_at INTEGER,
+                    UNIQUE(artifact_path, knowledge_id)
+                )",
+                [],
+            ).map_err(IndexerError::Sqlite)?;
+
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_sync_artifact ON artifact_sync_status(artifact_path)",
+                [],
+            ).map_err(IndexerError::Sqlite)?;
+
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_sync_knowledge ON artifact_sync_status(knowledge_id)",
+                [],
+            ).map_err(IndexerError::Sqlite)?;
+        }
+
+        // Mark version3 as applied
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_version (version, applied_at) VALUES (3, strftime('%s', 'now') * 1000)",
+            [],
+        )
+        .map_err(IndexerError::Sqlite)?;
+
+        tracing::info!("Schema migration to version 3 completed");
         Ok(())
     }
 
@@ -273,5 +343,34 @@ impl ArtifactStore {
 
     pub fn is_marked_artifact(&self, task_id: &str, path: &str) -> Result<bool> {
         artifact::is_marked_artifact(self, task_id, path)
+    }
+
+    // Sync status operations (from sync.rs)
+    pub fn upsert_sync_status(&self, status: &crate::schema::ArtifactSyncStatus) -> Result<()> {
+        sync::upsert_sync_status(self, status)
+    }
+
+    pub fn get_sync_status(&self, artifact_path: &str, knowledge_id: &str) -> Result<Option<crate::schema::ArtifactSyncStatus>> {
+        sync::get_sync_status(self, artifact_path, knowledge_id)
+    }
+
+    pub fn list_sync_status_by_knowledge(&self, knowledge_id: &str) -> Result<Vec<crate::schema::ArtifactSyncStatus>> {
+        sync::list_sync_status_by_knowledge(self, knowledge_id)
+    }
+
+    pub fn list_sync_status_by_artifact(&self, artifact_path: &str) -> Result<Vec<crate::schema::ArtifactSyncStatus>> {
+        sync::list_sync_status_by_artifact(self, artifact_path)
+    }
+
+    pub fn delete_sync_status(&self, artifact_path: &str, knowledge_id: &str) -> Result<()> {
+        sync::delete_sync_status(self, artifact_path, knowledge_id)
+    }
+
+    pub fn list_artifacts_needing_sync(
+        &self,
+        knowledge_id: &str,
+        current_hashes: &std::collections::HashMap<String, String>,
+    ) -> Result<Vec<(String, Option<crate::schema::ArtifactSyncStatus>)>> {
+        sync::list_artifacts_needing_sync(self, knowledge_id, current_hashes)
     }
 }

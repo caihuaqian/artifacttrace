@@ -332,6 +332,8 @@ async fn dispatch_message(
         handle_history(msg, event_tx).await
     } else if msg_type.starts_with("external_agents.") {
         handle_external_agents(msg).await
+    } else if msg_type.starts_with("knowledge.") {
+        handle_knowledge_sync(msg, event_tx).await
     } else if msg_type == MSG_HELLO || msg_type == MSG_PING {
         handle_system(msg).await
     } else {

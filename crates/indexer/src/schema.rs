@@ -172,6 +172,49 @@ impl RunFileRelation {
     }
 }
 
+/// Artifact 同步状态记录
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArtifactSyncStatus {
+    /// 自增 ID
+    pub id: i64,
+    /// Artifact 路径
+    pub artifact_path: String,
+    /// 目标知识库 ID
+    pub knowledge_id: String,
+    /// 远程知识库中的文件 ID
+    pub knowledge_file_id: Option<String>,
+    /// 本地文件 hash
+    pub local_hash: Option<String>,
+    /// 远程文件 hash
+    pub remote_hash: Option<String>,
+    /// 同步时间（毫秒）
+    pub synced_at: Option<i64>,
+    /// 状态: synced / pending / failed
+    pub status: String,
+    /// 错误信息
+    pub error: Option<String>,
+    /// 创建时间（毫秒）
+    pub created_at: Option<i64>,
+}
+
+impl ArtifactSyncStatus {
+    /// 创建新的同步记录
+    pub fn new(artifact_path: String, knowledge_id: String) -> Self {
+        Self {
+            id: 0,
+            artifact_path,
+            knowledge_id,
+            knowledge_file_id: None,
+            local_hash: None,
+            remote_hash: None,
+            synced_at: None,
+            status: "pending".to_string(),
+            error: None,
+            created_at: Some(Utc::now().timestamp_millis()),
+        }
+    }
+}
+
 /// SQLite schema 创建语句
 pub const SCHEMA_SQL: &str = "
 -- Artifacts 表（用户标记的文件）
@@ -215,6 +258,21 @@ CREATE TABLE IF NOT EXISTS run_file_relations (
     FOREIGN KEY (run_id) REFERENCES runs(run_id)
 );
 
+-- Artifact 同步状态表（记录 artifact 同步到知识库的状态）
+CREATE TABLE IF NOT EXISTS artifact_sync_status (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    artifact_path TEXT NOT NULL,        -- artifact 的相对路径（与 artifacts.path 对应）
+    knowledge_id TEXT NOT NULL,         -- 目标知识库 ID
+    knowledge_file_id TEXT,             -- 远程知识库中的文件 ID
+    local_hash TEXT,                    -- 本地文件 hash（用于检测变化）
+    remote_hash TEXT,                   -- 远程文件 hash（用于检测变化）
+    synced_at INTEGER,                  -- 同步时间（毫秒）
+    status TEXT DEFAULT 'synced',       -- synced / pending / failed
+    error TEXT,                         -- 同步失败时的错误信息
+    created_at INTEGER,
+    UNIQUE(artifact_path, knowledge_id) -- 同一文件同步到同一知识库只有一条记录
+);
+
 -- 索引
 CREATE INDEX IF NOT EXISTS idx_artifacts_path ON artifacts(path);
 CREATE INDEX IF NOT EXISTS idx_artifacts_task ON artifacts(task_id);
@@ -223,6 +281,8 @@ CREATE INDEX IF NOT EXISTS idx_relations_run ON run_file_relations(run_id);
 CREATE INDEX IF NOT EXISTS idx_relations_task ON run_file_relations(task_id);
 CREATE INDEX IF NOT EXISTS idx_relations_data ON run_file_relations(data_id);
 CREATE INDEX IF NOT EXISTS idx_relations_step ON run_file_relations(step_id);
+CREATE INDEX IF NOT EXISTS idx_sync_artifact ON artifact_sync_status(artifact_path);
+CREATE INDEX IF NOT EXISTS idx_sync_knowledge ON artifact_sync_status(knowledge_id);
 
 -- Schema 版本表
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -235,6 +295,9 @@ INSERT OR IGNORE INTO schema_version (version, applied_at) VALUES (1, strftime('
 
 -- 版本2迁移：添加 token 字段到 runs 表
 INSERT OR IGNORE INTO schema_version (version, applied_at) VALUES (2, strftime('%s', 'now') * 1000);
+
+-- 版本3迁移：添加 artifact_sync_status 表
+INSERT OR IGNORE INTO schema_version (version, applied_at) VALUES (3, strftime('%s', 'now') * 1000);
 ";
 
 /// 数据库迁移语句（按版本号执行）

@@ -5,6 +5,7 @@
 //! - 卡片网格展示产物
 //! - 前端分页
 //! - 点击卡片进入详情页或追踪页
+//! - 知识库同步功能
 
 import { useEffect, useState, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -12,10 +13,14 @@ import { useTranslation } from 'react-i18next';
 import {
   artifactsGlobalList,
   artifactsFilters,
+  knowledgeStatus,
+  knowledgeSync,
+  knowledgeRefreshToken,
+  knowledgeList as fetchKnowledgeList,
 } from '../services/api';
-import type { ArtifactRecord, ArtifactsFiltersResponse } from '../services/api';
+import type { ArtifactRecord, ArtifactsFiltersResponse, KnowledgeStatusResponse } from '../services/api';
 import { connectWs } from '../services/ws';
-import { FileIcon, Loader2, Search, ChevronLeft, ChevronRight, RefreshCw, GitBranch } from '../components/Icons';
+import { FileIcon, Loader2, Search, ChevronLeft, ChevronRight, RefreshCw, GitBranch, Cloud, CloudOff, Check } from '../components/Icons';
 
 /// Get file extension icon color
 function getExtensionColor(ext: string): string {
@@ -252,6 +257,22 @@ export default function ArtifactsPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 12; // 12 cards per page (3 rows of 4)
 
+  // Knowledge sync state
+  const [syncStatus, setSyncStatus] = useState<KnowledgeStatusResponse | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  // Knowledge selection state
+  const [selectedKnowledgeId, setSelectedKnowledgeId] = useState<string | null>(() => {
+    return localStorage.getItem('selected_knowledge_id');
+  });
+  const [selectedKnowledgeName, setSelectedKnowledgeName] = useState<string | null>(() => {
+    return localStorage.getItem('selected_knowledge_name');
+  });
+  const [showKnowledgeSelector, setShowKnowledgeSelector] = useState(false);
+  const [knowledgeList, setKnowledgeList] = useState<{id: string; name: string}[]>([]);
+  const [loadingKnowledgeList, setLoadingKnowledgeList] = useState(false);
+
   // Initialize WebSocket connection
   useEffect(() => {
     initWs();
@@ -301,8 +322,104 @@ export default function ArtifactsPage() {
   useEffect(() => {
     if (!connecting) {
       loadArtifacts();
+      loadSyncStatus();
     }
   }, [loadArtifacts, connecting]);
+
+  // Load knowledge sync status
+  async function loadSyncStatus() {
+    try {
+      const status = await knowledgeStatus();
+      setSyncStatus(status);
+      setSyncError(null);
+    } catch (err) {
+      console.error('Failed to load sync status:', err);
+    }
+  }
+
+  // Handle sync button click
+  async function handleSync() {
+    if (syncing) return;
+
+    // Check if knowledge is selected
+    if (!selectedKnowledgeId) {
+      // Load knowledge list and show selector
+      await loadKnowledgeListAndShowSelector();
+      return;
+    }
+
+    // Check if has web_token
+    if (!syncStatus?.has_web_token) {
+      // Try to refresh token first
+      setSyncing(true);
+      setSyncError(null);
+      try {
+        const refreshResult = await knowledgeRefreshToken();
+        if (!refreshResult.success) {
+          setSyncError(refreshResult.error || 'Failed to refresh token');
+          setSyncing(false);
+          return;
+        }
+        // Refresh sync status after token refresh
+        await loadSyncStatus();
+      } catch (err) {
+        setSyncError('Failed to refresh token');
+        setSyncing(false);
+        return;
+      }
+    }
+
+    // Perform sync with selected knowledge_id
+    setSyncing(true);
+    setSyncError(null);
+    try {
+      const result = await knowledgeSync({ knowledge_id: selectedKnowledgeId });
+      if (!result.success) {
+        setSyncError(result.error || 'Sync failed');
+      } else {
+        // Refresh sync status after sync
+        await loadSyncStatus();
+      }
+    } catch (err) {
+      console.error('Sync failed:', err);
+      setSyncError('Sync failed');
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  // Load knowledge list and show selector
+  async function loadKnowledgeListAndShowSelector() {
+    setLoadingKnowledgeList(true);
+    try {
+      const result = await fetchKnowledgeList();
+      if (result.success) {
+        setKnowledgeList(result.items);
+        setShowKnowledgeSelector(true);
+      } else {
+        setSyncError(result.error || 'Failed to load knowledge list');
+      }
+    } catch (err) {
+      console.error('Failed to load knowledge list:', err);
+      setSyncError('Failed to load knowledge list');
+    } finally {
+      setLoadingKnowledgeList(false);
+    }
+  }
+
+  // Handle knowledge selection
+  function handleSelectKnowledge(knowledge: { id: string; name: string }) {
+    setSelectedKnowledgeId(knowledge.id);
+    setSelectedKnowledgeName(knowledge.name);
+    localStorage.setItem('selected_knowledge_id', knowledge.id);
+    localStorage.setItem('selected_knowledge_name', knowledge.name);
+    setShowKnowledgeSelector(false);
+  }
+
+  // Handle clicking on knowledge name to change
+  async function handleKnowledgeClick() {
+    await loadKnowledgeListAndShowSelector();
+  }
 
   // Filter artifacts by search and task
   const filteredArtifacts = useMemo(() => {
@@ -423,24 +540,94 @@ export default function ArtifactsPage() {
               ({t('artifacts.total', { count: filteredArtifacts.length })})
             </span>
           </div>
-          <button
-            onClick={loadArtifacts}
-            className="btn-secondary focus-ring"
-            disabled={loading}
-            style={{
-              borderRadius: 'var(--radius-sm)',
-              padding: '6px 12px',
-              fontSize: 'var(--text-caption1)',
-              fontWeight: 'var(--weight-medium)',
-              border: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 4,
-            }}
-          >
-            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-            {t('common.refresh')}
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+            {/* Selected knowledge display */}
+            {selectedKnowledgeName ? (
+              <button
+                onClick={handleKnowledgeClick}
+                className="focus-ring"
+                title="Click to change knowledge base"
+                style={{
+                  borderRadius: 'var(--radius-sm)',
+                  padding: '6px 10px',
+                  fontSize: 'var(--text-caption1)',
+                  fontWeight: 'var(--weight-medium)',
+                  border: '1px solid var(--separator)',
+                  background: 'var(--fill-secondary)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  maxWidth: 180,
+                  cursor: 'pointer',
+                }}
+              >
+                <Cloud size={12} style={{ color: 'var(--system-blue)' }} />
+                <span style={{
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}>
+                  {selectedKnowledgeName}
+                </span>
+              </button>
+            ) : null}
+            <button
+              onClick={handleSync}
+              className="btn-secondary focus-ring"
+              disabled={syncing}
+              title={syncError || (selectedKnowledgeId
+                ? (syncStatus?.has_web_token
+                  ? (syncStatus?.synced_count === syncStatus?.total_artifacts
+                    ? 'All synced'
+                    : `Sync ${syncStatus?.pending_count + syncStatus?.updated_count} files`)
+                  : 'Refresh token to sync')
+                : 'Select knowledge base first')}
+              style={{
+                borderRadius: 'var(--radius-sm)',
+                padding: '6px 12px',
+                fontSize: 'var(--text-caption1)',
+                fontWeight: 'var(--weight-medium)',
+                border: selectedKnowledgeId && syncStatus?.has_web_token ? 'none' : '1px solid var(--system-orange)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 4,
+                background: selectedKnowledgeId && syncStatus?.synced_count === syncStatus?.total_artifacts && syncStatus?.has_web_token
+                  ? 'var(--fill-tertiary)'
+                  : 'var(--fill-secondary)',
+              }}
+            >
+              {syncing ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : selectedKnowledgeId && syncStatus?.has_web_token ? (
+                syncStatus?.synced_count === syncStatus?.total_artifacts ? (
+                  <Check size={14} style={{ color: 'var(--system-green)' }} />
+                ) : (
+                  <Cloud size={14} />
+                )
+              ) : (
+                <CloudOff size={14} style={{ color: 'var(--system-orange)' }} />
+              )}
+              Sync
+            </button>
+            <button
+              onClick={loadArtifacts}
+              className="btn-secondary focus-ring"
+              disabled={loading}
+              style={{
+                borderRadius: 'var(--radius-sm)',
+                padding: '6px 12px',
+                fontSize: 'var(--text-caption1)',
+                fontWeight: 'var(--weight-medium)',
+                border: 'none',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 4,
+              }}
+            >
+              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+              {t('common.refresh')}
+            </button>
+          </div>
         </div>
 
         {/* Search and filter */}
@@ -563,6 +750,91 @@ export default function ArtifactsPage() {
         totalPages={totalPages}
         onPageChange={setCurrentPage}
       />
+
+      {/* Knowledge Selector Modal */}
+      {showKnowledgeSelector && (
+        <div style={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          background: 'rgba(0, 0, 0, 0.5)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 1000,
+        }}>
+          <div style={{
+            background: 'var(--bg-card)',
+            borderRadius: 'var(--radius-lg)',
+            padding: 'var(--space-4)',
+            maxWidth: 400,
+            width: '90%',
+            maxHeight: '80vh',
+            overflow: 'auto',
+          }}>
+            <div style={{
+              fontSize: 'var(--text-headline)',
+              fontWeight: 'var(--weight-semibold)',
+              marginBottom: 'var(--space-3)',
+              color: 'var(--text-primary)',
+            }}>
+              Select Knowledge Base
+            </div>
+            {loadingKnowledgeList ? (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 'var(--space-4)' }}>
+                <Loader2 size={20} className="animate-spin" />
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+                {knowledgeList.map((kb) => (
+                  <button
+                    key={kb.id}
+                    onClick={() => handleSelectKnowledge(kb)}
+                    className="focus-ring"
+                    style={{
+                      padding: 'var(--space-3)',
+                      background: 'var(--fill-secondary)',
+                      border: '1px solid var(--separator)',
+                      borderRadius: 'var(--radius-sm)',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <div style={{
+                      fontSize: 'var(--text-subheadline)',
+                      fontWeight: 'var(--weight-medium)',
+                      color: 'var(--text-primary)',
+                    }}>
+                      {kb.name}
+                    </div>
+                    <div style={{
+                      fontSize: 'var(--text-caption2)',
+                      color: 'var(--text-tertiary)',
+                    }}>
+                      ID: {kb.id.slice(0, 8)}...
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              onClick={() => setShowKnowledgeSelector(false)}
+              className="btn-secondary focus-ring"
+              style={{
+                marginTop: 'var(--space-3)',
+                width: '100%',
+                padding: 'var(--space-2)',
+                borderRadius: 'var(--radius-sm)',
+                fontSize: 'var(--text-caption1)',
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

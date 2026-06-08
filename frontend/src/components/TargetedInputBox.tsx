@@ -601,6 +601,12 @@ export function TargetedInputBox({
       // Backend handles queue logic - just send to all target agents
       await sendMessageInternal(text, targetAgents);
       setInputText('');
+      // Reset textarea height to default
+      if (inputRef.current) {
+        inputRef.current.style.height = '44px';
+      }
+      // Clear injection plan for next message
+      setInjectionPlan(null);
     } finally {
       setIsSending(false);
     }
