@@ -13,6 +13,7 @@ pub mod tool_context;
 pub mod tool_context_registry;
 pub mod external_loop;
 pub mod bundled_node;
+pub mod memory_gateway;
 
 pub use error::ExecutorError;
 pub use tool::{Tool, ToolError, ToolOutput};
@@ -48,3 +49,4 @@ pub use tools::{CallAgentHandler, set_call_agent_handler, get_call_agent_handler
     ExternalAgentQueueNextHandler, set_external_agent_queue_next_handler, get_external_agent_queue_next_handler,
     ExternalAgentHistoryProvider, set_external_agent_history_provider, get_external_agent_history_provider};
 pub use artifacttrace_core::{ToolCallInfo, ToolCallStatus, ExecutionMode, SessionYaml, RegistryYaml, RunnerEnv, ExternalCallResult};
+pub use memory_gateway::{MemoryGateway, MemoryGatewayConfig, get_memory_gateway, init_memory_gateway};

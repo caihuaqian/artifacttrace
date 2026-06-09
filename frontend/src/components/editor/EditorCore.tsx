@@ -346,6 +346,7 @@ export default function EditorCore({ onSave, onLoad, onSelectionChange }: Props)
   //! Handle content change
   const handleContentChange = useCallback((value: string | undefined) => {
     if (activeTabId && value !== undefined) {
+      console.log('[EditorCore] handleContentChange:', activeTabId, 'content length:', value.length);
       updateContent(activeTabId, value);
     }
   }, [activeTabId, updateContent]);

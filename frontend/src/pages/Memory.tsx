@@ -9,12 +9,14 @@ import {
   getMemoryMarkdownFile,
   listMemoryMarkdownFiles,
   updateMemoryMarkdownFile,
+  createImportRun,
   type MemoryMarkdownFileDetail,
   type MemoryMarkdownFileInfo,
   type MemoryMarkdownView,
+  type CreateImportRunResponse,
 } from '../services/api';
 import MarkdownPreview from '../components/editor/MarkdownPreview';
-import { Check, Edit3, FileIcon, Inbox, RefreshCw, User, X } from '../components/Icons';
+import { Check, Edit3, FileIcon, Inbox, RefreshCw, User, X, Download } from '../components/Icons';
 
 function formatDate(value?: string): string {
   if (!value) return '-';
@@ -184,6 +186,9 @@ export default function MemoryPage() {
   const [draftContent, setDraftContent] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState<CreateImportRunResponse | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
 
   const allFiles = useMemo(() => [...sceneFiles, ...profileFiles], [sceneFiles, profileFiles]);
   const hasUnsavedProfileChanges = isEditingProfile && detail?.view === 'profile' && draftContent !== (detail.content || '');
@@ -243,6 +248,35 @@ export default function MemoryPage() {
   const confirmDiscardProfileDraft = () => {
     if (!hasUnsavedProfileChanges) return true;
     return window.confirm(t('memory.discardChanges'));
+  };
+
+  const getImportErrorMessage = (msg: string): string => {
+    if (msg.includes('Browser is not available')) return t('memoryImport.error.BROWSER_UNAVAILABLE');
+    if (msg.includes('login is required')) return t('memoryImport.error.SOURCE_LOGIN_REQUIRED');
+    if (msg.includes('Playwright failed')) return t('memoryImport.error.PLAYWRIGHT_FAILED');
+    if (msg.includes('Failed to collect')) return t('memoryImport.error.SOURCE_COLLECT_FAILED');
+    if (msg.includes('TencentDB-Agent-Memory') || msg.includes('/seed')) {
+      return t('memoryImport.error.TENCENTDB_SEED_FAILED');
+    }
+    if (msg.includes('Unsupported')) return t('memoryImport.error.UNSUPPORTED_SOURCE');
+    if (msg.includes('Invalid parameters')) return t('memoryImport.error.INVALID_PARAMS');
+    return t('memoryImport.error.default');
+  };
+
+  const handleImport = async () => {
+    setImporting(true);
+    setImportResult(null);
+    setImportError(null);
+    try {
+      const result = await createImportRun([{ source_type: 'qwen' }]);
+      setImportResult(result);
+      // Refresh memory after successful import
+      await refreshMemory(activeView);
+    } catch (e: any) {
+      setImportError(getImportErrorMessage(e.message));
+    } finally {
+      setImporting(false);
+    }
   };
 
   const switchView = (view: MemoryMarkdownView) => {
@@ -534,6 +568,43 @@ export default function MemoryPage() {
             {t('memory.sceneCount', { count: sceneFiles.length })} · {profileFiles.length > 0 ? t('memory.profileReady') : t('memory.profileMissing')} · {t('memory.latestUpdated')}: {latestUpdated(allFiles)}
           </div>
         </div>
+        {/* Import result / error */}
+        {importResult && (
+          <span style={{ fontSize: 'var(--text-caption1)', color: 'var(--system-green)', whiteSpace: 'nowrap' }}>
+            {t('memoryImport.result.conversations')}: {importResult.conversation_count}
+            {' | '}
+            {t('memoryImport.result.messages')}: {importResult.message_count}
+          </span>
+        )}
+        {importError && (
+          <span style={{ fontSize: 'var(--text-caption1)', color: 'var(--system-red)', whiteSpace: 'nowrap' }}>
+            {importError}
+          </span>
+        )}
+        <button
+          onClick={handleImport}
+          disabled={importing}
+          className="focus-ring"
+          style={{
+            height: 32,
+            padding: '0 var(--space-3)',
+            border: '1px solid var(--separator)',
+            borderRadius: 'var(--radius-sm)',
+            background: importing ? 'var(--bg-secondary)' : 'var(--bg-card)',
+            cursor: importing ? 'not-allowed' : 'pointer',
+            color: 'var(--text-secondary)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 'var(--space-2)',
+            fontSize: 'var(--text-footnote)',
+            opacity: importing ? 0.6 : 1,
+            whiteSpace: 'nowrap',
+          }}
+        >
+          <Download size={14} />
+          {importing ? t('memoryImport.importing') : t('memoryImport.button')}
+        </button>
         <button
           onClick={handleRefresh}
           disabled={loading}

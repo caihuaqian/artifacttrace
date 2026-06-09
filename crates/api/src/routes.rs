@@ -166,8 +166,24 @@ pub fn create_app(
         // OAuth API - 认证状态和注销
         .route("/api/oauth/status", web::get().to(crate::http::oauth_status))
         .route("/api/oauth/logout", web::delete().to(crate::http::oauth_logout))
+        .route("/api/oauth/web_token", web::post().to(crate::http::set_web_token))
+        .route("/api/oauth/refresh_web_token", web::post().to(crate::http::refresh_web_token))
         // OAuth callback - Web OAuth 认证回调
         .route("/auth/callback", web::get().to(crate::http::oauth_callback))
+        // Knowledge API - 知识库同步
+        .route("/api/knowledge/list", web::get().to(crate::http::knowledge_list))
+        .route("/api/knowledge/status", web::get().to(crate::http::knowledge_status))
+        .route("/api/knowledge/sync", web::post().to(crate::http::knowledge_sync))
+        .route("/api/knowledge/refresh_token", web::post().to(crate::http::knowledge_refresh_token))
+        // Artifacts API - artifacts 列表和管理 (用 .service() 注册 #[get]/#[post] 宏标注的 handler)
+        .service(crate::http::artifacts_list)
+        .service(crate::http::artifacts_filters)
+        .service(crate::http::artifacts_reindex)
+        // Memory Gateway API - Memory Gateway 管理
+        .service(crate::memory_gateway::memory_gateway_status)
+        .service(crate::memory_gateway::memory_gateway_start)
+        .service(crate::memory_gateway::memory_gateway_stop)
+        .service(crate::memory_gateway::memory_gateway_restart)
         // WebSocket 入口
         .route("/ws", actix_web::web::get().to(ws::ws_index))
         // Terminal WebSocket 入口 (PTY streaming)

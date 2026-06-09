@@ -279,6 +279,7 @@ pub async fn chrome_start(body: web::Json<ChromeStartRequest>) -> HttpResponse {
         "--no-first-run".to_string(),
         "--no-default-browser-check".to_string(),
         "--metrics-recording-only".to_string(),
+        "--remote-allow-origins=*".to_string(),  // 允许 WebSocket CDP 连接
     ];
 
     // 启动 Chrome

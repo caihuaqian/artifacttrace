@@ -11,7 +11,7 @@ pub mod trace_parser;
 pub mod store;
 pub mod error;
 
-pub use schema::{ArtifactRecord, RunRecord, RunFileRelation, RelationType};
+pub use schema::{ArtifactRecord, RunRecord, RunFileRelation, RelationType, ArtifactSyncStatus};
 pub use scanner::WorkspaceScanner;
 pub use store::ArtifactStore;
 pub use error::IndexerError;

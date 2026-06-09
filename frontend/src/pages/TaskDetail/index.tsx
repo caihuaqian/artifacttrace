@@ -21,7 +21,7 @@ import { TaskDetailView } from '../../components/TaskDetailView';
 import { ArtifactTraceDrawer } from '../../components/ArtifactTraceDrawer';
 import { AgentStatusBar } from '../../components/AgentStatusBar';
 import { ToolOutputStatusBar } from '../../components/ToolOutputStatusBar';
-import { Loader2 } from '../../components/Icons';
+import { Loader2, Columns, ChevronLeft, ChevronRight } from '../../components/Icons';
 import { TaskHeader } from './components/TaskHeader';
 import { ExpandedFileModal } from './components/ExpandedFileModal';
 import { useTaskState } from './hooks/useTaskState';
@@ -67,6 +67,12 @@ export default function TaskDetailPage() {
   const [fileTreeKey, setFileTreeKey] = useState(0);
   const [channelMode, setChannelMode] = useState<TaskChannelMode>('overview');
   const [previousChannelMode, setPreviousChannelMode] = useState<TaskChannelMode>('overview');
+
+  // Editor panel visibility toggle
+  const [hideEditorPanel, setHideEditorPanel] = useState(false);
+
+  // File tree visibility toggle
+  const [hideFileTree, setHideFileTree] = useState(false);
 
   // Artifact trace drawer state
   const [traceDrawerPath, setTraceDrawerPath] = useState<string | null>(null);
@@ -319,81 +325,160 @@ export default function TaskDetailPage() {
       <div style={{ flex: 1, display: 'flex', minHeight: 0, overflow: 'hidden', position: 'relative' }}>
         {/* Full layout: Left (File Tree) + Middle (Detail) + Right (Channel) - all resizable */}
         <Group orientation="horizontal" style={{ flex: 1, width: '100%', height: '100%' }}>
-          {/* Left: File tree */}
-          <Panel defaultSize="15%" minSize="10%" maxSize="35%" style={{ height: '100%' }}>
+          {/* Left: File tree - conditionally hidden */}
+          {!hideFileTree ? (
+            <>
+              <Panel defaultSize="15%" minSize="10%" maxSize="35%" style={{ height: '100%' }}>
+                <div style={{
+                  height: '100%',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  borderRight: '1px solid var(--separator)',
+                  overflow: 'hidden',
+                }}>
+                  <div style={{
+                    padding: 'var(--space-2) var(--space-4)',
+                    fontSize: 'var(--text-caption1)',
+                    color: 'var(--text-tertiary)',
+                    borderBottom: '1px solid var(--separator)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 'var(--space-2)',
+                  }}>
+                    {/* Collapse file tree button */}
+                    <button
+                      onClick={() => setHideFileTree(true)}
+                      className="focus-ring"
+                      title="收起文件树"
+                      style={{
+                        padding: 'var(--space-1)',
+                        border: 'none',
+                        background: 'transparent',
+                        cursor: 'pointer',
+                        color: 'var(--text-tertiary)',
+                        borderRadius: 'var(--radius-sm)',
+                        display: 'flex',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <ChevronLeft size={14} />
+                    </button>
+                    <span style={{ flex: 1 }}>{t('taskDetail.fileArea')}</span>
+                    {/* Collapse editor button */}
+                    <button
+                      onClick={() => setHideEditorPanel(!hideEditorPanel)}
+                      className="focus-ring"
+                      title={hideEditorPanel ? '显示编辑器' : '隐藏编辑器'}
+                      style={{
+                        padding: 'var(--space-1)',
+                        border: 'none',
+                        background: hideEditorPanel ? 'var(--accent-bg)' : 'transparent',
+                        cursor: 'pointer',
+                        color: hideEditorPanel ? 'var(--accent-color)' : 'var(--text-tertiary)',
+                        borderRadius: 'var(--radius-sm)',
+                        display: 'flex',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <Columns size={14} />
+                    </button>
+                  </div>
+                  <div style={{ flex: 1, overflow: 'auto' }}>
+                    <TaskBrowseTree
+                      taskId={task.id}
+                      selectedFilePath={selectedFilePath}
+                      onFileSelect={setSelectedFilePath}
+                      onArtifactChange={() => {
+                        artifactsList(task.id)
+                          .then((paths) => setArtifactPaths(paths))
+                          .catch((e) => {
+                            // Don't log "WebSocket disconnected" errors - this is expected when connection closes
+                            if (!(e instanceof Error && e.message === 'WebSocket disconnected')) {
+                              console.error('Failed to reload artifacts:', e);
+                            }
+                          });
+                      }}
+                      refreshKey={fileTreeKey}
+                    />
+                  </div>
+                </div>
+              </Panel>
+
+              <Separator style={{
+                width: '4px',
+                background: 'var(--separator)',
+                cursor: 'col-resize',
+                transition: 'background 0.2s',
+              }} />
+            </>
+          ) : (
+            // Collapsed file tree - expand button
             <div style={{
+              width: '32px',
               height: '100%',
               display: 'flex',
               flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
               borderRight: '1px solid var(--separator)',
-              overflow: 'hidden',
+              background: 'var(--bg-secondary)',
             }}>
-              <div style={{
-                padding: 'var(--space-2) var(--space-4)',
-                fontSize: 'var(--text-caption1)',
-                color: 'var(--text-tertiary)',
-                borderBottom: '1px solid var(--separator)',
-              }}>
-                {t('taskDetail.fileArea')}
-              </div>
-              <div style={{ flex: 1, overflow: 'auto' }}>
-                <TaskBrowseTree
-                  taskId={task.id}
-                  selectedFilePath={selectedFilePath}
-                  onFileSelect={setSelectedFilePath}
-                  onArtifactChange={() => {
-                    artifactsList(task.id)
-                      .then((paths) => setArtifactPaths(paths))
-                      .catch((e) => {
-                        // Don't log "WebSocket disconnected" errors - this is expected when connection closes
-                        if (!(e instanceof Error && e.message === 'WebSocket disconnected')) {
-                          console.error('Failed to reload artifacts:', e);
-                        }
-                      });
-                  }}
-                  refreshKey={fileTreeKey}
-                />
-              </div>
+              <button
+                onClick={() => setHideFileTree(false)}
+                className="focus-ring"
+                title="展开文件树"
+                style={{
+                  padding: 'var(--space-2)',
+                  border: 'none',
+                  background: 'transparent',
+                  cursor: 'pointer',
+                  color: 'var(--text-tertiary)',
+                  borderRadius: 'var(--radius-sm)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <ChevronRight size={16} />
+              </button>
             </div>
-          </Panel>
+          )}
 
-          <Separator style={{
-            width: '4px',
-            background: 'var(--separator)',
-            cursor: 'col-resize',
-            transition: 'background 0.2s',
-          }} />
+          {/* Middle: Task detail view - conditionally hidden */}
+          {!hideEditorPanel && (
+            <>
+              <Panel defaultSize="55%" minSize="30%" style={{ height: '100%' }}>
+                <div style={{
+                  height: '100%',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  borderRight: '1px solid var(--separator)',
+                  overflow: 'hidden',
+                }}>
+                  <TaskDetailView
+                    taskId={task.id}
+                    selectedFilePath={selectedFilePath}
+                    onExpand={selectedFilePath ? handleExpandFile : undefined}
+                    onSelectionChange={handleSelectionChange}
+                    isArtifact={selectedFilePath ? isArtifact(selectedFilePath) : false}
+                    onOpenTrace={setTraceDrawerPath}
+                    onTabClose={handleTabClose}
+                  />
+                </div>
+              </Panel>
 
-          {/* Middle: Task detail view */}
-          <Panel defaultSize="55%" minSize="30%" style={{ height: '100%' }}>
-            <div style={{
-              height: '100%',
-              display: 'flex',
-              flexDirection: 'column',
-              borderRight: '1px solid var(--separator)',
-              overflow: 'hidden',
-            }}>
-              <TaskDetailView
-                taskId={task.id}
-                selectedFilePath={selectedFilePath}
-                onExpand={selectedFilePath ? handleExpandFile : undefined}
-                onSelectionChange={handleSelectionChange}
-                isArtifact={selectedFilePath ? isArtifact(selectedFilePath) : false}
-                onOpenTrace={setTraceDrawerPath}
-                onTabClose={handleTabClose}
-              />
-            </div>
-          </Panel>
-
-          <Separator style={{
-            width: '4px',
-            background: 'var(--separator)',
-            cursor: 'col-resize',
-            transition: 'background 0.2s',
-          }} />
+              <Separator style={{
+                width: '4px',
+                background: 'var(--separator)',
+                cursor: 'col-resize',
+                transition: 'background 0.2s',
+              }} />
+            </>
+          )}
 
           {/* Right: Task channel */}
-          <Panel defaultSize="30%" minSize="15%" maxSize="50%" style={{ height: '100%' }}>
+          <Panel defaultSize={hideEditorPanel ? "85%" : "30%"} minSize="15%" maxSize="85%" style={{ height: '100%' }}>
             <div style={{
               height: '100%',
               display: 'flex',

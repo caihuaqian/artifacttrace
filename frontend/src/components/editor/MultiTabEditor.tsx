@@ -102,9 +102,14 @@ export default function MultiTabEditor({
 
   //! Handle file save
   const handleSaveFile = useCallback(async (fileId: string) => {
+    console.log('[MultiTabEditor] handleSaveFile called for:', fileId);
     const tab = tabs.find(t => t.fileId === fileId);
     const content = contents[fileId];
-    if (!tab || !content) return;
+    console.log('[MultiTabEditor] tab found:', tab?.fileName, 'content length:', content?.length);
+    if (!tab || content === undefined) {
+      console.log('[MultiTabEditor] Early return: tab or content missing');
+      return;
+    }
 
     // If it's a version view, show confirmation
     if (tab.isVersionView) {
@@ -130,7 +135,9 @@ export default function MultiTabEditor({
     } else {
       // Normal save
       try {
-        await fileWrite(taskId, tab.filePath, content);
+        console.log('[MultiTabEditor] Calling fileWrite:', taskId, tab.filePath, 'content length:', content.length);
+        const result = await fileWrite(taskId, tab.filePath, content);
+        console.log('[MultiTabEditor] fileWrite result:', result);
         markSaved(fileId);
         message.success(t('editor.fileSaved'));
         onFileSaved?.();

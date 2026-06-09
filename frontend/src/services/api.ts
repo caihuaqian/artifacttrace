@@ -196,6 +196,23 @@ export {
   type UpdateMemoryMarkdownFileRequest,
 } from './memoryApi';
 
+// Knowledge API
+export {
+  knowledgeStatus,
+  knowledgeList,
+  knowledgeSync,
+  knowledgeRefreshToken,
+  type KnowledgeStatusResponse,
+  type KnowledgeListResponse,
+  type KnowledgeInfo,
+  type KnowledgeSyncRequest,
+  type KnowledgeSyncResponse,
+  type ArtifactSyncStatus,
+  type SyncedFile,
+  type FailedFile,
+  type RefreshTokenResponse,
+} from './knowledgeApi';
+
 //! Export prompt context (from runApi context)
 export { tasksExportPrompt, type ExportPromptParams, type ExportPromptResult } from './exportApi';
 
