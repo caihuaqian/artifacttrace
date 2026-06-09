@@ -179,6 +179,11 @@ pub fn create_app(
         .service(crate::http::artifacts_list)
         .service(crate::http::artifacts_filters)
         .service(crate::http::artifacts_reindex)
+        // Memory Gateway API - Memory Gateway 管理
+        .service(crate::memory_gateway::memory_gateway_status)
+        .service(crate::memory_gateway::memory_gateway_start)
+        .service(crate::memory_gateway::memory_gateway_stop)
+        .service(crate::memory_gateway::memory_gateway_restart)
         // WebSocket 入口
         .route("/ws", actix_web::web::get().to(ws::ws_index))
         // Terminal WebSocket 入口 (PTY streaming)

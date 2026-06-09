@@ -17,6 +17,12 @@ pub struct BundledNodeInfo {
     pub playwright_path: PathBuf,
     /// MCP CLI 路径 (e.g., node_playwright/dependentlib/playwright/@playwright/cli.js)
     pub mcp_cli: PathBuf,
+    /// TencentDB-Agent-Memory 库路径 (e.g., node_playwright/dependentlib/TencentDB-Agent-Memory)
+    pub memory_tencentdb_path: PathBuf,
+    /// Memory Gateway 入口文件 - TypeScript 源码 (e.g., node_playwright/dependentlib/TencentDB-Agent-Memory/src/gateway/server.ts)
+    pub memory_gateway_entry: PathBuf,
+    /// Memory Gateway 控制脚本 (e.g., node_playwright/dependentlib/TencentDB-Agent-Memory/scripts/memory-tencentdb-ctl.sh)
+    pub memory_gateway_ctl: PathBuf,
     /// 是否找到打包的 Node
     pub found: bool,
 }
@@ -58,39 +64,82 @@ pub fn get_path_separator() -> &'static str {
 
 /// 查找打包的 Node.js 和 Playwright
 ///
-/// 从当前可执行文件位置查找 node_playwright 目录
+/// 从 workspace root 或当前可执行文件位置查找 node_playwright 目录
 /// 结构：
 /// ```
-/// <exe_dir>/node_playwright/
+/// <workspace>/node_playwright/
 /// ├── node-{platform}-{arch}/
 /// │   └── bin/node
-/// └── dependentlib/playwright/
-///     ├── @playwright/cli.js
+/// └── dependentlib/
 ///     ├── playwright/
-///     └── playwright-core/
+///     │   ├── @playwright/cli.js
+///     │   ├── playwright/
+///     │   └── playwright-core/
+///     └── TencentDB-Agent-Memory/
+///         ├── dist/index.mjs
+///         └── node_modules/
 /// ```
 pub fn find_bundled_node_playwright() -> BundledNodeInfo {
-    // 1. 获取可执行文件位置
+    find_bundled_node_playwright_with_workspace(None)
+}
+
+/// 查找打包的 Node.js 和 Playwright（支持指定 workspace root）
+///
+/// 如果提供了 workspace_root，优先从 workspace_root/node_playwright 查找
+/// 否则从可执行文件目录查找
+pub fn find_bundled_node_playwright_with_workspace(workspace_root: Option<PathBuf>) -> BundledNodeInfo {
+    tracing::info!("[bundled_node] find_bundled_node_playwright_with_workspace called, workspace_root: {:?}", workspace_root);
+
+    // 1. 优先使用 workspace_root
+    let node_playwright = if let Some(root) = workspace_root {
+        let path = root.join("node_playwright");
+        tracing::info!("[bundled_node] Checking workspace root path: {:?}", path);
+        if path.exists() {
+            tracing::info!("[bundled_node] Found node_playwright at workspace root: {:?}", path);
+            path
+        } else {
+            // 如果 workspace_root 下没有，fallback 到 exe_dir
+            tracing::info!("[bundled_node] node_playwright NOT found at workspace root, fallback to exe_dir");
+            get_exe_node_playwright()
+        }
+    } else {
+        tracing::info!("[bundled_node] No workspace_root provided, using exe_dir");
+        get_exe_node_playwright()
+    };
+
+    tracing::info!("[bundled_node] Final node_playwright path to check: {:?}", node_playwright);
+
+    if !node_playwright.exists() {
+        tracing::warn!("[bundled_node] node_playwright NOT found at {:?}", node_playwright);
+        return BundledNodeInfo {
+            node_bin: PathBuf::from("node"),
+            node_bin_dir: PathBuf::new(),
+            playwright_path: PathBuf::new(),
+            mcp_cli: PathBuf::from("@playwright/mcp/cli.js"),
+            memory_tencentdb_path: PathBuf::new(),
+            memory_gateway_entry: PathBuf::new(),
+            memory_gateway_ctl: PathBuf::new(),
+            found: false,
+        };
+    }
+
+    tracing::info!("[bundled_node] Found node_playwright at {:?}", node_playwright);
+    build_bundled_info_from_node_playwright(&node_playwright)
+}
+
+/// 从可执行文件目录获取 node_playwright 路径
+fn get_exe_node_playwright() -> PathBuf {
     let exe_path = env::current_exe().unwrap_or_else(|_| PathBuf::from("/"));
     let exe_dir = exe_path.parent().unwrap_or(std::path::Path::new("/"));
 
     tracing::debug!("[bundled_node] exe_path: {:?}", exe_path);
     tracing::debug!("[bundled_node] exe_dir: {:?}", exe_dir);
 
-    // 2. 检查 node_playwright 目录
-    let node_playwright = exe_dir.join("node_playwright");
-    if !node_playwright.exists() {
-        tracing::debug!("[bundled_node] node_playwright not found at {:?}", node_playwright);
-        return BundledNodeInfo {
-            node_bin: PathBuf::from("node"),
-            node_bin_dir: PathBuf::new(),
-            playwright_path: PathBuf::new(),
-            mcp_cli: PathBuf::from("@playwright/mcp/cli.js"),
-            found: false,
-        };
-    }
+    exe_dir.join("node_playwright")
+}
 
-    tracing::info!("[bundled_node] Found node_playwright at {:?}", node_playwright);
+/// 从 node_playwright 目录构建 BundledNodeInfo
+fn build_bundled_info_from_node_playwright(node_playwright: &PathBuf) -> BundledNodeInfo {
 
     // 3. 根据平台选择 node 目录
     let node_subdir = get_node_subdir_for_platform();
@@ -114,6 +163,9 @@ pub fn find_bundled_node_playwright() -> BundledNodeInfo {
             node_bin_dir: PathBuf::new(),
             playwright_path: PathBuf::new(),
             mcp_cli: PathBuf::from("@playwright/mcp/cli.js"),
+            memory_tencentdb_path: PathBuf::new(),
+            memory_gateway_entry: PathBuf::new(),
+            memory_gateway_ctl: PathBuf::new(),
             found: false,
         };
     }
@@ -132,11 +184,34 @@ pub fn find_bundled_node_playwright() -> BundledNodeInfo {
         tracing::warn!("[bundled_node] MCP CLI not found at {:?}", mcp_cli);
     }
 
+    // 6. TencentDB-Agent-Memory 库路径
+    let memory_tencentdb_path = node_playwright.join("dependentlib").join("TencentDB-Agent-Memory");
+    // Gateway 入口是 TypeScript 源码，需要用 npx tsx 运行
+    let memory_gateway_entry = memory_tencentdb_path.join("src").join("gateway").join("server.ts");
+    let memory_gateway_ctl = memory_tencentdb_path.join("scripts").join("memory-tencentdb-ctl.sh");
+
+    tracing::info!("[bundled_node] TencentDB-Agent-Memory path: {:?}", memory_tencentdb_path);
+    tracing::info!("[bundled_node] Memory Gateway entry path: {:?}", memory_gateway_entry);
+
+    if memory_tencentdb_path.exists() {
+        tracing::info!("[bundled_node] TencentDB-Agent-Memory EXISTS at {:?}", memory_tencentdb_path);
+        if memory_gateway_entry.exists() {
+            tracing::info!("[bundled_node] Memory Gateway entry EXISTS at {:?}", memory_gateway_entry);
+        } else {
+            tracing::warn!("[bundled_node] Memory Gateway entry NOT found at {:?}", memory_gateway_entry);
+        }
+    } else {
+        tracing::warn!("[bundled_node] TencentDB-Agent-Memory NOT found at {:?}", memory_tencentdb_path);
+    }
+
     BundledNodeInfo {
         node_bin,
         node_bin_dir,
         playwright_path,
         mcp_cli,
+        memory_tencentdb_path,
+        memory_gateway_entry,
+        memory_gateway_ctl,
         found: true,
     }
 }

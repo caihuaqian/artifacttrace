@@ -37,6 +37,7 @@ import {
 } from '@ant-design/icons';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useChromeStore } from '../../store/chromeStore';
+import { useMemoryGatewayStore } from '../../store/memoryGatewayStore';
 import ModelProviderForm, { type ModelProviderFormRef } from './ModelProviderForm';
 import McpServerForm from './McpServerForm';
 import { toolsList } from '../../services/api';
@@ -297,6 +298,184 @@ function ChromeManagement() {
         )}
       </Card>
     </>
+  );
+}
+
+// ==================== Memory Gateway Management Component ====================
+
+function MemoryGatewayManagement() {
+  const { message } = App.useApp();
+  const { t } = useTranslation();
+  const {
+    available,
+    isRunning,
+    port,
+    gatewayUrl,
+    healthStatus,
+    isLoading,
+    isStarting,
+    isStopping,
+    isRestarting,
+    error,
+    checkStatus,
+    startGateway,
+    stopGateway,
+    restartGateway,
+    clearError,
+  } = useMemoryGatewayStore();
+
+  const [configPort, setConfigPort] = useState(8867);
+
+  // 检查状态
+  useEffect(() => {
+    checkStatus();
+  }, []);
+
+  // 同步 port state 与 gateway port
+  useEffect(() => {
+    if (port && port !== configPort) {
+      setConfigPort(port);
+    }
+  }, [port]);
+
+  // 定时检查状态 (每 5 秒)
+  useEffect(() => {
+    const interval = setInterval(checkStatus, 5000);
+    return () => clearInterval(interval);
+  }, [checkStatus]);
+
+  return (
+    <Card
+      title={t('settings.memoryGatewayManagement', 'Memory Gateway 管理')}
+      style={{ marginBottom: '16px' }}
+      extra={
+        <Button
+          icon={<ReloadOutlined />}
+          onClick={checkStatus}
+          loading={isLoading}
+        >
+          {t('common.refresh')}
+        </Button>
+      }
+    >
+      {error && (
+        <Alert
+          type="error"
+          showIcon
+          title={error}
+          closable
+          onClose={clearError}
+          style={{ marginBottom: '16px' }}
+        />
+      )}
+
+      {/* 可用性提示 */}
+      {!available && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: '16px' }}
+          title={t('settings.memoryGatewayNotAvailable', 'Memory Gateway 库未安装')}
+          description={t('settings.memoryGatewayInstallHint', '请将 TencentDB-Agent-Memory 安装到 node_playwright/dependentlib/ 目录')}
+        />
+      )}
+
+      {/* 端口配置 */}
+      <div style={{ marginBottom: '16px' }}>
+        <label style={{ display: 'block', marginBottom: '8px', fontWeight: 500 }}>
+          {t('settings.gatewayPort', '监听端口')}
+        </label>
+        <InputNumber
+          value={configPort}
+          onChange={(v) => setConfigPort(v || 8867)}
+          min={1024}
+          max={65535}
+          style={{ width: 200 }}
+        />
+      </div>
+
+      {/* 状态显示 */}
+      <div style={{ marginBottom: '16px' }}>
+        <Space>
+          {isRunning ? (
+            <>
+              <Tag color="success" icon={<CheckCircleOutlined />}>
+                {t('settings.running')} ({t('settings.port')}: {port})
+              </Tag>
+              {healthStatus && <Text type="secondary">{t('settings.health')}: {healthStatus}</Text>}
+              <Button
+                danger
+                icon={<StopOutlined />}
+                onClick={stopGateway}
+                loading={isStopping}
+              >
+                {t('settings.stop')}
+              </Button>
+              <Button
+                icon={<ReloadOutlined />}
+                onClick={restartGateway}
+                loading={isRestarting}
+              >
+                {t('settings.restart')}
+              </Button>
+            </>
+          ) : (
+            <>
+              <Tag color="default" icon={<ExclamationCircleOutlined />}>
+                {t('settings.notRunning')}
+              </Tag>
+              <Tooltip title={!available ? t('settings.memoryGatewayNotAvailable') : ''}>
+                <Button
+                  type="primary"
+                  icon={<PlayCircleOutlined />}
+                  onClick={() => startGateway(configPort)}
+                  loading={isStarting}
+                  disabled={!available}
+                >
+                  {t('settings.startGateway', '启动 Gateway')}
+                </Button>
+              </Tooltip>
+            </>
+          )}
+        </Space>
+      </div>
+
+      {/* Gateway URL */}
+      {isRunning && (
+        <div style={{ marginBottom: '16px' }}>
+          <label style={{ display: 'block', marginBottom: '8px', fontWeight: 500 }}>
+            {t('settings.gatewayUrl', 'Gateway 地址')}
+          </label>
+          <Space.Compact style={{ width: '100%' }}>
+            <Input
+              style={{ width: 'calc(100% - 40px)' }}
+              value={gatewayUrl}
+              readOnly
+            />
+            <Tooltip title={t('settings.copy')}>
+              <Button
+                icon={<CopyOutlined />}
+                onClick={() => {
+                  navigator.clipboard.writeText(gatewayUrl);
+                  message.success(t('settings.copiedToClipboard'));
+                }}
+              />
+            </Tooltip>
+          </Space.Compact>
+        </div>
+      )}
+
+      {/* API 说明 */}
+      <Alert
+        type="info"
+        showIcon
+        title={
+          <span>
+            {t('settings.memoryGatewayApis', '提供的 API')}: <Text code>/health</Text>, <Text code>/recall</Text>, <Text code>/capture</Text>, <Text code>/seed</Text>, <Text code>/api/memory/markdown-files</Text>
+          </span>
+        }
+      />
+    </Card>
   );
 }
 
@@ -796,6 +975,9 @@ export default function WorkspaceSettings() {
 
         {/* Chrome Browser Management */}
         <ChromeManagement />
+
+        {/* Memory Gateway Management */}
+        <MemoryGatewayManagement />
 
         {/* Trace Configuration */}
         <Card title={t('settings.traceConfiguration')} style={{ marginBottom: '16px' }}>
