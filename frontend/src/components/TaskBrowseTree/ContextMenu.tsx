@@ -1,5 +1,6 @@
 //! Context menu component for tree nodes
 
+import { useEffect, useRef, useState } from 'react';
 import { useEditorStore } from '../../store/editorStore';
 import { useInjectionPlanStore } from '../../store/injectionPlanStore';
 import { fileDelete, fileWrite, artifactsMark, artifactsUnmark, fileRead, fileMove, fileCopyToClipboard, filePasteFromClipboard } from '../../services/api';
@@ -41,6 +42,25 @@ export function TreeNodeContextMenu({
   //! Get current active tab (file A)
   const activeTab = getActiveTab();
   const canCompareWithCurrent = !isFolder && activeTab && activeTab.filePath && activeTab.filePath !== node.path;
+
+  // Menu ref for smart positioning
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [adjustedTop, setAdjustedTop] = useState(menuPos.y);
+
+  // Smart positioning: adjust if menu would overflow bottom
+  useEffect(() => {
+    if (menuRef.current) {
+      const menuHeight = menuRef.current.offsetHeight;
+      const viewportHeight = window.innerHeight;
+      const bottomOverflow = menuPos.y + menuHeight - viewportHeight;
+      if (bottomOverflow > 0) {
+        // Move menu up to fit within viewport (with 10px margin)
+        setAdjustedTop(Math.max(10, menuPos.y - bottomOverflow - 10));
+      } else {
+        setAdjustedTop(menuPos.y);
+      }
+    }
+  }, [menuPos]);
 
   const handleDelete = async () => {
     if (!taskId) return;
@@ -246,11 +266,12 @@ export function TreeNodeContextMenu({
 
   return (
     <div
+      ref={menuRef}
       className="context-menu"
       style={{
         position: 'fixed',
         left: menuPos.x,
-        top: menuPos.y,
+        top: adjustedTop,
         zIndex: 1000,
         background: 'var(--bg)',
         border: '1px solid var(--separator)',

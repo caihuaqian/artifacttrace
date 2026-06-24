@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dropdown, Modal, message } from 'antd';
 import type { MenuProps } from 'antd';
-import { CloseOutlined, ReloadOutlined, SaveOutlined, FileOutlined, PlusOutlined } from '@ant-design/icons';
+import { CloseOutlined, ReloadOutlined, SaveOutlined, FileOutlined, PlusOutlined, LeftOutlined } from '@ant-design/icons';
 import { useEditorStore, type Tab } from '../../store/editorStore';
 import { useInjectionPlanStore } from '../../store/injectionPlanStore';
 import './TabBar.css';
@@ -16,9 +16,11 @@ interface Props {
   onSave?: (fileId: string) => Promise<void>;
   //! Callback when tab is closed (before close action)
   onTabClose?: (fileId: string) => void;
+  //! Callback when editor is collapsed
+  onCollapse?: () => void;
 }
 
-export default function TabBar({ onReload, onSave, onTabClose }: Props) {
+export default function TabBar({ onReload, onSave, onTabClose, onCollapse }: Props) {
   const { t } = useTranslation();
   const { tabs, activeTabId, closeTab, closeAllTabs, closeOtherTabs, setActiveTab, clearExternallyModified, contents } = useEditorStore();
   const injectionPlan = useInjectionPlanStore((state) => state.plan);
@@ -205,28 +207,56 @@ export default function TabBar({ onReload, onSave, onTabClose }: Props) {
   return (
     <>
       <div className="tab-bar">
-        {tabs.map((tab) => (
-          <Dropdown
-            key={tab.fileId}
-            menu={{ items: getContextMenuItems }}
-            trigger={['contextMenu']}
-          >
-            <div
-              className={`tab-item ${tab.fileId === activeTabId ? 'active' : ''} ${tab.isUnsaved ? 'unsaved' : ''} ${tab.isExternallyModified ? 'modified' : ''}`}
-              onClick={() => handleTabClick(tab)}
-              onContextMenu={(e) => handleContextMenu(e, tab)}
+        <div className="tab-bar-tabs" style={{ display: 'flex', flex: '1 1 auto', minWidth: 0, overflow: 'hidden' }}>
+          {tabs.map((tab) => (
+            <Dropdown
+              key={tab.fileId}
+              menu={{ items: getContextMenuItems }}
+              trigger={['contextMenu']}
             >
-              {getFileIcon()}
-              <span className="tab-title">{tab.fileName}</span>
-              {tab.isUnsaved && <span className="unsaved-dot">●</span>}
-              {tab.isExternallyModified && <span className="modified-icon">⚠</span>}
-              <CloseOutlined
-                className="tab-close"
-                onClick={(e) => handleCloseClick(tab, e)}
-              />
-            </div>
-          </Dropdown>
-        ))}
+              <div
+                className={`tab-item ${tab.fileId === activeTabId ? 'active' : ''} ${tab.isUnsaved ? 'unsaved' : ''} ${tab.isExternallyModified ? 'modified' : ''}`}
+                onClick={() => handleTabClick(tab)}
+                onContextMenu={(e) => handleContextMenu(e, tab)}
+              >
+                {getFileIcon()}
+                <span className="tab-title">{tab.fileName}</span>
+                {tab.isUnsaved && <span className="unsaved-dot">●</span>}
+                {tab.isExternallyModified && <span className="modified-icon">⚠</span>}
+                <CloseOutlined
+                  className="tab-close"
+                  onClick={(e) => handleCloseClick(tab, e)}
+                />
+              </div>
+            </Dropdown>
+          ))}
+        </div>
+        {/* Collapse button - fixed on right */}
+        {onCollapse && (
+          <button
+            onClick={onCollapse}
+            title="收起编辑器"
+            style={{
+              width: '20px',
+              height: '20px',
+              padding: 0,
+              border: '1px solid var(--separator)',
+              background: 'var(--fill-secondary)',
+              cursor: 'pointer',
+              color: 'var(--text-tertiary)',
+              borderRadius: '3px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginLeft: '8px',
+              marginRight: '8px',
+              flexShrink: 0,
+              alignSelf: 'center',
+            }}
+          >
+            <LeftOutlined style={{ fontSize: '10px' }} />
+          </button>
+        )}
       </div>
 
       <Modal

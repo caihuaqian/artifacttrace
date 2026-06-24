@@ -25,9 +25,11 @@ interface TaskDetailViewProps {
   onOpenTrace?: (path: string) => void;
   /// Callback when tab is closed (sync selectedFilePath)
   onTabClose?: (closedFilePath: string, newActiveFilePath: string | null) => void;
+  /// Callback when editor is collapsed
+  onCollapse?: () => void;
 }
 
-export function TaskDetailView({ taskId, selectedFilePath, onExpand, onFileSaved, onSelectionChange, isArtifact, onOpenTrace, onTabClose }: TaskDetailViewProps) {
+export function TaskDetailView({ taskId, selectedFilePath, onExpand, onFileSaved, onSelectionChange, isArtifact, onOpenTrace, onTabClose, onCollapse }: TaskDetailViewProps) {
   // Editor store
   const { openFile } = useEditorStore();
 
@@ -61,6 +63,7 @@ export function TaskDetailView({ taskId, selectedFilePath, onExpand, onFileSaved
       isArtifact={isArtifact}
       onOpenTrace={onOpenTrace}
       onTabClose={handleTabClose}
+      onCollapse={onCollapse}
     />
   );
 }

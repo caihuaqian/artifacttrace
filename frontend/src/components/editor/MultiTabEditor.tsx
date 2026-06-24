@@ -28,6 +28,8 @@ interface Props {
   onOpenTrace?: (path: string) => void;
   //! Callback when tab is closed (notify parent to sync selectedFilePath)
   onTabClose?: (closedFilePath: string, newActiveFilePath: string | null) => void;
+  //! Callback when editor is collapsed
+  onCollapse?: () => void;
 }
 
 export default function MultiTabEditor({
@@ -38,6 +40,7 @@ export default function MultiTabEditor({
   isArtifact,
   onOpenTrace,
   onTabClose,
+  onCollapse,
 }: Props) {
   const { t } = useTranslation();
   const {
@@ -193,7 +196,7 @@ export default function MultiTabEditor({
   if (activeTab && activeTab.fileType === FileType.Binary) {
     return (
       <div className="multi-tab-editor">
-        <TabBar onReload={handleReload} onSave={handleSaveFile} onTabClose={handleTabClose} />
+        <TabBar onReload={handleReload} onSave={handleSaveFile} onTabClose={handleTabClose} onCollapse={onCollapse} />
         <div className="binary-file-placeholder">
           <p>{t('editor.fileTypeNotSupported')}</p>
           <p style={{ fontSize: '12px', color: '#999' }}>{activeTab.fileName}</p>
@@ -208,7 +211,7 @@ export default function MultiTabEditor({
   return (
     <div className="multi-tab-editor">
       {/* Tab Bar */}
-      <TabBar onReload={handleReload} onSave={handleSaveFile} onTabClose={handleTabClose} />
+      <TabBar onReload={handleReload} onSave={handleSaveFile} onTabClose={handleTabClose} onCollapse={onCollapse} />
 
       {/* Toolbar */}
       {activeTab && !activeTab.isBackgroundToolTab && !activeTab.isTerminalTab && (

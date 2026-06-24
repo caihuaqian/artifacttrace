@@ -13,17 +13,17 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDrop } from 'react-dnd';
 import { message } from 'antd';
-import { fileWrite, fileMove } from '../../services/api';
+import { fileWrite, fileMove, filePasteFromClipboard } from '../../services/api';
 import { useFolderStatusStore } from '../../store/folderStatusStore';
 import { useEditorStore } from '../../store/editorStore';
-import { FolderIcon, FileIcon, Loader2, Search, X } from '../Icons';
+import { FolderIcon, FileIcon, Loader2, Search, X, Copy, ChevronLeft } from '../Icons';
 import { TreeNodeView } from './TreeNodeView';
 import { loadNodeChildren, updateNodeInTree } from './nodeLoading';
 import { filterTree } from './utils';
 import type { TreeNode, TaskBrowseTreeProps, DragItem } from './types';
 import { DRAG_TYPE } from './types';
 
-export function TaskBrowseTree({ taskId, selectedFilePath, onFileSelect, onArtifactChange, refreshKey }: TaskBrowseTreeProps) {
+export function TaskBrowseTree({ taskId, selectedFilePath, onFileSelect, onArtifactChange, refreshKey, onCollapse }: TaskBrowseTreeProps & { onCollapse?: () => void }) {
   const { t } = useTranslation();
   const [rootNode, setRootNode] = useState<TreeNode>({
     name: '',
@@ -38,6 +38,22 @@ export function TaskBrowseTree({ taskId, selectedFilePath, onFileSelect, onArtif
   // Root context menu state
   const [showRootMenu, setShowRootMenu] = useState(false);
   const [rootMenuPos, setRootMenuPos] = useState({ x: 0, y: 0 });
+  const [adjustedRootMenuTop, setAdjustedRootMenuTop] = useState(0);
+  const rootMenuRef = useRef<HTMLDivElement>(null);
+
+  // Smart positioning for root menu
+  useEffect(() => {
+    if (showRootMenu && rootMenuRef.current) {
+      const menuHeight = rootMenuRef.current.offsetHeight;
+      const viewportHeight = window.innerHeight;
+      const bottomOverflow = rootMenuPos.y + menuHeight - viewportHeight;
+      if (bottomOverflow > 0) {
+        setAdjustedRootMenuTop(Math.max(10, rootMenuPos.y - bottomOverflow - 10));
+      } else {
+        setAdjustedRootMenuTop(rootMenuPos.y);
+      }
+    }
+  }, [showRootMenu, rootMenuPos]);
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -130,6 +146,8 @@ export function TaskBrowseTree({ taskId, selectedFilePath, onFileSelect, onArtif
 
   // Root context menu handlers
   const handleRootContextMenu = (e: React.MouseEvent) => {
+    // 如果节点的菜单已显示，不显示 root menu
+    // TreeNodeView 会 dispatch 'context-menu-open' 事件，我们监听它来关闭 root menu
     const target = e.target as HTMLElement;
     if (target.closest('[data-node]')) {
       return;
@@ -138,6 +156,13 @@ export function TaskBrowseTree({ taskId, selectedFilePath, onFileSelect, onArtif
     setRootMenuPos({ x: e.clientX, y: e.clientY });
     setShowRootMenu(true);
   };
+
+  // 监听节点的 context menu 打开事件，关闭 root menu
+  useEffect(() => {
+    const handleNodeMenuOpen = () => setShowRootMenu(false);
+    window.addEventListener('context-menu-open', handleNodeMenuOpen);
+    return () => window.removeEventListener('context-menu-open', handleNodeMenuOpen);
+  }, []);
 
   const handleRootNewFolder = async () => {
     if (!taskId) return;
@@ -180,6 +205,26 @@ export function TaskBrowseTree({ taskId, selectedFilePath, onFileSelect, onArtif
     }
   };
 
+  const handleRootPasteFile = async () => {
+    if (!taskId) return;
+    try {
+      const result = await filePasteFromClipboard(taskId, '');
+      if (result.kind === 'files') {
+        const count = result.pasted?.length || 0;
+        message.success(t('editor.pastedFiles', { count }));
+      } else if (result.kind === 'image') {
+        message.success(t('editor.pastedImage'));
+      } else {
+        message.info(t('editor.clipboardEmpty'));
+      }
+      setShowRootMenu(false);
+    } catch (e) {
+      console.error('Failed to paste from clipboard:', e);
+      message.error(e instanceof Error ? e.message : 'Failed to paste');
+      setShowRootMenu(false);
+    }
+  };
+
   return (
     <div
       style={{
@@ -188,51 +233,88 @@ export function TaskBrowseTree({ taskId, selectedFilePath, onFileSelect, onArtif
         height: '100%',
       }}
     >
-      {/* Search bar */}
+      {/* Search bar row */}
       <div style={{
         display: 'flex',
         alignItems: 'center',
-        gap: 'var(--space-1)',
-        padding: 'var(--space-1) var(--space-2)',
-        margin: '0 var(--space-2) var(--space-1)',
-        background: 'var(--fill-tertiary)',
-        borderRadius: 'var(--radius-sm)',
-        border: '1px solid transparent',
+        gap: 'var(--space-2)',
+        padding: 'var(--space-2)',
         flexShrink: 0,
       }}>
-        <Search size={13} style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />
-        <input
-          type="text"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder={t('editor.searchFiles') || '搜索文件...'}
-          style={{
-            flex: 1,
-            border: 'none',
-            outline: 'none',
-            background: 'transparent',
-            fontSize: 'var(--text-footnote)',
-            color: 'var(--text-primary)',
-            padding: '2px 0',
-            minWidth: 0,
-          }}
-        />
-        {searchQuery && (
-          <button
-            onClick={() => setSearchQuery('')}
+        {/* Search input */}
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 'var(--space-2)',
+          padding: '6px 10px',
+          background: 'var(--bg-secondary)',
+          borderRadius: '6px',
+          border: '1px solid var(--separator)',
+          flex: 1,
+          minWidth: 0,
+        }}>
+          <Search size={14} style={{ color: 'var(--text-secondary)', flexShrink: 0 }} />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={t('editor.searchFiles') || '搜索文件...'}
             style={{
+              flex: 1,
+              border: 'none',
+              outline: 'none',
+              background: 'transparent',
+              fontSize: '13px',
+              color: 'var(--text-primary)',
+              padding: '0',
+              minWidth: 0,
+              lineHeight: '1.4',
+            }}
+          />
+          {searchQuery && (
+            <button
+              onClick={() => setSearchQuery('')}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                border: 'none',
+                background: 'transparent',
+                cursor: 'pointer',
+                color: 'var(--text-secondary)',
+                padding: 0,
+                flexShrink: 0,
+                opacity: 0.7,
+                transition: 'opacity 0.2s',
+              }}
+              onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
+              onMouseLeave={(e) => e.currentTarget.style.opacity = '0.7'}
+            >
+              <X size={12} />
+            </button>
+          )}
+        </div>
+        {/* Collapse button - outside search box */}
+        {onCollapse && (
+          <button
+            onClick={onCollapse}
+            title={t('taskDetail.collapseFileTree') || '收起'}
+            style={{
+              width: '20px',
+              height: '20px',
+              padding: 0,
+              border: '1px solid var(--separator)',
+              background: 'var(--fill-secondary)',
+              cursor: 'pointer',
+              color: 'var(--text-tertiary)',
+              borderRadius: '3px',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              border: 'none',
-              background: 'transparent',
-              cursor: 'pointer',
-              color: 'var(--text-tertiary)',
-              padding: 0,
               flexShrink: 0,
             }}
           >
-            <X size={12} />
+            <ChevronLeft size={10} />
           </button>
         )}
       </div>
@@ -292,11 +374,12 @@ export function TaskBrowseTree({ taskId, selectedFilePath, onFileSelect, onArtif
       {/* Root context menu */}
       {showRootMenu && (
         <div
+          ref={rootMenuRef}
           className="context-menu"
           style={{
             position: 'fixed',
             left: rootMenuPos.x,
-            top: rootMenuPos.y,
+            top: adjustedRootMenuTop,
             zIndex: 1000,
             background: 'var(--bg)',
             border: '1px solid var(--separator)',
@@ -343,6 +426,26 @@ export function TaskBrowseTree({ taskId, selectedFilePath, onFileSelect, onArtif
           >
             <FileIcon size={14} />
             {t('editor.newFile')}
+          </button>
+          {/* 粘贴文件 */}
+          <button
+            onClick={handleRootPasteFile}
+            style={{
+              width: '100%',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 'var(--space-2)',
+              padding: 'var(--space-2) var(--space-3)',
+              border: 'none',
+              background: 'transparent',
+              cursor: 'pointer',
+              borderRadius: 'var(--radius-sm)',
+              fontSize: 'var(--text-footnote)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <Copy size={14} />
+            {t('editor.pasteFile')}
           </button>
         </div>
       )}

@@ -70,10 +70,13 @@ export default function TaskDetailPage() {
   const [previousChannelMode, setPreviousChannelMode] = useState<TaskChannelMode>('overview');
 
   // Editor panel visibility toggle
-  const [hideEditorPanel, setHideEditorPanel] = useState(false);
+  const [hideEditor, setHideEditor] = useState(false);
 
   // File tree visibility toggle
   const [hideFileTree, setHideFileTree] = useState(false);
+
+  // Channel visibility toggle
+  const [hideChannel, setHideChannel] = useState(false);
 
   // Artifact trace drawer state
   const [traceDrawerPath, setTraceDrawerPath] = useState<string | null>(null);
@@ -338,59 +341,12 @@ export default function TaskDetailPage() {
                   borderRight: '1px solid var(--separator)',
                   overflow: 'hidden',
                 }}>
-                  <div style={{
-                    padding: 'var(--space-2) var(--space-4)',
-                    fontSize: 'var(--text-caption1)',
-                    color: 'var(--text-tertiary)',
-                    borderBottom: '1px solid var(--separator)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 'var(--space-2)',
-                  }}>
-                    {/* Collapse file tree button */}
-                    <button
-                      onClick={() => setHideFileTree(true)}
-                      className="focus-ring"
-                      title="收起文件树"
-                      style={{
-                        padding: 'var(--space-1)',
-                        border: 'none',
-                        background: 'transparent',
-                        cursor: 'pointer',
-                        color: 'var(--text-tertiary)',
-                        borderRadius: 'var(--radius-sm)',
-                        display: 'flex',
-                        alignItems: 'center',
-                      }}
-                    >
-                      <ChevronLeft size={14} />
-                    </button>
-                    <span style={{ flex: 1 }}>{t('taskDetail.fileArea')}</span>
-                    {/* Collapse editor button */}
-                    <button
-                      onClick={() => setHideEditorPanel(!hideEditorPanel)}
-                      className="focus-ring"
-                      title={hideEditorPanel ? '显示编辑器' : '隐藏编辑器'}
-                      style={{
-                        padding: 'var(--space-1)',
-                        border: 'none',
-                        background: hideEditorPanel ? 'var(--accent-bg)' : 'transparent',
-                        cursor: 'pointer',
-                        color: hideEditorPanel ? 'var(--accent-color)' : 'var(--text-tertiary)',
-                        borderRadius: 'var(--radius-sm)',
-                        display: 'flex',
-                        alignItems: 'center',
-                      }}
-                    >
-                      <Columns size={14} />
-                    </button>
-                  </div>
                   <div style={{ flex: 1, overflow: 'auto' }}>
                     <TaskBrowseTree
                       taskId={task.id}
                       selectedFilePath={selectedFilePath}
                       onFileSelect={setSelectedFilePath}
+                      onCollapse={() => setHideFileTree(true)}
                       onArtifactChange={() => {
                         artifactsList(task.id)
                           .then((paths) => setArtifactPaths(paths))
@@ -425,21 +381,31 @@ export default function TaskDetailPage() {
               justifyContent: 'center',
               borderRight: '1px solid var(--separator)',
               background: 'var(--bg-secondary)',
+              transition: 'background 0.2s',
             }}>
               <button
                 onClick={() => setHideFileTree(false)}
                 className="focus-ring"
-                title="展开文件树"
+                title={t('taskDetail.expandFileTree') || '展开文件树'}
                 style={{
-                  padding: 'var(--space-2)',
+                  padding: '8px',
                   border: 'none',
                   background: 'transparent',
                   cursor: 'pointer',
                   color: 'var(--text-tertiary)',
-                  borderRadius: 'var(--radius-sm)',
+                  borderRadius: '6px',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
+                  transition: 'background 0.15s, color 0.15s',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = 'var(--fill-tertiary)';
+                  e.currentTarget.style.color = 'var(--text-primary)';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = 'transparent';
+                  e.currentTarget.style.color = 'var(--text-tertiary)';
                 }}
               >
                 <ChevronRight size={16} />
@@ -448,7 +414,7 @@ export default function TaskDetailPage() {
           )}
 
           {/* Middle: Task detail view - conditionally hidden */}
-          {!hideEditorPanel && (
+          {!hideEditor ? (
             <>
               <Panel defaultSize="55%" minSize="30%" style={{ height: '100%' }}>
                 <div style={{
@@ -466,6 +432,7 @@ export default function TaskDetailPage() {
                     isArtifact={selectedFilePath ? isArtifact(selectedFilePath) : false}
                     onOpenTrace={setTraceDrawerPath}
                     onTabClose={handleTabClose}
+                    onCollapse={() => setHideEditor(true)}
                   />
                 </div>
               </Panel>
@@ -477,33 +444,119 @@ export default function TaskDetailPage() {
                 transition: 'background 0.2s',
               }} />
             </>
-          )}
-
-          {/* Right: Task channel */}
-          <Panel defaultSize={hideEditorPanel ? "85%" : "30%"} minSize="15%" maxSize="85%" style={{ height: '100%' }}>
+          ) : (
+            // Collapsed editor - expand button
             <div style={{
+              width: '32px',
               height: '100%',
               display: 'flex',
               flexDirection: 'column',
-              overflow: 'hidden',
+              alignItems: 'center',
+              justifyContent: 'center',
+              borderRight: '1px solid var(--separator)',
+              background: 'var(--bg-secondary)',
+              transition: 'background 0.2s',
             }}>
-              <TaskChannel
-                taskId={task.id}
-                agents={agents}
-                onRunSelect={handleRunSelect}
-                onFileSelect={handleFileSelectFromActivity}
-                currentSelection={currentSelection}
-                selectedFilePath={focusedFilePath}
-                selectedAgent={selectedAgent}
-                selectedRunId={selectedRunId}
-                showInput={true}
-                mode={channelMode}
-                onCloseAgent={handleCloseAgentChat}
-                onToggleChannelMode={handleToggleChannelMode}
-                onCloseRunDetail={handleCloseRunDetail}
-              />
+              <button
+                onClick={() => setHideEditor(false)}
+                className="focus-ring"
+                title={t('taskDetail.expandEditor') || '展开编辑器'}
+                style={{
+                  padding: '8px',
+                  border: 'none',
+                  background: 'transparent',
+                  cursor: 'pointer',
+                  color: 'var(--text-tertiary)',
+                  borderRadius: '6px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  transition: 'background 0.15s, color 0.15s',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = 'var(--fill-tertiary)';
+                  e.currentTarget.style.color = 'var(--text-primary)';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = 'transparent';
+                  e.currentTarget.style.color = 'var(--text-tertiary)';
+                }}
+              >
+                <ChevronRight size={16} />
+              </button>
             </div>
-          </Panel>
+          )}
+
+          {/* Right: Task channel */}
+          {!hideChannel ? (
+            <Panel defaultSize={hideEditor ? "85%" : "30%"} minSize="15%" maxSize="85%" style={{ height: '100%' }}>
+              <div style={{
+                height: '100%',
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden',
+              }}>
+                <TaskChannel
+                  taskId={task.id}
+                  agents={agents}
+                  onRunSelect={handleRunSelect}
+                  onFileSelect={handleFileSelectFromActivity}
+                  currentSelection={currentSelection}
+                  selectedFilePath={focusedFilePath}
+                  selectedAgent={selectedAgent}
+                  selectedRunId={selectedRunId}
+                  showInput={true}
+                  mode={channelMode}
+                  onCloseAgent={handleCloseAgentChat}
+                  onToggleChannelMode={handleToggleChannelMode}
+                  onCloseRunDetail={handleCloseRunDetail}
+                  hideHeader={false}
+                  onCollapse={() => setHideChannel(true)}
+                />
+              </div>
+            </Panel>
+          ) : (
+            // Collapsed channel - expand button
+            <div style={{
+              width: '32px',
+              height: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              borderLeft: '1px solid var(--separator)',
+              background: 'var(--bg-secondary)',
+              transition: 'background 0.2s',
+            }}>
+              <button
+                onClick={() => setHideChannel(false)}
+                className="focus-ring"
+                title={t('taskDetail.expandChannel') || '展开对话区'}
+                style={{
+                  padding: '8px',
+                  border: 'none',
+                  background: 'transparent',
+                  cursor: 'pointer',
+                  color: 'var(--text-tertiary)',
+                  borderRadius: '6px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  transition: 'background 0.15s, color 0.15s',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = 'var(--fill-tertiary)';
+                  e.currentTarget.style.color = 'var(--text-primary)';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = 'transparent';
+                  e.currentTarget.style.color = 'var(--text-tertiary)';
+                }}
+              >
+                <ChevronRight size={16} />
+              </button>
+            </div>
+          )}
         </Group>
       </div>
 

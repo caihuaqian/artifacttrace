@@ -18,7 +18,7 @@ import { AgentChatPanel } from './AgentChatPanel';
 import { RunFeed } from './RunFeed';
 import { RunProcessViewer } from './RunProcessViewer';
 import { HistoryStatusBar } from './HistoryStatusBar';
-import { Activity, Users, X, Loader2 } from './Icons';
+import { Activity, Users, X, Loader2, ChevronLeft } from './Icons';
 
 export type TaskChannelMode = 'overview' | 'workspace' | 'agent' | 'run_detail';
 
@@ -61,6 +61,10 @@ interface TaskChannelProps {
   onToggleChannelMode?: () => void;
   /// Callback when run detail is closed (to return to overview)
   onCloseRunDetail?: () => void;
+  /// Whether to hide the header (when external header is used)
+  hideHeader?: boolean;
+  /// Callback when channel is collapsed
+  onCollapse?: () => void;
 }
 
 /// Default empty task state (stable reference for zustand selector)
@@ -77,7 +81,7 @@ const DEFAULT_TASK_STATE = {
   hasMoreHistory: false,
 };
 
-export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, selectedFilePath, selectedAgent, selectedRunId, showInput = true, mode = 'overview', onCloseAgent, onToggleChannelMode, onCloseRunDetail }: TaskChannelProps) {
+export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, selectedFilePath, selectedAgent, selectedRunId, showInput = true, mode = 'overview', onCloseAgent, onToggleChannelMode, onCloseRunDetail, hideHeader = false, onCollapse }: TaskChannelProps) {
   const { t } = useTranslation();
 
   // All hooks must be called before any early returns
@@ -307,46 +311,47 @@ export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, sel
         background: 'var(--bg)',
       }}>
       {/* Header with mode label, toggle button, and Task token stats */}
-      <div style={{
-        padding: 'var(--space-3) var(--space-4)',
-        borderBottom: '1px solid var(--separator)',
-        flexShrink: 0,
-        background: 'var(--bg)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-      }}>
-        <div>
-          <div style={{
-            fontSize: 'var(--text-footnote)',
-            fontWeight: 'var(--weight-medium)',
-            color: 'var(--text-primary)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 'var(--space-2)',
-          }}>
-            <Activity size={14} />
-            {t('taskDetail.workingOverview')}
-            {(inputTokens > 0 || outputTokens > 0) && (
-              <span style={{
-                fontSize: 'var(--text-caption2)',
-                color: 'var(--text-tertiary)',
-                marginLeft: 'var(--space-2)',
-              }}>
-                {formatTokenUsage(inputTokens, outputTokens)}
-              </span>
-            )}
+      {!hideHeader && (
+        <div style={{
+          padding: 'var(--space-3) var(--space-4)',
+          borderBottom: '1px solid var(--separator)',
+          flexShrink: 0,
+          background: 'var(--bg)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+        }}>
+          <div>
+            <div style={{
+              fontSize: 'var(--text-footnote)',
+              fontWeight: 'var(--weight-medium)',
+              color: 'var(--text-primary)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 'var(--space-2)',
+            }}>
+              <Activity size={14} />
+              {t('taskDetail.workingOverview')}
+              {(inputTokens > 0 || outputTokens > 0) && (
+                <span style={{
+                  fontSize: 'var(--text-caption2)',
+                  color: 'var(--text-tertiary)',
+                  marginLeft: 'var(--space-2)',
+                }}>
+                  {formatTokenUsage(inputTokens, outputTokens)}
+                </span>
+              )}
+            </div>
+            <div style={{ fontSize: 'var(--text-caption2)', color: 'var(--text-tertiary)' }}>
+              {taskState.runningRunIds.length > 0
+                ? t('taskDetail.agentsWorking', { count: taskState.runningRunIds.length })
+                : taskState.hasMoreHistory
+                  ? `${taskState.totalRunsCount} 条执行记录（已加载 ${taskState.feedCards.length} 条）`
+                  : `${taskState.totalRunsCount} 条执行记录（已全部加载）`
+              }
+            </div>
           </div>
-          <div style={{ fontSize: 'var(--text-caption2)', color: 'var(--text-tertiary)' }}>
-            {taskState.runningRunIds.length > 0
-              ? t('taskDetail.agentsWorking', { count: taskState.runningRunIds.length })
-              : taskState.hasMoreHistory
-                ? `${taskState.totalRunsCount} 条执行记录（已加载 ${taskState.feedCards.length} 条）`
-                : `${taskState.totalRunsCount} 条执行记录（已全部加载）`
-            }
-          </div>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
           {/* Toggle button */}
           {onToggleChannelMode && (
             <button
@@ -370,8 +375,31 @@ export function TaskChannel({ taskId, agents, onRunSelect, currentSelection, sel
               {t('taskDetail.switchToWorkspace')}
             </button>
           )}
+          {/* Collapse button */}
+          {onCollapse && (
+            <button
+              onClick={onCollapse}
+              title={t('taskDetail.collapseChannel') || '收起'}
+              style={{
+                width: '20px',
+                height: '20px',
+                padding: 0,
+                border: '1px solid var(--separator)',
+                background: 'var(--fill-secondary)',
+                cursor: 'pointer',
+                color: 'var(--text-tertiary)',
+                borderRadius: '3px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <ChevronLeft size={10} />
+            </button>
+          )}
         </div>
       </div>
+      )}
 
       {/* History Status Bar - 显示历史上下文状态 */}
       <HistoryStatusBar
