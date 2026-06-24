@@ -42,7 +42,7 @@ CLI 智能体通常需要指定工作目录：
 └── README.md            # 说明文档（推荐）
 ```
 
-**建议：** 直接复制 claude_local_coder 作为模板，修改命令部分。
+**建议：** 直接复制 claude_code_local 作为模板，修改命令部分。
 
 ## 3. runner.sh 实现要点
 
@@ -379,7 +379,7 @@ echo "$processed" > "$RUN_DIR/response.txt"
 
 ## 10. 示例参考
 
-- `claude_local_coder/runner.sh` - Claude Code CLI 智能体模板
+- `claude_code_local/runner.sh` - Claude Code CLI 智能体模板
 
 建议复用其核心结构：
 - 初始化流程

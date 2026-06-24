@@ -4,7 +4,6 @@
 
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use std::path::PathBuf;
-use std::sync::Arc;
 use crate::config::get_workspace_root;
 
 /// Docs directory relative to workspace root
@@ -23,7 +22,7 @@ fn get_docs_dir() -> PathBuf {
 ///
 /// Returns markdown content from docs/user-guide/{name}_{lang}.md
 pub async fn get_user_guide(
-    req: HttpRequest,
+    _req: HttpRequest,
     query: web::Query<DocQuery>,
 ) -> impl Responder {
     let docs_dir = get_docs_dir();
@@ -74,7 +73,7 @@ fn serve_markdown_file(path: &PathBuf) -> HttpResponse {
 ///
 /// GET /api/docs/user-guide/images/{filename}
 pub async fn get_user_guide_image(
-    req: HttpRequest,
+    _req: HttpRequest,
     path: web::Path<String>,
 ) -> impl Responder {
     let docs_dir = get_docs_dir();

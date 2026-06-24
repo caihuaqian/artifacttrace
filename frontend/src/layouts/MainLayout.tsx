@@ -78,84 +78,92 @@ export default function MainLayout() {
         style={{
           background: '#F6F7F7',
           borderRight: '1px solid #f0f0f0',
-          overflow: 'auto',
+          overflow: 'hidden',
         }}
         theme="light"
       >
-        <div
-          style={{
-            padding: sidebarCollapsed ? '12px' : '16px',
-            borderBottom: '1px solid #f0f0f0',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: sidebarCollapsed ? 'center' : 'flex-start',
-          }}
-        >
-          <img
-            src={sidebarCollapsed ? "/fav.png" : "/banner.png"}
-            alt="ArtifactTrace"
+        {/* Custom flex container to handle height properly */}
+        <div style={{
+          height: '100%',
+          display: 'flex',
+          flexDirection: 'column',
+        }}>
+          {/* Header */}
+          <div
             style={{
-              width: sidebarCollapsed ? '32px' : '100%',
-              maxWidth: sidebarCollapsed ? '32px' : '168px',
-              height: 'auto',
-              cursor: 'pointer',
+              padding: sidebarCollapsed ? '12px' : '16px',
+              borderBottom: '1px solid #f0f0f0',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: sidebarCollapsed ? 'center' : 'flex-start',
+              flexShrink: 0,
             }}
-            onClick={toggleSidebar}
-            title={sidebarCollapsed ? t('common.expandMenu') : t('common.collapseMenu')}
-          />
-        </div>
-        <Menu
-          mode="inline"
-          selectedKeys={[selectedKey]}
-          items={menuItems}
-          onClick={handleMenuClick}
-          style={{
-            borderRight: 0,
-            marginTop: '8px',
-          }}
-        />
-        {/* Bottom buttons - two rows */}
-        <div
-          style={{
-            position: 'absolute',
-            bottom: 0,
-            left: 0,
-            right: 0,
-            borderTop: '1px solid #f0f0f0',
-          }}
-        >
-          {/* Language switch - first row */}
-          <div style={{
-            padding: '8px',
-            display: 'flex',
-            justifyContent: 'center',
-            borderBottom: '1px solid #f0f0f0',
-          }}>
-            <LanguageSwitch />
-          </div>
-          {/* Toggle sidebar - second row */}
-          <div style={{
-            padding: '8px',
-            display: 'flex',
-            justifyContent: 'center',
-          }}>
-            <button
-              onClick={toggleSidebar}
+          >
+            <img
+              src={sidebarCollapsed ? "/fav.png" : "/banner.png"}
+              alt="ArtifactTrace"
               style={{
-                background: 'transparent',
-                border: 'none',
+                width: sidebarCollapsed ? '32px' : '100%',
+                maxWidth: sidebarCollapsed ? '32px' : '168px',
+                height: 'auto',
                 cursor: 'pointer',
-                fontSize: '16px',
-                color: '#666',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: '4px',
               }}
+              onClick={toggleSidebar}
               title={sidebarCollapsed ? t('common.expandMenu') : t('common.collapseMenu')}
-            >
-              {sidebarCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
-            </button>
+            />
+          </div>
+
+          {/* Menu - scrollable if needed */}
+          <div style={{ flex: 1, overflow: 'auto', marginTop: '8px' }}>
+            <Menu
+              mode="inline"
+              selectedKeys={[selectedKey]}
+              items={menuItems}
+              onClick={handleMenuClick}
+              style={{ borderRight: 0 }}
+            />
+          </div>
+
+          {/* Bottom buttons - fixed at bottom */}
+          <div
+            style={{
+              flexShrink: 0,
+              borderTop: '1px solid #f0f0f0',
+            }}
+          >
+            {/* Language switch */}
+            <div style={{
+              padding: '8px',
+              display: 'flex',
+              justifyContent: 'center',
+              borderBottom: '1px solid #f0f0f0',
+            }}>
+              <LanguageSwitch />
+            </div>
+            {/* Toggle sidebar */}
+            <div style={{
+              padding: '8px',
+              display: 'flex',
+              justifyContent: 'center',
+            }}>
+              <button
+                onClick={toggleSidebar}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  cursor: 'pointer',
+                  fontSize: '16px',
+                  color: '#666',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: '4px',
+                }}
+                title={sidebarCollapsed ? t('common.expandMenu') : t('common.collapseMenu')}
+              >
+                {sidebarCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+              </button>
+            </div>
           </div>
         </div>
       </Sider>

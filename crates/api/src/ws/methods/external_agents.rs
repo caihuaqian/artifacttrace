@@ -13,7 +13,6 @@
 //! - 所有操作使用 ExternalAgentQueue，基于 SESSION_ID 排队
 //! - init 不入队（优先执行）
 
-use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use crate::config::get_workspace_root;
 use crate::ws::message::*;
@@ -176,7 +175,7 @@ async fn handle_list(msg: &ClientMessage) -> ServerMessage {
             let registry = ExternalAgentRegistry::load(&request.task_id, &workspace_root);
 
             match registry {
-                Ok(reg) => {
+                Ok(_reg) => {
                     // 列出所有实例（读取目录下所有 .yaml 文件）
                     let base_dir = workspace_root
                         .join("tasks")

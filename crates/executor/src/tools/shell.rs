@@ -12,13 +12,13 @@
 
 use std::time::Instant;
 use std::sync::Arc;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use portable_pty::{PtySize, CommandBuilder, native_pty_system, Child, ExitStatus};
+use portable_pty::{PtySize, CommandBuilder, native_pty_system, Child};
 
-use crate::tool::{Tool, ToolError, ToolOutput, require_str, optional_str};
+use crate::tool::{Tool, require_str, optional_str};
 use crate::tool_context::ToolContext;
 use crate::tool_context_registry::get_tool_context_registry;
 
@@ -307,45 +307,25 @@ impl Tool for ShellTool {
             #[cfg(unix)]
             {
                 use std::process::Command;
-                use std::thread;
-                use std::time::Duration;
 
                 tracing::info!("ShellTool cancel_callback: killing process group {}", pid);
 
-                // SIGTERM to process group (wait for completion)
+                // Send SIGTERM to process group (non-blocking)
                 Command::new("kill")
                     .arg("-TERM")
                     .arg(format!("-{}", pid))
                     .status()
                     .ok();
 
-                // Wait up to 2 seconds for processes to die
-                for _ in 0..20 {
-                    thread::sleep(Duration::from_millis(100));
-                    // Check if process is still alive
-                    let alive = Command::new("kill")
-                        .arg("-0")
-                        .arg(pid.to_string())
-                        .status()
-                        .map(|s| s.success())
-                        .unwrap_or(false);
-                    if !alive {
-                        tracing::info!("ShellTool cancel_callback: process {} terminated", pid);
-                        return;
-                    }
-                }
-
-                // SIGKILL if still alive after 2 seconds
-                tracing::info!("ShellTool cancel_callback: process {} still alive, sending SIGKILL", pid);
+                // Also send SIGKILL immediately to ensure termination
+                // This is more aggressive but ensures quick shutdown
                 Command::new("kill")
                     .arg("-KILL")
                     .arg(format!("-{}", pid))
                     .status()
                     .ok();
 
-                // Wait another 500ms for SIGKILL to take effect
-                thread::sleep(Duration::from_millis(500));
-                tracing::info!("ShellTool cancel_callback: process group {} killed", pid);
+                tracing::info!("ShellTool cancel_callback: process group {} killed (non-blocking)", pid);
             }
             #[cfg(windows)]
             {
@@ -472,7 +452,7 @@ impl ShellTool {
         }
 
         // Spawn command in PTY slave - this gives us the Child handle
-        let mut child = match pair.slave.spawn_command(cmd) {
+        let child = match pair.slave.spawn_command(cmd) {
             Ok(c) => c,
             Err(e) => {
                 tracing::error!("ShellTool: failed to spawn command: {}", e);
@@ -531,7 +511,7 @@ impl ShellTool {
         let ctx_clone = Arc::clone(&ctx);
         let history_buffer = Arc::new(std::sync::Mutex::new(PtyHistoryBuffer::new()));
         let cancel_flag = ctx.cancel_flag.clone();
-        let command_str = command.to_string();
+        let _command_str = command.to_string();
         let tx = completion_tx;
 
         // Move child into a Mutex for try_wait access from blocking task
@@ -547,7 +527,7 @@ impl ShellTool {
             let cancel_for_blocking = cancel_flag.clone();
             let tx_for_blocking = tx;
 
-            tokio::task::spawn_blocking(move || {
+            let _ = tokio::task::spawn_blocking(move || {
                 tracing::info!("[ShellTool-PTY] spawn_blocking STARTED");
                 let mut buf = [0u8; 4096];
                 let mut last_read_time = std::time::Instant::now();
@@ -559,8 +539,9 @@ impl ShellTool {
                         tracing::info!("ShellTool: PTY reader cancelled");
                         // Try to kill the child
                         if let Ok(mut c) = child_mutex_for_blocking.lock() {
+                            #[allow(unused_imports)]
                             use portable_pty::ChildKiller;
-                            c.kill();
+                            let _ = c.kill();
                         }
                         tx_for_blocking.send(None).ok();
                         return;
@@ -626,7 +607,7 @@ impl ShellTool {
                         }
                     }
                 }
-                tracing::info!("[ShellTool-PTY] spawn_blocking ENDING");
+                // spawn_blocking 闭包结束 - 所有分支都有 return，这里不会执行
             }).await;
             tracing::info!("[ShellTool-ASYNC] tokio::spawn ENDING");
         });
@@ -704,8 +685,9 @@ impl ShellTool {
                 tracing::info!("ShellTool: cancelled");
                 // Kill the child
                 if let Ok(mut c) = child_mutex.lock() {
+                    #[allow(unused_imports)]
                     use portable_pty::ChildKiller;
-                    c.kill();
+                    let _ = c.kill();
                 }
                 ctx.fail("Cancelled".to_string());
                 return;
@@ -729,8 +711,9 @@ impl ShellTool {
                 tracing::warn!("ShellTool: timeout after {}s", timeout_secs);
                 // Kill the child
                 if let Ok(mut c) = child_mutex.lock() {
+                    #[allow(unused_imports)]
                     use portable_pty::ChildKiller;
-                    c.kill();
+                    let _ = c.kill();
                 }
                 ctx.fail(format!("Timeout after {}s", timeout_secs));
                 return;

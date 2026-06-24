@@ -45,6 +45,7 @@ export default function TaskDetailPage() {
     reloadTabRef,
     focusedFilePath,
     loadAgents,
+    updateAgent,
     handleBack,
   } = useTaskState(taskId);
 
@@ -318,6 +319,7 @@ export default function TaskDetailPage() {
             onSelectAgent={handleSelectAgentFromStatusBar}
             modelProviders={settings?.modelProviders}
             globalDefaultModel={settings?.defaultModel}
+            onAgentModelUpdated={updateAgent}
           />
         }
       />

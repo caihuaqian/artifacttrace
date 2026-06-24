@@ -9,7 +9,6 @@ mod side_effects;
 mod trace_repair;
 mod types;
 
-pub use compact::*;
 pub use side_effects::*;
 pub use trace_repair::*;
 pub use types::*;
@@ -21,7 +20,7 @@ use std::sync::Arc;
 
 use artifacttrace_executor::get_external_agent_queue;
 
-use artifacttrace_core::{DataType, DpmlHead, SideEffectType, TraceEvent, TraceEventType, DpmlTail, DpmlDataRef};
+use artifacttrace_core::{DataType, DpmlHead, SideEffectType, TraceEvent, TraceEventType, DpmlTail};
 use artifacttrace_executor::get_tool_context_registry;
 use artifacttrace_indexer::{ArtifactStore, trace_parser};
 use artifacttrace_trace::{FileTracer, Tracer};

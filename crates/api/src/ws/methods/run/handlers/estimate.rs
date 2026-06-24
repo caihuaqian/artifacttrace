@@ -6,7 +6,7 @@
 use crate::config::get_workspace_root;
 use crate::ws::message::*;
 use crate::ws::methods::run::scheduler::{
-    PromptTokenStats, build_full_prompt,
+    build_full_prompt,
     generate_default_injection_plan,
 };
 

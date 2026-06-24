@@ -21,8 +21,7 @@ mod worker;
 mod injection_plan_builder;
 mod external_worker;
 
-pub use events::parse_executor_event;
-pub use history::{load_history, parse_request_params, create_return_run};
+pub use history::create_return_run;
 pub use prompt_build::{
     PromptBuildConfig, PromptBuildResult, PromptTokenStats,
     build_prompt_layers,
@@ -34,19 +33,8 @@ pub use prompt_utils::{
     get_history_layer_stats,
     get_previous_summary_for_compact,
 };
-pub use prompt_injection::{
-    inject_task_context,
-    inject_working_set,
-};
-pub use retry::handle_retry_after_compact;
-pub use injection_plan_builder::{
-    generate_default_injection_plan,
-    extract_excerpt,
-};
-pub use external_worker::{
-    execute_external_agent_worker,
-    push_external_agent_queue_status,
-};
+pub use injection_plan_builder::generate_default_injection_plan;
+pub use external_worker::push_external_agent_queue_status;
 
 use std::path::PathBuf;
 

@@ -44,6 +44,18 @@ DEFAULT_MODEL="${DEFAULT_MODEL:-}"
 mkdir -p "$OUTPUT_DIR"
 mkdir -p "$LOG_DIR"
 
+# 记录当前命令（供退出诊断使用）
+RUNNER_CMD="${1:-}"
+
+# 退出时记录返回码，便于在 run 目录排查失败原因
+runner_exit_trap() {
+  local rc=$?
+  if [[ -n "$LOG_DIR" ]] && [[ -f "$LOG_DIR/debug.log" ]]; then
+    echo "[DEBUG][$(date '+%H:%M:%S')] ==== runner.sh EXIT rc=$rc (cmd=$RUNNER_CMD) ====" >> "$LOG_DIR/debug.log"
+  fi
+}
+trap runner_exit_trap EXIT
+
 # ==================== 工具函数 ====================
 
 get_timestamp_ms() {
@@ -62,13 +74,23 @@ generate_uuid() {
   fi
 }
 
-# playwright-cli 命令封装
+# playwright-cli 命令封装（带日志：记录每次调用的返回码与输出）
 pw_cli() {
-  playwright-cli -s="$SESSION_NAME" "$@"
+  debug_log "[pw_cli] call: playwright-cli -s=\"$SESSION_NAME\" $*"
+  local out rc=0
+  out=$(playwright-cli -s="$SESSION_NAME" "$@" 2>&1) || rc=$?
+  # 截断过长输出，避免日志爆炸
+  debug_log "[pw_cli] rc=$rc | out: ${out:0:800}"
+  printf '%s' "$out"
+  return "$rc"
 }
 
 pw_attach() {
-  playwright-cli -s="$SESSION_NAME" attach --cdp="$CDP_ENDPOINT" 2>&1 | head -20
+  debug_log "[pw_attach] call: playwright-cli -s=\"$SESSION_NAME\" attach --cdp=$CDP_ENDPOINT"
+  local out rc=0
+  out=$(playwright-cli -s="$SESSION_NAME" attach --cdp="$CDP_ENDPOINT" 2>&1 | head -20) || rc=$?
+  debug_log "[pw_attach] rc=$rc | out: ${out:0:800}"
+  printf '%s\n' "$out"
 }
 
 get_page_url() {
@@ -79,6 +101,31 @@ get_page_url() {
 extract_session_id() {
   local url="$1"
   echo "$url" | awk '{split($0, a, "/c/"); split(a[2], b, "?"); print b[1]}'
+}
+
+# 轮询等待页面 URL 变为 /c/{conversation_id}
+# 发送首条消息后 OPL/Open WebUI 会异步创建对话并改写 URL，固定 sleep 容易读早。
+# 返回最终读到的 url（成功时 rc=0，超时 rc=1）。
+wait_for_session_url() {
+  local max_wait="${1:-30}"
+  local poll_interval="${2:-1}"
+  local waited=0
+  local url=""
+  debug_log "Waiting for session URL (max ${max_wait}s, interval ${poll_interval}s)..."
+  while [[ $waited -lt $max_wait ]]; do
+    url=$(get_page_url)
+    if [[ "$url" == */c/* ]]; then
+      debug_log "Session URL appeared after ${waited}s: $url"
+      echo "$url"
+      return 0
+    fi
+    debug_log "Waiting... (${waited}s) url=${url:-<empty>}"
+    sleep "$poll_interval"
+    waited=$((waited + poll_interval))
+  done
+  debug_log "Session URL did NOT appear within ${max_wait}s (last url: ${url:-<empty>})"
+  echo "$url"
+  return 1
 }
 
 # 导航到目标对话：检测是否已有目标标签，有则切换，无则新开
@@ -170,10 +217,54 @@ PYEOF
 
 debug_log() {
   local msg="$1"
-  echo "[DEBUG] $msg"
+  local ts
+  ts=$(date '+%H:%M:%S')
+  local line="[DEBUG][${ts}] $msg"
+  echo "$line"
   if [[ -n "$LOG_DIR" ]]; then
-    echo "[DEBUG] $msg" >> "$LOG_DIR/debug.log"
+    echo "$line" >> "$LOG_DIR/debug.log"
   fi
+}
+
+# 启动时把环境与关键依赖的可用性写入 run 目录，方便排查（如 playwright-cli 缺失）
+dump_env_diagnostics() {
+  debug_log "==== ENV DIAGNOSTICS (cmd=${RUNNER_CMD:-<none>}) ===="
+  debug_log "RUN_ID=$RUN_ID | AGENT_ID=$AGENT_ID | AGENT_TYPE=$AGENT_TYPE | TEMPLATE=$AGENT_TEMPLATE_ID"
+  debug_log "RUN_DIR=$RUN_DIR"
+  debug_log "TASK_DIR=$TASK_DIR | WORKSPACE_DIR=$WORKSPACE_DIR | CWD=$CWD"
+  debug_log "CDP_ENDPOINT=$CDP_ENDPOINT | SESSION_NAME=$SESSION_NAME | TIMEOUT_SECS=$TIMEOUT_SECS"
+  debug_log "PATH=$PATH"
+  debug_log "NODE_PATH=${NODE_PATH:-<unset>}"
+
+  if command -v playwright-cli >/dev/null 2>&1; then
+    debug_log "playwright-cli: FOUND -> $(command -v playwright-cli)"
+  else
+    debug_log "playwright-cli: !!! NOT FOUND in PATH !!!"
+  fi
+
+  if command -v node >/dev/null 2>&1; then
+    debug_log "node: $(command -v node) ($(node -v 2>/dev/null))"
+  else
+    debug_log "node: NOT FOUND"
+  fi
+
+  if command -v npx >/dev/null 2>&1; then
+    debug_log "npx: $(command -v npx)"
+  else
+    debug_log "npx: NOT FOUND"
+  fi
+
+  if [[ -n "$WORKSPACE_DIR" ]]; then
+    local np="$WORKSPACE_DIR/node_playwright"
+    if [[ -d "$np" ]]; then
+      debug_log "node_playwright: EXISTS ($np)"
+      [[ -f "$np/dependentlib/playwright/playwright/cli.js" ]] && debug_log "  - playwright/cli.js (bin=playwright) present"
+      [[ -f "$np/dependentlib/playwright/@playwright/cli.js" ]] && debug_log "  - @playwright/cli.js (mcp) present"
+    else
+      debug_log "node_playwright: MISSING ($np)"
+    fi
+  fi
+  debug_log "==== END ENV DIAGNOSTICS ===="
 }
 
 # 发送消息到 OPL（点击发送按钮）
@@ -315,10 +406,11 @@ cmd_init() {
   # Step 5: 发送初始化消息
   debug_log "Sending init prompt"
   send_message "$init_prompt"
-  sleep 3
 
-  # Step 6: 获取当前 URL 并提取 session_id
-  local url=$(get_page_url)
+  # Step 6: 轮询等待 URL 变为 /c/{conversation_id}，再提取 session_id
+  # （首条消息后 OPL 异步创建对话，URL 有延迟，固定 sleep 会读早）
+  local url
+  url=$(wait_for_session_url 30 1)
   debug_log "Current URL: $url"
   local session_id=$(extract_session_id "$url")
   debug_log "Extracted session_id: $session_id"
@@ -885,7 +977,7 @@ started_event = {
     "agent_id": agent_id,
     "model_call_id": model_call_id,
     "tail": {
-        "inputs": [{"data_type": "context_update", "data_id": run_id, "ref_type": "prompt_injection", "size": len(prompt), "content": prompt}],
+        "inputs": [{"data_type": "context", "data_id": run_id, "ref_type": "prompt_injection", "size": len(prompt), "content": prompt}],
         "algorithm": {"algo_type": "external_call", "algo_id": "opl_chat"},
         "configuration": {"session_id": session_id, "update_type": "update_context"}
     }
@@ -972,6 +1064,9 @@ cmd_status() {
 }
 
 # ==================== 主入口 ====================
+
+# 记录环境与依赖可用性到 run 目录（在执行任何命令前）
+dump_env_diagnostics
 
 case "$1" in
   init)

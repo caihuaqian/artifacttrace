@@ -9,16 +9,17 @@
 //! - 空区域右键可在根目录创建文件/文件夹
 //! - 拖拽移动文件（react-dnd）
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDrop } from 'react-dnd';
 import { message } from 'antd';
 import { fileWrite, fileMove } from '../../services/api';
 import { useFolderStatusStore } from '../../store/folderStatusStore';
 import { useEditorStore } from '../../store/editorStore';
-import { FolderIcon, FileIcon, Loader2 } from '../Icons';
+import { FolderIcon, FileIcon, Loader2, Search, X } from '../Icons';
 import { TreeNodeView } from './TreeNodeView';
 import { loadNodeChildren, updateNodeInTree } from './nodeLoading';
+import { filterTree } from './utils';
 import type { TreeNode, TaskBrowseTreeProps, DragItem } from './types';
 import { DRAG_TYPE } from './types';
 
@@ -37,6 +38,13 @@ export function TaskBrowseTree({ taskId, selectedFilePath, onFileSelect, onArtif
   // Root context menu state
   const [showRootMenu, setShowRootMenu] = useState(false);
   const [rootMenuPos, setRootMenuPos] = useState({ x: 0, y: 0 });
+
+  // Search state
+  const [searchQuery, setSearchQuery] = useState('');
+  const filteredRoot = useMemo(() => {
+    if (!searchQuery.trim()) return rootNode;
+    return filterTree(rootNode, searchQuery.trim());
+  }, [rootNode, searchQuery]);
 
   // 从 store 获取展开状态
   const { isFolderExpanded } = useFolderStatusStore();
@@ -174,43 +182,112 @@ export function TaskBrowseTree({ taskId, selectedFilePath, onFileSelect, onArtif
 
   return (
     <div
-      ref={containerRef}
       style={{
+        display: 'flex',
+        flexDirection: 'column',
         height: '100%',
-        overflow: 'auto',
-        padding: 'var(--space-2) 0',
-        background: isOverRoot ? 'rgba(0, 122, 255, 0.05)' : 'transparent',
       }}
-      onContextMenu={handleRootContextMenu}
     >
-      {rootNode.loading ? (
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: 'var(--space-4)',
-          color: 'var(--text-tertiary)',
-          gap: 'var(--space-2)',
-        }}>
-          <Loader2 size={16} className="animate-spin" />
-          <span>{t('common.loading')}</span>
-        </div>
-      ) : (
-        rootNode.children.map((child, index) => (
-          <TreeNodeView
-            key={child.path}
-            node={child}
-            taskId={taskId}
-            selectedFilePath={selectedFilePath}
-            onFileSelect={onFileSelect}
-            onUpdateNode={(targetPath, updater) => updateNodeInTree(rootNode, targetPath, updater, setRootNode)}
-            onArtifactChange={onArtifactChange}
-            level={0}
-            isLastChild={index === rootNode.children.length - 1}
-            t={t}
-          />
-        ))
-      )}
+      {/* Search bar */}
+      <div style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 'var(--space-1)',
+        padding: 'var(--space-1) var(--space-2)',
+        margin: '0 var(--space-2) var(--space-1)',
+        background: 'var(--fill-tertiary)',
+        borderRadius: 'var(--radius-sm)',
+        border: '1px solid transparent',
+        flexShrink: 0,
+      }}>
+        <Search size={13} style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder={t('editor.searchFiles') || '搜索文件...'}
+          style={{
+            flex: 1,
+            border: 'none',
+            outline: 'none',
+            background: 'transparent',
+            fontSize: 'var(--text-footnote)',
+            color: 'var(--text-primary)',
+            padding: '2px 0',
+            minWidth: 0,
+          }}
+        />
+        {searchQuery && (
+          <button
+            onClick={() => setSearchQuery('')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              border: 'none',
+              background: 'transparent',
+              cursor: 'pointer',
+              color: 'var(--text-tertiary)',
+              padding: 0,
+              flexShrink: 0,
+            }}
+          >
+            <X size={12} />
+          </button>
+        )}
+      </div>
+
+      {/* Tree content */}
+      <div
+        ref={containerRef}
+        style={{
+          flex: 1,
+          overflow: 'auto',
+          padding: 'var(--space-2) 0',
+          background: isOverRoot ? 'rgba(0, 122, 255, 0.05)' : 'transparent',
+        }}
+        onContextMenu={handleRootContextMenu}
+      >
+        {rootNode.loading ? (
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 'var(--space-4)',
+            color: 'var(--text-tertiary)',
+            gap: 'var(--space-2)',
+          }}>
+            <Loader2 size={16} className="animate-spin" />
+            <span>{t('common.loading')}</span>
+          </div>
+        ) : filteredRoot.children.length > 0 ? (
+          filteredRoot.children.map((child, index) => (
+            <TreeNodeView
+              key={child.path}
+              node={child}
+              taskId={taskId}
+              selectedFilePath={selectedFilePath}
+              onFileSelect={onFileSelect}
+              onUpdateNode={(targetPath, updater) => updateNodeInTree(rootNode, targetPath, updater, setRootNode)}
+              onArtifactChange={onArtifactChange}
+              level={0}
+              isLastChild={index === filteredRoot.children.length - 1}
+              t={t}
+            />
+          ))
+        ) : searchQuery ? (
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 'var(--space-4)',
+            color: 'var(--text-tertiary)',
+            fontSize: 'var(--text-footnote)',
+          }}>
+            {t('editor.noMatchingFiles') || '无匹配文件'}
+          </div>
+        ) : null}
+      </div>
 
       {/* Root context menu */}
       {showRootMenu && (

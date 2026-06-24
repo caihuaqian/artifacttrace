@@ -2,6 +2,21 @@
 
 use std::path::{Path, PathBuf};
 
+/// 获取 workspace 级别的 .at 目录路径
+pub fn get_workspace_at_dir(workspace_root: &Path) -> PathBuf {
+    workspace_root.join(".at")
+}
+
+/// 获取 workspace 级别的 run 目录路径 (用于 _builtin_ 进程)
+pub fn get_workspace_run_dir(workspace_root: &Path) -> PathBuf {
+    workspace_root.join(".at").join("run")
+}
+
+/// 获取 _builtin_ 进程的 run 目录路径
+pub fn get_builtin_run_dir(workspace_root: &Path) -> PathBuf {
+    workspace_root.join(".at").join("run").join("_builtin_")
+}
+
 /// 获取 task 下的 .at/run 目录路径
 fn get_task_at_run_dir(workspace_root: &PathBuf, task_id: &str) -> PathBuf {
     workspace_root.join("tasks").join(task_id).join(".at").join("run")

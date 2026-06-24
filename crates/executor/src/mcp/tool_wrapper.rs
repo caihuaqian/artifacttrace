@@ -7,7 +7,7 @@ use async_trait::async_trait;
 
 use super::client::McpClient;
 use super::protocol::McpTool;
-use crate::tool::{Tool, ToolError};
+use crate::tool::Tool;
 use crate::tool_context::ToolContext;
 
 /// Wrapper that implements Tool for an MCP tool.
@@ -55,7 +55,7 @@ impl Tool for McpToolWrapper {
         params: serde_json::Value,
         ctx: Arc<ToolContext>,
     ) {
-        let start = std::time::Instant::now();
+        let _start = std::time::Instant::now();
 
         // Call the MCP tool
         let result = match self.client.call_tool(&self.tool.name, params).await {

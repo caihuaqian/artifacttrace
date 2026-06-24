@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::fs;
 use chrono::Utc;
 use artifacttrace_core::{
-    SessionYaml, RegistryYaml, ExternalAgentConfig,
+    SessionYaml,
     SessionStatus, AgentStatus, ExternalAgentType,
 };
 use crate::error::ExecutorError;
@@ -134,7 +134,7 @@ impl ExternalAgentRegistry {
     }
 
     /// 更新 session.yaml（执行完成后）
-    pub fn update_session(&self, agent_id: &str, session_id: &str, run_id: &str) -> Result<(), ExecutorError> {
+    pub fn update_session(&self, agent_id: &str, _session_id: &str, run_id: &str) -> Result<(), ExecutorError> {
         let session_path = self.base_dir.join(format!("{}.yaml", agent_id));
 
         if !session_path.exists() {

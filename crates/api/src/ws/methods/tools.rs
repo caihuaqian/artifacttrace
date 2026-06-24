@@ -92,7 +92,7 @@ async fn handle_tools_cancel(msg: &ClientMessage, _event_tx: &mpsc::Sender<TaskM
             match tc_id {
                 Some(tc_id) => {
                     // 获取 info 用于发送事件和判断状态
-                    let info = reg.get_status_info(&tc_id);
+                    let _info = reg.get_status_info(&tc_id);
 
                     // 检查 is_async 状态，自动选择取消方式
                     let is_async = reg.is_async(&tc_id);
@@ -158,11 +158,16 @@ async fn handle_tools_status(msg: &ClientMessage) -> ServerMessage {
 }
 
 /// tools.list_running - 列出运行中的工具
+/// 支持可选筛选参数：task_id, persistent_only
 async fn handle_tools_list_running(msg: &ClientMessage) -> ServerMessage {
     let registry = get_tool_context_registry();
     match registry {
         Some(reg) => {
-            let running = reg.list_running_status();
+            // 解析可选筛选参数
+            let task_id = msg.payload.get("task_id").and_then(|v| v.as_str());
+            let persistent_only = msg.payload.get("persistent_only").and_then(|v| v.as_bool()).unwrap_or(false);
+
+            let running = reg.list_running_filtered(task_id, persistent_only);
             ServerMessage::success(&msg.msg_type, msg.id.clone(), serde_json::json!({
                 "tools": running,
                 "total": running.len()

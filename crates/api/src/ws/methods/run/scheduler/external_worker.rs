@@ -23,13 +23,12 @@ use std::sync::Arc;
 use artifacttrace_core::{TraceEvent, RunStatus};
 use artifacttrace_executor::{
     get_external_agent_queue,
-    OutputCallback, TraceEventCallback, external_agent_loop, RunnerResult,
+    OutputCallback, TraceEventCallback, external_agent_loop,
     QueuedRequest,
 };
 use artifacttrace_trace::{FileTracer, Tracer};
 
 use crate::run_registry::get_run_registry;
-use crate::config::get_workspace_root;
 use crate::history::get_history_manager;
 
 use super::super::utils;

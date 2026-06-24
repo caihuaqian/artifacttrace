@@ -2,8 +2,6 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::RwLock;
 use super::RunnerContext;
 use crate::tool_context::ToolContext;
 
@@ -26,7 +24,7 @@ impl StepContext {
             .unwrap_or(false)
     }
 
-    pub fn emit_output(&self, tool_name: &str, stream: &str, data: &str) {
+    pub fn emit_output(&self, _tool_name: &str, stream: &str, data: &str) {
         if self.is_cancelled() { return; }
         if let Some(tc) = &self.tool_context {
             tc.emit_output(stream, data);

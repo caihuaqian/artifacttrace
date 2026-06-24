@@ -5,12 +5,11 @@
 //! - scheduler worker 后台执行
 //! - 完成后创建 return_run
 
-use artifacttrace_core::{TraceEvent, SessionYaml};
+use artifacttrace_core::TraceEvent;
 use artifacttrace_executor::{ExternalAgentRegistry, get_external_agent_queue};
 use crate::config::get_workspace_root;
 use crate::run_registry::get_run_registry;
 use crate::ws::message::*;
-use crate::ws::methods::run::utils::generate_run_id;
 
 use super::super::utils;
 use super::utils::validate_request;

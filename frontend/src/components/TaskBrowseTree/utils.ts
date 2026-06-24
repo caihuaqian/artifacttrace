@@ -1,5 +1,7 @@
 //! Task browse tree utilities
 
+import type { TreeNode } from './types';
+
 /// Check if file extension is editable (not binary)
 /// Note: image/document types are not "editable" but are "viewable"
 export function isEditableFile(ext?: string): boolean {
@@ -17,7 +19,7 @@ export function isEditableFile(ext?: string): boolean {
 }
 
 /// Check if file extension is viewable (editable or previewable)
-/// Previewable: image, pdf, spreadsheet (xls/xlsx)
+/// Previewable: image, pdf, docx, pptx, spreadsheet (xls/xlsx)
 export function isViewableFile(ext?: string): boolean {
   if (!ext) return true; // No extension, treat as text
   const extLower = ext.toLowerCase();
@@ -26,9 +28,13 @@ export function isViewableFile(ext?: string): boolean {
   const imageExts = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'ico', 'bmp']);
   if (imageExts.has(extLower)) return true;
 
-  // Document types (viewable in DocumentPreviewTab)
-  const documentExts = new Set(['pdf']);
+  // Document types (viewable in DocumentPreviewTab / DocxPreviewTab)
+  const documentExts = new Set(['pdf', 'docx']);
   if (documentExts.has(extLower)) return true;
+
+  // Presentation types (viewable in PptxPreviewTab)
+  const presentationExts = new Set(['pptx']);
+  if (presentationExts.has(extLower)) return true;
 
   // Spreadsheet types (viewable in SpreadsheetPreviewTab)
   const spreadsheetExts = new Set(['xls', 'xlsx', 'csv']);
@@ -44,6 +50,51 @@ export function formatSize(size?: number): string {
   if (size < 1024) return `${size} B`;
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/// Filter tree: only keep files whose name matches query (case-insensitive)
+/// and their ancestor folders. Folders with matching descendants are kept
+/// and forced to expanded=true. Unloaded folders (loaded=false) are treated
+/// as having no matching children.
+export function filterTree(node: TreeNode, query: string): TreeNode {
+  if (!query) return node;
+
+  const q = query.toLowerCase();
+
+  function filterRecursive(n: TreeNode): TreeNode | null {
+    if (n.type === 'file') {
+      return n.name.toLowerCase().includes(q) ? n : null;
+    }
+
+    // Folder: recursively filter children
+    const matchedChildren: TreeNode[] = [];
+    for (const child of n.children) {
+      const result = filterRecursive(child);
+      if (result) {
+        matchedChildren.push(result);
+      }
+    }
+
+    // Also check folder name itself
+    const nameMatches = n.name.toLowerCase().includes(q);
+
+    // Unloaded folder with no name match has no visible children
+    if (!n.loaded && !nameMatches) return null;
+
+    // Keep folder if it has matched children or its name matches
+    if (matchedChildren.length > 0 || nameMatches) {
+      return {
+        ...n,
+        children: matchedChildren,
+        expanded: true, // Force expand to show matches
+      };
+    }
+
+    return null;
+  }
+
+  const result = filterRecursive(node);
+  return result ?? { ...node, children: [] };
 }
 
 /// Sort tree children: folders first, then files, alphabetically

@@ -784,10 +784,11 @@ start_ts = int(os.environ.get("_START_TS", "0"))
 end_ts = int(os.environ.get("_END_TS", "0"))
 duration = end_ts - start_ts
 
-# 构建 outputs 数组
-outputs = [{"data_type": "text", "data_id": model_call_id, "ref_type": "context_pass", "size": len(reply_content), "content": reply_content}]
+# 构建 outputs 数组。data_type 必须匹配 Rust DataType 枚举。
+trace_reply_content = reply_content
 if references_content:
-    outputs.append({"data_type": "references", "data_id": model_call_id + "_references", "ref_type": "context_pass", "size": len(references_content), "content": references_content})
+    trace_reply_content = f"{reply_content}\n\n---\n\n## 参考来源\n\n{references_content}"
+outputs = [{"data_type": "text", "data_id": model_call_id, "ref_type": "context_pass", "size": len(trace_reply_content), "content": trace_reply_content}]
 
 completed_event = {
     "event_id": str(uuid.uuid4()),
@@ -1001,7 +1002,7 @@ started_event = {
     "agent_id": agent_id,
     "model_call_id": model_call_id,
     "tail": {
-        "inputs": [{"data_type": "context_update", "data_id": run_id, "ref_type": "prompt_injection", "size": len(prompt), "content": prompt}],
+        "inputs": [{"data_type": "context", "data_id": run_id, "ref_type": "prompt_injection", "size": len(prompt), "content": prompt}],
         "algorithm": {"algo_type": "external_call", "algo_id": "qwen_chat"},
         "configuration": {"session_id": session_id, "update_type": "update_context"}
     }

@@ -103,7 +103,7 @@ write_model_call_started(
 write_model_call_completed(
     model_call_id: str,
     reply_content: str,
-    thinking_content: str = None,
+    thinking_content: str = None,  # 当前不写入 outputs，Rust DataType 尚未定义 thinking_chain
     start_timestamp: int = None,
     algo_type: str = "external_call",
     algo_id: str = "unknown",
@@ -170,7 +170,6 @@ from write_trace_events import write_model_call_completed
 write_model_call_completed(
     model_call_id=os.environ.get("MODEL_CALL_ID"),
     reply_content=os.environ.get("REPLY"),
-    thinking_content=os.environ.get("THINKING"),
     start_timestamp=int(os.environ.get("START_TS")),
     algo_id="kimi_chat",
     session_id=os.environ.get("SESSION_ID")
@@ -179,6 +178,10 @@ PYEOF
 ```
 
 ### TraceEvent 格式
+
+Trace 事件必须能反序列化为 Rust `crates/core/src/trace_event::TraceEvent`。顶层 `event_id`、`event_type`、`timestamp`、`run_id` 是必需字段；外部 agent 的 model_call 事件还必须包含 `agent_id` 和 `model_call_id`。
+
+DPML 中 `DpmlDataRef` 的 `data_type` 必须使用 Rust `DataType` 枚举值，例如 `user_input`、`text`、`file`、`context`、`artifact`。当前不能使用 `thinking_chain`、`references` 这类未定义值，否则 `TraceWatcher` 会反序列化失败。
 
 **model_call_started：**
 ```json
@@ -209,8 +212,13 @@ PYEOF
   "tail": {...},
   "head": {
     "outputs": [
-      {"data_type": "thinking_chain", "data_id": "call_xxx_thinking", ...},
-      {"data_type": "text", "data_id": "call_xxx", ...}
+      {
+        "data_type": "text",
+        "data_id": "call_xxx",
+        "ref_type": "context_pass",
+        "size": 100,
+        "content": "回复内容"
+      }
     ],
     "status": "success",
     "duration_ms": 1000
@@ -248,13 +256,18 @@ PYEOF
 ```python
 # 写入 return.json
 write_return_json(
-    status: str,  # "completed", "failed", "running", "blocked", "takeover_ready", "timeout"
-    summary: str = None,
-    full_message_path: str = None,
-    file_updates_path: str = None,
-    artifacts_dir: str = None,
-    next_action_hint: str = None,
+    status: str,  # "completed", "failed", "takeover_ready"
+    message: str = None,
+    duration_ms: int = 0,
     session_id: str = None,
+    model_call_id: str = None,
+    reply_content: str = None,
+    takeover_type: str = None,
+    takeover_command: str = None,
+    takeover_url: str = None,
+    session_status: str = None,
+    last_run_id: str = None,
+    can_takeover: bool = None,
     error: str = None
 ) -> dict
 
@@ -265,6 +278,8 @@ write_custom_env_vars(
 ) -> str
 ```
 
+`status` 只允许 `completed`、`failed`、`takeover_ready` 三种取值。超时、阻塞等情况统一使用 `failed`，并在 `message` / `error` 中说明原因。
+
 ### 使用示例
 
 **方式一：直接执行**
@@ -272,11 +287,13 @@ write_custom_env_vars(
 ```bash
 # 写入完成状态
 python3 write_return_json.py --completed \
-    --summary "已完成任务" \
-    --full-message "output/full_message.md"
+    --message "消息已发送" \
+    --duration-ms 5000 \
+    --model-call-id "model_ext_001"
 
 # 写入失败状态
 python3 write_return_json.py --failed \
+    --message "执行失败" \
     --error "timeout"
 ```
 
@@ -305,7 +322,9 @@ from write_return_json import write_return_json
 
 write_return_json(
     status="completed",
-    summary="已完成 T-03",
+    message="已完成 T-03",
+    duration_ms=1200,
+    model_call_id=os.environ.get("MODEL_CALL_ID"),
     session_id=os.environ.get("SESSION_ID")
 )
 PYEOF
@@ -316,16 +335,16 @@ PYEOF
 ```json
 {
   "runId": "run_xxx",
-  "agentId": "opl",
-  "status": "completed",
   "sessionId": "xxx",
-  "summary": "已完成任务分析",
-  "fullMessagePath": "output/full_message.md",
-  "fileUpdatesPath": "output/file_updates.json",
-  "artifactsDir": "output/artifacts",
-  "nextActionHint": "请 review 文件变更"
+  "status": "completed",
+  "message": "消息已发送",
+  "duration_ms": 5000,
+  "modelCallId": "model_ext_001",
+  "replyContent": "外部智能体回复内容"
 }
 ```
+
+`modelCallId` 主要用于 `send` / `update-context`。`replyContent` 是可选冗余字段；最终回复必须以 `trace.jsonl` 的 `head.outputs` 为准，不能以 `return.json.replyContent` 作为权威来源。
 
 ### custom_env_vars.sh 格式
 

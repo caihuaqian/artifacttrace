@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "services": [
+    {
+      "name": "mcp_playwright",
+      "type": "mcp_stdio",
+      "command": "npx",
+      "args": ["@playwright/mcp@latest", "--cdp-endpoint", "http://127.0.0.1:9222"],
+      "env": {},
+      "autoStart": false,
+      "description": "Playwright MCP server for browser automation"
+    },
+    {
+      "name": "chrome_browser",
+      "type": "chrome",
+      "port": 9222,
+      "autoStart": false,
+      "description": "Chrome DevTools Protocol"
+    },
+    {
+      "name": "example_script",
+      "type": "script",
+      "path": "scripts/example.sh",
+      "workdir": ".",
+      "args": [],
+      "autoStart": false,
+      "description": "Example script service (workdir specifies where to run)"
+    }
+  ]
+}

@@ -32,7 +32,6 @@ use crate::history::{
     load_history_messages, load_agent_history_messages,
 };
 use crate::ws::message::RunsStartParams;
-use crate::agent_registry::get_all_agents;
 
 use super::utils;
 use super::prompt_injection::{inject_task_context, inject_working_set, inject_task_context_from_plan, inject_working_set_from_plan};
@@ -252,7 +251,7 @@ pub async fn build_prompt_layers(
             let req = request.unwrap();
 
             if let Some(ref ctx) = req.context {
-                let focused_file = ctx.infer_focused_file();
+                let _focused_file = ctx.infer_focused_file();
                 let tab_attention_summary: Option<TabAttentionSummary> = ctx.tab_attention.as_ref().map(|ta| {
                     let mut tabs_sorted: Vec<_> = ta.tabs.iter().collect();
                     tabs_sorted.sort_by(|a, b| b.last_activated_at.cmp(&a.last_activated_at));

@@ -59,7 +59,7 @@ def write_model_call_started(
         model_call_id: 模型调用 ID
         prompt: 发送给模型的提示词
         algo_type: 算法类型（默认 external_call）
-        algo_id: 算法 ID（如 kimi_chat, opl_chat, claude_local）
+        algo_id: 算法 ID（如 kimi_chat, opl_chat, claude_code_local）
         session_id: 外部 session ID
         has_thinking: 是否包含思维链
         run_id: Run ID（默认从环境变量读取）
@@ -155,20 +155,11 @@ def write_model_call_completed(
     if start_timestamp:
         duration_ms = timestamp - start_timestamp
 
-    # 构建 outputs 数组
+    # 构建 outputs 数组。data_type 必须匹配 Rust DataType 枚举。
     outputs = []
 
-    # 如果有思维链，添加思维链输出
-    if thinking_content:
-        outputs.append(
-            {
-                "data_type": "thinking_chain",
-                "data_id": model_call_id + "_thinking",
-                "ref_type": "context_pass",
-                "size": len(thinking_content),
-                "content": thinking_content,
-            }
-        )
+    # Rust core/src/trace_event/types.rs 的 DataType 当前不包含 thinking_chain。
+    # thinking_content 暂不写入 trace outputs，避免 TraceWatcher 反序列化失败。
 
     # 添加回复内容输出
     outputs.append(

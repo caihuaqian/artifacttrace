@@ -6,13 +6,16 @@
 pub mod agent_registry;
 pub mod callagent_handler;
 pub mod chrome;
+pub mod clipboard;
 pub mod config;
+pub mod daemon;
 pub mod error;
 pub mod file_watcher;
 pub mod history;
 pub mod http;
 pub mod mcp;
 pub mod memory_gateway;
+pub mod persistent_services;
 pub mod routes;
 pub mod run_registry;
 pub mod ws;

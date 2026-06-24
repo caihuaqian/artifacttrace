@@ -22,6 +22,7 @@ export interface TaskStateResult {
   reloadTabRef: React.MutableRefObject<((fileId: string, content: string) => void) | null>;
   focusedFilePath: string | null;
   loadAgents: () => Promise<void>;
+  updateAgent: (agent: Agent) => void;
   handleBack: () => void;
 }
 
@@ -168,6 +169,11 @@ export function useTaskState(taskIdParam: string | undefined): TaskStateResult {
     }
   }
 
+  // 就地更新单个 agent（例如切换默认模型后），避免整列表刷新导致 UI 延迟
+  function updateAgent(updatedAgent: Agent) {
+    setAgents(prev => prev.map(a => (a.id === updatedAgent.id ? updatedAgent : a)));
+  }
+
   function handleBack() {
     navigate('/tasks');
   }
@@ -184,6 +190,7 @@ export function useTaskState(taskIdParam: string | undefined): TaskStateResult {
     reloadTabRef,
     focusedFilePath,
     loadAgents,
+    updateAgent,
     handleBack,
   };
 }

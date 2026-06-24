@@ -5,9 +5,9 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 
-use crate::tool::{Tool, ToolError, require_str, optional_str, soft_error_param};
+use crate::tool::{Tool, require_str, optional_str, soft_error_param};
 use crate::tool_context::ToolContext;
-use artifacttrace_workspace::{FuzzyMatchResult, fuzzy_match_path};
+use artifacttrace_workspace::fuzzy_match_path;
 
 /// Maximum file size to read (1MB)
 const MAX_READ_SIZE: u64 = 1024 * 1024;
@@ -206,7 +206,7 @@ impl Tool for ReadFileTool {
             (String::new(), false)
         };
 
-        let duration = start.elapsed();
+        let _duration = start.elapsed();
         let shown_lines = result.lines().count();
 
         // 构建结果

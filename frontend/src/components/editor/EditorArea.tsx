@@ -4,6 +4,8 @@
 //! - EditorCore: regular file editing
 //! - ImagePreviewTab: image preview (png, jpg, jpeg, gif, svg, webp, bmp, ico)
 //! - DocumentPreviewTab: document preview (pdf)
+//! - DocxPreviewTab: Word document preview (docx)
+//! - PptxPreviewTab: PowerPoint preview (pptx)
 //! - SpreadsheetPreviewTab: spreadsheet preview (xls, xlsx, csv)
 //! - VersionHistoryTab: version history viewing
 //! - DiffEditorTab: diff viewing between two versions
@@ -15,6 +17,8 @@ import { useEditorStore } from '../../store/editorStore';
 import EditorCore from './EditorCore';
 import ImagePreviewTab from './ImagePreviewTab';
 import DocumentPreviewTab from './DocumentPreviewTab';
+import DocxPreviewTab from './DocxPreviewTab';
+import PptxPreviewTab from './PptxPreviewTab';
 import SpreadsheetPreviewTab from './SpreadsheetPreviewTab';
 import VersionHistoryTab from './VersionHistoryTab';
 import DiffEditorTab from './DiffEditorTab';
@@ -92,8 +96,21 @@ export default function EditorArea({ onSave, onLoad, onSelectionChange, taskId }
     );
   }
 
-  //! Document preview (PDF)
+  //! Document preview (PDF / DOCX)
   if (activeTab.fileType === 'document' && taskId) {
+    // Check if it's a DOCX file
+    const ext = activeTab.fileName.split('.').pop()?.toLowerCase();
+    if (ext === 'docx') {
+      return (
+        <DocxPreviewTab
+          fileId={activeTab.fileId}
+          filePath={activeTab.filePath}
+          fileName={activeTab.fileName}
+          taskId={taskId}
+        />
+      );
+    }
+    // PDF and other documents
     return (
       <DocumentPreviewTab
         fileId={activeTab.fileId}
@@ -108,6 +125,18 @@ export default function EditorArea({ onSave, onLoad, onSelectionChange, taskId }
   if (activeTab.fileType === 'spreadsheet' && taskId) {
     return (
       <SpreadsheetPreviewTab
+        fileId={activeTab.fileId}
+        filePath={activeTab.filePath}
+        fileName={activeTab.fileName}
+        taskId={taskId}
+      />
+    );
+  }
+
+  //! Presentation preview (pptx)
+  if (activeTab.fileType === 'presentation' && taskId) {
+    return (
+      <PptxPreviewTab
         fileId={activeTab.fileId}
         filePath={activeTab.filePath}
         fileName={activeTab.fileName}

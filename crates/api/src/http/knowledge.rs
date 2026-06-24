@@ -2,10 +2,9 @@
 //!
 //! 提供 /api/knowledge/* 接口用于同步 artifacts 到 OPL 知识库
 
-use actix_web::{get, post, web, HttpResponse};
+use actix_web::{web, HttpResponse};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use crate::http::knowledge_client::OplKnowledgeClient;
 use artifacttrace_indexer::{ArtifactStore, ArtifactRecord, ArtifactSyncStatus};
@@ -550,7 +549,7 @@ fn get_last_synced_knowledge(store: &ArtifactStore) -> (Option<String>, Option<S
 async fn get_or_create_knowledge(
     client: &OplKnowledgeClient,
     workspace_root: &PathBuf,
-    store: &Arc<Mutex<ArtifactStore>>,
+    _store: &Arc<Mutex<ArtifactStore>>,
 ) -> Result<String, String> {
     // 1. 检查前端是否有选择的 knowledge_id
     let auth_file = workspace_root.join(".at").join("opl.chat.auth.json");

@@ -10,7 +10,6 @@ use std::time::Duration;
 use artifacttrace_core::{TraceEvent, TraceEventType, DpmlHead};
 
 use super::types::TraceEventCallback;
-use super::RunDir;
 
 /// Spawn a trace watcher that monitors trace.jsonl increments and pushes events
 ///
@@ -208,7 +207,7 @@ fn write_cancelled_events(
         }
     }
 
-    let timestamp = chrono::Utc::now().timestamp_millis() as u64;
+    let _timestamp = chrono::Utc::now().timestamp_millis() as u64;
 
     for model_call_id in incomplete_model_calls {
         let failed_event = TraceEvent::new(TraceEventType::ModelCallFailed, run_id, agent_id)

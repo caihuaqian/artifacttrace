@@ -69,7 +69,7 @@ export default function AgentsSettings() {
   }
 
   return (
-    <div style={{ display: 'flex', height: '100%', gap: '16px', padding: '16px' }}>
+    <div style={{ display: 'flex', height: '100%', gap: '16px', padding: '16px', overflow: 'auto' }}>
       {/* Agent List */}
       <Card
         title={t('settings.agentList')}

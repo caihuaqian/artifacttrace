@@ -1,7 +1,7 @@
 //! History WebSocket 消息处理函数
 
 use crate::ws::message::*;
-use crate::history::{get_history_manager, CompactResult};
+use crate::history::get_history_manager;
 use crate::run_registry::get_run_registry;
 use tokio::sync::mpsc;
 use crate::run_registry::TaskMessage;
@@ -65,7 +65,7 @@ async fn handle_history_compact(
                     let compact_id_clone = compact_id.clone();
                     let registry_clone = registry.clone();
                     let history_manager = get_history_manager();
-                    let workspace_root = registry.workspace_root.clone();
+                    let _workspace_root = registry.workspace_root.clone();
 
                     tokio::spawn(async move {
                         // Step 1: 加载历史 (20%)

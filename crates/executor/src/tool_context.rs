@@ -43,6 +43,20 @@ pub enum ToolContextEventType {
     Cancelled,
 }
 
+/// Process source type - distinguishes where the process came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProcessSourceType {
+    /// Agent shell command execution
+    Shell,
+    /// MCP stdio server process
+    McpStdio,
+    /// Chrome browser debugging process
+    Chrome,
+    /// Other daemon process (e.g., Memory Gateway)
+    Daemon,
+}
+
 /// Tool execution context.
 pub struct ToolContext {
     // === 执行状态 (Mutex for &self mutability) ===
@@ -91,6 +105,15 @@ pub struct ToolContext {
     // === 事件 ===
 
     pub event_callback: Option<Arc<ToolContextEventCallback>>,
+
+    // === 进程分类 ===
+
+    /// 是否为常驻服务（persistent service）
+    pub persistent: bool,
+    /// 常驻服务名称（可选）
+    pub persistent_name: Option<String>,
+    /// 进程来源类型
+    pub source_type: ProcessSourceType,
 }
 
 impl Clone for ToolContext {
@@ -127,6 +150,9 @@ impl Clone for ToolContext {
             mode: self.mode.clone(),
             injection_plan: self.injection_plan.clone(),
             event_callback: self.event_callback.clone(),
+            persistent: self.persistent,
+            persistent_name: self.persistent_name.clone(),
+            source_type: self.source_type,
         }
     }
 }
@@ -435,22 +461,31 @@ impl ToolContext {
 
     /// Internal cancel implementation.
     fn cancel_internal(&self, emit_event: bool) {
+        tracing::info!("cancel_internal called for tool_context_id={}, emit_event={}", self.id, emit_event);
         {
             let mut status = lock_unwrap!(self.status);
             if *status != ToolCallStatus::Running {
+                tracing::info!("Tool context {} already not running (status={:?})", self.id, *status);
                 return;
             }
             *status = ToolCallStatus::Cancelled;
+            tracing::info!("Tool context {} status set to Cancelled", self.id);
         }
 
         self.cancel_flag.store(true, Ordering::SeqCst);
+        tracing::info!("Tool context {} cancel_flag set to true", self.id);
 
         // Call cancel_callback with pid (kill process)
         if let Some(callback) = &self.cancel_callback {
             let pid = lock_unwrap!(self.pid);
             if let Some(p) = *pid {
+                tracing::info!("Tool context {} calling cancel_callback with pid={}", self.id, p);
                 callback(p);
+            } else {
+                tracing::info!("Tool context {} has cancel_callback but no pid", self.id);
             }
+        } else {
+            tracing::info!("Tool context {} has no cancel_callback", self.id);
         }
 
         // Only emit event for background tools
@@ -519,6 +554,109 @@ impl ToolContext {
             Some(relative_path)
         } else {
             None
+        }
+    }
+
+    /// Create a ToolContext for MCP stdio server (no PTY, just tracking).
+    /// This is a "lightweight" context that doesn't manage stdin/stdout.
+    /// The StdioTransport handles JSON-RPC communication directly.
+    pub fn new_for_mcp_stdio(
+        server_name: &str,
+        pid: Option<u32>,
+        command: &str,
+        args: Vec<String>,
+        workspace_root: Option<PathBuf>,
+    ) -> Self {
+        use std::time::SystemTime;
+
+        Self {
+            id: format!("mcp_stdio_{}", uuid::Uuid::new_v4()),
+            tool_call_id: format!("mcp_{}", server_name),
+            tool_name: format!("mcp_server_{}", server_name),
+            status: Mutex::new(ToolCallStatus::Running),
+            start_time: Instant::now(),
+            start_timestamp_ms: SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64,
+            cancel_flag: Arc::new(AtomicBool::new(false)),
+            switch_to_background_flag: Arc::new(AtomicBool::new(false)),
+            cancel_callback: None, // MCP shutdown is handled by StdioTransport
+            pid: Mutex::new(pid),
+            output_head: Mutex::new(String::new()),
+            output_tail: Mutex::new(VecDeque::new()),
+            total_output_bytes: Mutex::new(0),
+            error: Mutex::new(None),
+            result: Mutex::new(None),
+            command: Some(command.to_string()),
+            arguments: Some(serde_json::json!(args)),
+            permit: None,
+            run_id: "_builtin_".to_string(),
+            agent_id: "_system_".to_string(),
+            task_id: None,
+            workspace_root: workspace_root.unwrap_or_default(),
+            task_dir: None,
+            depth: 0,
+            max_agent_depth: 0,
+            root_run_id: None,
+            history_mode: None,
+            ui_context: None,
+            mode: None,
+            injection_plan: None,
+            event_callback: None, // MCP doesn't need event callback
+            persistent: true,
+            persistent_name: Some(server_name.to_string()),  // 直接用 server_name，与 persistent_services.json 一致
+            source_type: ProcessSourceType::McpStdio,
+        }
+    }
+
+    /// Create a ToolContext for Chrome browser (CDP debugging).
+    /// Chrome is managed via Chrome DevTools Protocol, not PTY.
+    pub fn new_for_chrome(
+        port: u16,
+        pid: Option<u32>,
+        workspace_root: Option<PathBuf>,
+    ) -> Self {
+        use std::time::SystemTime;
+
+        Self {
+            id: format!("chrome_{}", uuid::Uuid::new_v4()),
+            tool_call_id: format!("chrome_debug_{}", port),
+            tool_name: format!("Chrome (port {})", port),
+            status: Mutex::new(ToolCallStatus::Running),
+            start_time: Instant::now(),
+            start_timestamp_ms: SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64,
+            cancel_flag: Arc::new(AtomicBool::new(false)),
+            switch_to_background_flag: Arc::new(AtomicBool::new(false)),
+            cancel_callback: None,
+            pid: Mutex::new(pid),
+            output_head: Mutex::new(String::new()),
+            output_tail: Mutex::new(VecDeque::new()),
+            total_output_bytes: Mutex::new(0),
+            error: Mutex::new(None),
+            result: Mutex::new(None),
+            command: Some(format!("chrome --remote-debugging-port={}", port)),
+            arguments: Some(serde_json::json!({"port": port})),
+            permit: None,
+            run_id: "_builtin_".to_string(),
+            agent_id: "_system_".to_string(),
+            task_id: None,
+            workspace_root: workspace_root.unwrap_or_default(),
+            task_dir: None,
+            depth: 0,
+            max_agent_depth: 0,
+            root_run_id: None,
+            history_mode: None,
+            ui_context: None,
+            mode: None,
+            injection_plan: None,
+            event_callback: None,
+            persistent: true,
+            persistent_name: Some("chrome_browser".to_string()),
+            source_type: ProcessSourceType::Chrome,
         }
     }
 

@@ -3,19 +3,17 @@
 use std::path::PathBuf;
 
 use artifacttrace_executor::{
-    PromptBuilder, TeamContextData, BuiltinAgentInfo, ExternalAgentInfo,
+    TeamContextData, BuiltinAgentInfo, ExternalAgentInfo,
     ExternalAgentRegistry,
 };
 use artifacttrace_llm::ChatMessage;
 use artifacttrace_core::InjectionPlan;
 
-use crate::history::{
-    get_history_manager, estimate_text_tokens, estimate_messages_tokens,
-};
+use crate::history::get_history_manager;
 use crate::ws::message::RunsStartParams;
 use crate::agent_registry::{get_all_agents, AgentCache};
 
-use super::prompt_build::{PromptBuildConfig, PromptBuildResult, PromptTokenStats};
+use super::prompt_build::{PromptBuildResult, PromptTokenStats};
 
 // ============================================================================
 // Convenience Functions for Each Interface

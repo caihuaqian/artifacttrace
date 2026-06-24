@@ -842,36 +842,23 @@ start_ts = int(os.environ.get("_START_TS", "0"))
 end_ts = int(os.environ.get("_END_TS", "0"))
 duration = end_ts - start_ts
 
-# 构建 outputs 数组
+# 构建 outputs 数组。data_type 必须匹配 Rust DataType 枚举。
 outputs = []
-if thinking_content:
-    outputs.append({
-        "data_type": "thinking_chain",
-        "data_id": model_call_id + "_thinking",
-        "ref_type": "context_pass",
-        "size": len(thinking_content),
-        "content": thinking_content
-    })
+trace_reply_content = reply_content
+if references_content:
+    trace_reply_content = f"{reply_content}\n\n---\n\n## 参考来源\n\n{references_content}"
 outputs.append({
     "data_type": "text",
     "data_id": model_call_id,
     "ref_type": "context_pass",
-    "size": len(reply_content),
-    "content": reply_content
+    "size": len(trace_reply_content),
+    "content": trace_reply_content
 })
-if references_content:
-    outputs.append({
-        "data_type": "references",
-        "data_id": model_call_id + "_references",
-        "ref_type": "context_pass",
-        "size": len(references_content),
-        "content": references_content
-    })
 
 # 状态判断
 status = "success"
 if special_status == "context_full":
-    status = "context_full"
+    status = "failed"
 
 # model_call_completed
 completed_event = {
@@ -892,6 +879,8 @@ completed_event = {
         "duration_ms": duration
     }
 }
+if special_status == "context_full":
+    completed_event["head"]["error"] = "context_full"
 
 with open(trace_file, "a") as f:
     f.write(json.dumps(completed_event, ensure_ascii=False) + "\n")
@@ -900,7 +889,7 @@ with open(trace_file, "a") as f:
 return_status = "completed"
 return_message = "消息已发送"
 if special_status == "context_full":
-    return_status = "context_full"
+    return_status = "failed"
     return_message = "会话上下文已满，请创建新会话"
 
 return_data = {
@@ -1117,16 +1106,8 @@ duration = end_ts - start_ts
 event_id = str(uuid.uuid4())
 event_id_end = str(uuid.uuid4())
 
-# 构建 outputs 数组
+# 构建 outputs 数组。data_type 必须匹配 Rust DataType 枚举。
 outputs = []
-if thinking_content:
-    outputs.append({
-        "data_type": "thinking_chain",
-        "data_id": model_call_id + "_thinking",
-        "ref_type": "context_pass",
-        "size": len(thinking_content),
-        "content": thinking_content
-    })
 outputs.append({
     "data_type": "text",
     "data_id": model_call_id,
@@ -1144,7 +1125,7 @@ started_event = {
     "agent_id": agent_id,
     "model_call_id": model_call_id,
     "tail": {
-        "inputs": [{"data_type": "context_update", "data_id": run_id, "ref_type": "prompt_injection", "size": len(prompt), "content": prompt}],
+        "inputs": [{"data_type": "context", "data_id": run_id, "ref_type": "prompt_injection", "size": len(prompt), "content": prompt}],
         "algorithm": {"algo_type": "external_call", "algo_id": "kimi_chat"},
         "configuration": {"session_id": session_id, "has_thinking": bool(thinking_content), "update_type": "update_context"}
     }

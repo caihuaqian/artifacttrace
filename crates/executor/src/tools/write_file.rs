@@ -7,7 +7,7 @@ use async_trait::async_trait;
 
 use crate::tool::{Tool, require_str, optional_str, soft_error_param};
 use crate::tool_context::ToolContext;
-use artifacttrace_workspace::{find_available_path, FuzzyMatchResult, fuzzy_match_path};
+use artifacttrace_workspace::{find_available_path, fuzzy_match_path};
 
 /// Maximum content size to write (5MB)
 const MAX_WRITE_SIZE: usize = 5 * 1024 * 1024;
@@ -199,7 +199,7 @@ impl Tool for WriteFileTool {
             content.len()
         };
 
-        let duration = start.elapsed();
+        let _duration = start.elapsed();
 
         let mut result = serde_json::json!({
             "path": final_path_str,

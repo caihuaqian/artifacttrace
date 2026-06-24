@@ -8,6 +8,150 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::process::Command;
 use std::path::PathBuf;
+use artifacttrace_executor::tool_context_registry::get_tool_context_registry;
+use artifacttrace_executor::tool_context::ToolContext;
+
+// ==================== Chrome 进程启动（供 persistent_services.rs 调用） ====================
+
+/// 启动 Chrome 进程（供 persistent_services.rs 调用）
+///
+/// 参数:
+/// - port: 调试端口
+/// - workspace_root: 工作目录
+/// - chrome_path_override: 可选的 Chrome 路径（来自配置），如未提供则自动检测
+///
+/// 返回 (tool_context_id, pid)
+pub fn start_chrome_process(
+    port: u16,
+    workspace_root: &PathBuf,
+    chrome_path_override: Option<&str>,
+) -> Result<(String, Option<u32>), String> {
+    // 获取 Chrome 路径：优先使用配置中的路径，否则自动检测
+    let chrome_path = if let Some(path) = chrome_path_override {
+        tracing::info!("Using configured Chrome path: {}", path);
+        path.to_string()
+    } else {
+        let (detected_path, _) = detect_chrome_path();
+        detected_path.ok_or_else(|| "未找到 Chrome 可执行路径".to_string())?
+    };
+
+    // 创建用户数据目录
+    let user_data_dir = workspace_root.join("browser").join("chrome-user-data");
+    std::fs::create_dir_all(&user_data_dir)
+        .map_err(|e| format!("无法创建用户数据目录: {}", e))?;
+
+    // 创建日志目录
+    let browser_dir = workspace_root.join("browser");
+    let log_path = browser_dir.join("chrome.log");
+
+    // 构建启动参数
+    let args = vec![
+        format!("--remote-debugging-port={}", port),
+        format!("--user-data-dir={}", user_data_dir.display()),
+        "--no-first-run".to_string(),
+        "--no-default-browser-check".to_string(),
+        "--metrics-recording-only".to_string(),
+        "--remote-allow-origins=*".to_string(),
+    ];
+
+    #[cfg(unix)]
+    {
+        // 构建完整命令行
+        let quoted_chrome_path = if chrome_path.contains(' ') {
+            format!("\"{}\"", chrome_path)
+        } else {
+            chrome_path.clone()
+        };
+
+        let chrome_args = args.iter()
+            .map(|a| {
+                if a.contains(' ') {
+                    format!("\"{}\"", a)
+                } else {
+                    a.clone()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+
+        #[cfg(target_os = "linux")]
+        let shell_cmd = format!(
+            "setsid {} {} > \"{}\" 2>&1",
+            quoted_chrome_path, chrome_args, log_path.display()
+        );
+
+        #[cfg(target_os = "macos")]
+        // 使用双 fork 模式：外层括号创建子 shell，内部 & 再 fork
+        // 这样 Chrome 会成为孤儿进程，完全脱离原进程组
+        let shell_cmd = format!(
+            "( nohup {} {} > \"{}\" 2>&1 & )",
+            quoted_chrome_path, chrome_args, log_path.display()
+        );
+
+        tracing::info!("Launching Chrome detached: sh -c '{}'", shell_cmd);
+
+        let mut shell = Command::new("sh");
+        shell.arg("-c").arg(&shell_cmd);
+
+        match shell.spawn() {
+            Ok(shell_child) => {
+                let shell_pid = shell_child.id();
+                drop(shell_child); // 不等待 shell 退出
+
+                // 注意：这里不等待 Chrome 启动，由调用方负责检测
+                // 返回临时 tool_context_id，后续会更新
+                let tool_context_id = format!("chrome_{}", uuid::Uuid::new_v4());
+
+                tracing::info!(
+                    "Chrome process spawned (shell PID {} was transient, port {})",
+                    shell_pid, port
+                );
+
+                Ok((tool_context_id, None)) // PID 由调用方通过端口检测
+            }
+            Err(e) => {
+                Err(format!("启动 Chrome 失败: {}", e))
+            }
+        }
+    }
+
+    #[cfg(not(unix))]
+    {
+        let mut cmd = Command::new(&chrome_path);
+        cmd.args(&args);
+
+        // 重定向输出
+        if let Ok(log_file) = std::fs::File::create(&log_path) {
+            use std::process::Stdio;
+            let stderr_file = log_file.try_clone().ok();
+            if let Some(stderr) = stderr_file {
+                cmd.stdout(Stdio::from(log_file)).stderr(Stdio::from(stderr));
+            }
+        }
+
+        match cmd.spawn() {
+            Ok(child) => {
+                let pid = child.id();
+                let tool_context_id = format!("chrome_{}", uuid::Uuid::new_v4());
+                tracing::info!("Chrome started with PID {} on port {}", pid, port);
+                Ok((tool_context_id, Some(pid)))
+            }
+            Err(e) => {
+                Err(format!("启动 Chrome 失败: {}", e))
+            }
+        }
+    }
+}
+
+/// 检测 Chrome 端口是否可用（供 persistent_services.rs 调用）
+pub async fn check_chrome_port(port: u16) -> (bool, Option<String>) {
+    check_chrome_running(port).await
+}
+
+/// 通过端口获取 Chrome PID（供 persistent_services.rs 调用）
+pub async fn get_chrome_pid(port: u16) -> Option<u32> {
+    get_chrome_pid_from_port(port).await
+}
 
 // ==================== 状态管理 ====================
 
@@ -227,19 +371,10 @@ pub async fn chrome_status() -> HttpResponse {
 pub async fn chrome_start(body: web::Json<ChromeStartRequest>) -> HttpResponse {
     // 获取 Chrome 路径
     let chrome_path = match &body.executable_path {
-        Some(path) => path.clone(),
+        Some(path) => Some(path.clone()),
         None => {
             let (path, _) = detect_chrome_path();
-            match path {
-                Some(p) => p,
-                None => {
-                    return HttpResponse::Ok().json(ChromeStartResponse {
-                        success: false,
-                        pid: None,
-                        error: Some("未找到 Chrome 可执行路径".to_string()),
-                    });
-                }
-            }
+            path
         }
     };
 
@@ -258,180 +393,65 @@ pub async fn chrome_start(body: web::Json<ChromeStartRequest>) -> HttpResponse {
     // 获取 workspace root
     let workspace_root = crate::config::get_workspace_root();
 
-    // 创建用户数据目录
-    let user_data_dir = workspace_root.join("browser").join("chrome-user-data");
-    if let Err(e) = std::fs::create_dir_all(&user_data_dir) {
-        return HttpResponse::Ok().json(ChromeStartResponse {
-            success: false,
-            pid: None,
-            error: Some(format!("无法创建用户数据目录: {}", e)),
-        });
-    }
-
-    // 创建日志目录
-    let browser_dir = workspace_root.join("browser");
-    let log_path = browser_dir.join("chrome.log");
-
-    // 构建启动参数
-    let args = vec![
-        format!("--remote-debugging-port={}", port),
-        format!("--user-data-dir={}", user_data_dir.display()),
-        "--no-first-run".to_string(),
-        "--no-default-browser-check".to_string(),
-        "--metrics-recording-only".to_string(),
-        "--remote-allow-origins=*".to_string(),  // 允许 WebSocket CDP 连接
-    ];
-
-    // 启动 Chrome
-    let mut cmd = Command::new(&chrome_path);
-    cmd.args(&args);
-
-    // 重定向输出到日志文件
-    if let Ok(log_file) = std::fs::File::create(&log_path) {
-        use std::process::Stdio;
-        let stderr_file = log_file.try_clone().ok();
-        if let Some(stderr) = stderr_file {
-            cmd.stdout(Stdio::from(log_file)).stderr(Stdio::from(stderr));
-        }
-    }
-
-    // macOS/Linux: 使用 shell wrapper 调用 double-fork 让浏览器完全脱离父进程
-    // 这样当主进程退出时，浏览器不会随之退出
-    //
-    // macOS 没有 setsid 命令，使用 shell double-fork 技术:
-    // sh -c '( command & )' 创建一个子 shell，在里面启动后台进程，然后子 shell 立即退出
-    // 这样 Chrome 会被 init进程(PID 1) 接管，完全独立于父进程
-    #[cfg(unix)]
-    {
-        // 构建完整命令行 - 注意 chrome_path 有空格需要引号
-        let quoted_chrome_path = if chrome_path.contains(' ') {
-            format!("\"{}\"", chrome_path)
-        } else {
-            chrome_path.clone()
-        };
-
-        let chrome_args = args.iter()
-            .map(|a| {
-                // 参数值如果有空格需要引号 (如 --user-data-dir=/path with spaces)
-                if a.contains(' ') {
-                    format!("\"{}\"", a)
-                } else {
-                    a.clone()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
-
-        // 使用 shell double-fork 技术完全脱离父进程
-        // ( ... & ) 创建一个子 shell，在子 shell 中后台启动 Chrome
-        // 子 shell 立即退出，Chrome 被 init(PID 1) 接管
-        // 这样即使父进程收到 SIGTERM，Chrome 也不会被杀死
-        let shell_cmd = format!(
-            "( {} {} > \"{}\" 2>&1 & )",
-            quoted_chrome_path,
-            chrome_args,
-            log_path.display()
-        );
-
-        tracing::info!("Launching Chrome with double-fork: sh -c '{}'", shell_cmd);
-
-        // 执行 shell 命令
-        let mut shell = Command::new("sh");
-        shell.arg("-c").arg(&shell_cmd);
-
-        match shell.spawn() {
-            Ok(shell_child) => {
-                let shell_pid = shell_child.id();
-
-                // shell 进程会立即退出（因为内部命令是 & 后台执行）
-                // 我们等待让 shell 完成启动 Chrome
-                drop(shell_child); // 不等待 shell 退出
-
-                // 等待 Chrome 启动并检测端口 (最多等待 3 秒)
-                let mut is_running = false;
-                for i in 1..=6 {
-                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                    let (running, _) = check_chrome_running(port).await;
-                    if running {
-                        is_running = true;
-                        tracing::info!("Chrome detected on port {} after {}ms", port, i * 500);
-                        break;
-                    }
-                    tracing::debug!("Waiting for Chrome on port {} (attempt {})", port, i);
-                }
-
-                if is_running {
-                    // 尝试通过 HTTP /json/version 获取 PID
-                    let detected_pid = get_chrome_pid_from_port(port).await;
-
-                    // 更新全局状态
-                    CHROME_RUNNING.store(true, Ordering::Relaxed);
-                    CHROME_PORT.store(port as u32, Ordering::Relaxed);
-                    *CHROME_PID.lock().unwrap() = detected_pid;
-
-                    tracing::info!(
-                        "Chrome started successfully on port {} (detached, shell PID {} was transient)",
-                        port, shell_pid
-                    );
-
-                    HttpResponse::Ok().json(ChromeStartResponse {
-                        success: true,
-                        pid: detected_pid,
-                        error: None,
-                    })
-                } else {
-                    // 启动失败，Chrome 未响应
-                    // 检查日志文件看是否有错误
-                    let log_content = if log_path.exists() {
-                        std::fs::read_to_string(&log_path).unwrap_or_else(|_| "无法读取日志".to_string())
-                    } else {
-                        "日志文件不存在".to_string()
-                    };
-                    tracing::error!("Chrome detached spawn failed - port {} not responding. Log: {}", port, log_content);
-                    HttpResponse::Ok().json(ChromeStartResponse {
-                        success: false,
-                        pid: None,
-                        error: Some(format!("Chrome 启动失败 - 端口未响应。日志: {}", log_content.chars().take(200).collect::<String>())),
-                    })
+    // 使用提取的启动函数，传入 chrome_path
+    match start_chrome_process(port, &workspace_root, chrome_path.as_deref()) {
+        Ok((_tool_context_id, _initial_pid)) => {
+            // 等待 Chrome 启动并检测端口 (最多等待 3 秒)
+            let mut is_running = false;
+            for i in 1..=6 {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                let (running, _) = check_chrome_running(port).await;
+                if running {
+                    is_running = true;
+                    tracing::info!("Chrome detected on port {} after {}ms", port, i * 500);
+                    break;
                 }
             }
-            Err(e) => {
-                tracing::error!("Failed to spawn shell for detached Chrome: {}", e);
-                HttpResponse::Ok().json(ChromeStartResponse {
-                    success: false,
-                    pid: None,
-                    error: Some(format!("启动 Chrome 失败: {}", e)),
-                })
-            }
-        }
-    }
 
-    #[cfg(not(unix))]
-    {
-        match cmd.spawn() {
-            Ok(child) => {
-                let pid = child.id();
+            if is_running {
+                // 通过端口检测 PID
+                let detected_pid = get_chrome_pid_from_port(port).await;
 
                 // 更新全局状态
                 CHROME_RUNNING.store(true, Ordering::Relaxed);
                 CHROME_PORT.store(port as u32, Ordering::Relaxed);
-                *CHROME_PID.lock().unwrap() = Some(pid);
+                *CHROME_PID.lock().unwrap() = detected_pid;
 
-                tracing::info!("Chrome started with PID {} on port {}", pid, port);
+                // 注册到 ToolContextRegistry
+                let registry = get_tool_context_registry();
+                if let Some(reg) = registry {
+                    let ctx = ToolContext::new_for_chrome(
+                        port,
+                        detected_pid,
+                        Some(workspace_root.clone()),
+                    );
+                    // 设置 persistent_name 用于后续查找
+                    let mut ctx = ctx;
+                    ctx.persistent = true;
+                    ctx.persistent_name = Some("chrome_browser".to_string());
+                    let ctx_arc = reg.register_sync(ctx);
+                    tracing::info!("Registered Chrome to ToolContextRegistry: id={}", ctx_arc.id);
+                }
 
                 HttpResponse::Ok().json(ChromeStartResponse {
                     success: true,
-                    pid: Some(pid),
+                    pid: detected_pid,
                     error: None,
                 })
-            }
-            Err(e) => {
+            } else {
                 HttpResponse::Ok().json(ChromeStartResponse {
                     success: false,
                     pid: None,
-                    error: Some(format!("启动 Chrome 失败: {}", e)),
+                    error: Some("Chrome 启动失败 - 端口未响应".to_string()),
                 })
             }
+        }
+        Err(e) => {
+            HttpResponse::Ok().json(ChromeStartResponse {
+                success: false,
+                pid: None,
+                error: Some(e),
+            })
         }
     }
 }

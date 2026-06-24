@@ -16,7 +16,7 @@ use tokio::task::JoinHandle;
 use super::protocol::{McpRequest, McpResponse};
 use super::transport::{McpTransport, spawn_jsonrpc_reader, stream_transport_send};
 use crate::tool::ToolError;
-use crate::bundled_node::{find_bundled_node_playwright, build_compatible_path, build_compatible_node_path, BundledNodeInfo};
+use crate::bundled_node::{find_bundled_node_playwright_with_workspace, build_compatible_path, build_compatible_node_path};
 
 /// MCP transport that communicates with a child process over stdin/stdout.
 ///
@@ -40,6 +40,8 @@ pub struct StdioTransport {
     timeout: Duration,
     /// Timeout for initialize requests (longer, for first connection)
     init_timeout: Duration,
+    /// ToolContext reference for unified process management (optional, may not be registered)
+    tool_context: Option<Arc<crate::tool_context::ToolContext>>,
 }
 
 /// Load user's shell environment variables (PATH, etc.)
@@ -49,13 +51,16 @@ pub struct StdioTransport {
 /// 1. Bundled Node.js in node_playwright directory (CLI/打包部署)
 /// 2. Bundled Node.js in app bundle (macOS app structure)
 /// 3. Shell profile environment (fallback)
-fn load_shell_env() -> HashMap<String, String> {
+///
+/// `workspace_root`: 优先从 `workspace_root/node_playwright` 查找打包的 Node/Playwright；
+/// 为 `None` 时回退到可执行文件同目录。
+fn load_shell_env(workspace_root: Option<&str>) -> HashMap<String, String> {
     let mut env = HashMap::new();
 
-    tracing::info!("=== Loading Shell Environment ===");
+    tracing::info!("=== Loading Shell Environment (workspace_root={:?}) ===", workspace_root);
 
     // First, check for bundled Node.js in node_playwright directory (CLI/打包部署)
-    let bundled_info = find_bundled_node_playwright();
+    let bundled_info = find_bundled_node_playwright_with_workspace(workspace_root.map(std::path::PathBuf::from));
     if bundled_info.found {
         tracing::info!("Found bundled Node.js at: {:?}", bundled_info.node_bin);
         tracing::info!("Found bundled Playwright at: {:?}", bundled_info.playwright_path);
@@ -256,7 +261,7 @@ impl StdioTransport {
         );
 
         // Load shell environment (PATH, etc.) for GUI apps
-        let shell_env = load_shell_env();
+        let shell_env = load_shell_env(workspace_root.as_deref());
 
         // Merge user-provided env with shell env (user env takes precedence)
         let mut combined_env = shell_env.clone();
@@ -272,7 +277,7 @@ impl StdioTransport {
             .output();
 
         // 特别处理 node 命令，显示使用的是打包的还是系统的
-        let bundled_info = find_bundled_node_playwright();
+        let bundled_info = find_bundled_node_playwright_with_workspace(workspace_root.as_ref().map(std::path::PathBuf::from));
         if command == "node" && bundled_info.found {
             tracing::info!("[{}] Bundled Node.js location: {:?}", server_name, bundled_info.node_bin);
             tracing::info!("[{}] Bundled Node.js bin dir: {:?}", server_name, bundled_info.node_bin_dir);
@@ -330,6 +335,26 @@ impl StdioTransport {
             server_name, child.id(), command, args
         );
 
+        // Register to ToolContextRegistry for unified process management
+        let pid = child.id();
+        let registry = crate::tool_context_registry::get_tool_context_registry();
+        let tool_context: Option<Arc<crate::tool_context::ToolContext>> = if let Some(reg) = registry {
+            let workspace_root_path = workspace_root.as_ref().map(|s| std::path::PathBuf::from(s));
+            let ctx = crate::tool_context::ToolContext::new_for_mcp_stdio(
+                &server_name,
+                pid,
+                command,
+                args.clone(),
+                workspace_root_path,
+            );
+            let ctx_arc = reg.register_sync(ctx);
+            tracing::info!("[{}] Registered MCP stdio process to ToolContextRegistry: id={}", server_name, ctx_arc.id);
+            Some(ctx_arc)
+        } else {
+            tracing::warn!("[{}] ToolContextRegistry not initialized, MCP process not tracked", server_name);
+            None
+        };
+
         let stdin = child.stdin.take().ok_or_else(|| {
             ToolError::ExecutionFailed(format!(
                 "[{}] Failed to capture stdin of MCP server",
@@ -361,6 +386,7 @@ impl StdioTransport {
         let reader_handle = spawn_jsonrpc_reader(reader, pending.clone(), stdin_arc.clone(), server_name.clone(), workspace_root.clone());
 
         let stderr_name = server_name.clone();
+        let stderr_ctx = tool_context.clone();
         let stderr_handle = tokio::spawn(async move {
             use tokio::io::{AsyncBufReadExt, BufReader as TokioBufReader};
 
@@ -371,6 +397,10 @@ impl StdioTransport {
             while let Ok(Some(line)) = lines.next_line().await {
                 stderr_count += 1;
                 tracing::info!("[{}] stderr line #{} ({} bytes): {}", stderr_name, stderr_count, line.len(), line);
+                // Also write to ToolContext output_tail for unified viewing
+                if let Some(ctx) = &stderr_ctx {
+                    ctx.emit_output("stderr", &line);
+                }
             }
             tracing::info!("[{}] stderr reader finished, total lines: {}", stderr_name, stderr_count);
         });
@@ -388,6 +418,7 @@ impl StdioTransport {
             workspace_root,
             timeout,
             init_timeout,
+            tool_context,
         })
     }
 
@@ -421,7 +452,7 @@ impl StdioTransport {
         }
 
         // Load shell environment for respawn
-        let shell_env = load_shell_env();
+        let shell_env = load_shell_env(self.workspace_root.as_deref());
 
         // Merge with stored env (stored env takes precedence)
         let mut combined_env = shell_env.clone();
@@ -445,6 +476,12 @@ impl StdioTransport {
         })?;
 
         tracing::info!("[{}] Process re-spawned (PID: {:?})", self.server_name, child.id());
+
+        // Update ToolContext PID if registered
+        if let Some(ctx) = &self.tool_context {
+            ctx.update_pid(child.id().unwrap_or(0));
+            tracing::debug!("[{}] Updated ToolContext PID to {:?}", self.server_name, child.id());
+        }
 
         let stdin = child.stdin.take().ok_or_else(|| {
             ToolError::ExecutionFailed(format!(

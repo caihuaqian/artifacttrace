@@ -57,9 +57,26 @@ runner.sh 必须支持以下五个命令：
   "status": "completed | failed | takeover_ready",
   "message": "简要描述",
   "duration_ms": 5000,
+  "modelCallId": "model_ext_001",
+  "replyContent": "外部智能体回复内容（可选）",
   "error": "错误信息（失败时）"
 }
 ```
+
+基础字段：
+
+| 字段 | 必需 | 说明 |
+|------|------|------|
+| `runId` | ✅ | 本次框架 Run ID |
+| `sessionId` | ✅ | 外部智能体会话 ID；`init` 成功后必须返回 |
+| `status` | ✅ | 执行状态 |
+| `message` | ✅ | 简短执行摘要，供框架和用户界面展示 |
+| `duration_ms` | ✅ | 执行耗时，单位毫秒 |
+| `modelCallId` | send/update-context 必需 | 与 `trace.jsonl` 中的 `model_call_id` 保持一致 |
+| `replyContent` | 可选 | 回复正文的冗余字段；最终回复必须以 `trace.jsonl` 的 `head.outputs` 为准 |
+| `error` | 失败时必需 | 错误信息 |
+
+`return.json` 不使用 `summary`、`fullMessagePath`、`fileUpdatesPath`、`artifactsDir`、`nextActionHint` 作为基础字段；如需产物输出，需另行确认扩展协议。
 
 **status 取值：**
 
@@ -68,6 +85,8 @@ runner.sh 必须支持以下五个命令：
 | `completed` | 执行成功 | init, send, update-context, status |
 | `failed` | 执行失败 | 所有命令 |
 | `takeover_ready` | 已生成接管入口 | takeover |
+
+超时、阻塞、页面异常等失败情况均使用 `failed`，并通过 `message` 和 `error` 说明原因；`return.json.status` 不使用 `running`、`blocked`、`timeout`。
 
 ---
 
@@ -145,9 +164,12 @@ source $RUN_DIR/env.sh && runner.sh send
   "modelCallId": "model_ext_001",
   "status": "completed",
   "message": "已完成代码分析，发现了3个潜在问题...",
-  "duration_ms": 5000
+  "duration_ms": 5000,
+  "replyContent": "已完成代码分析，发现了3个潜在问题..."
 }
 ```
+
+`replyContent` 可选；框架展示模型输出时必须读取 `trace.jsonl` 的 `model_call_completed.head.outputs`，不能以 `return.json.replyContent` 作为权威来源。
 
 ---
 
@@ -164,7 +186,10 @@ source $RUN_DIR/env.sh && runner.sh update-context
 | 来源 | 变量/文件 | 说明 |
 |------|-----------|------|
 | env.sh | `$SESSION_ID` | 会话 ID |
-| env.sh | `$CONTEXT_UPDATE_FILE` | 上下文更新文件路径 |
+| env.sh | `$HISTORY_SUMMARY_FILE` | 历史摘要文件路径 |
+| env.sh | `$RECENT_CONVERSATION_FILE` | 最近完整对话文件路径 |
+
+`update-context` 用于把 Layer 2/3 历史上下文同步到外部 agent 的已有 session。输入以 `$HISTORY_SUMMARY_FILE` 和 `$RECENT_CONVERSATION_FILE` 为准；不使用 `$CONTEXT_UPDATE_FILE` 作为协议输入。
 
 **输出：**
 | 文件 | 说明 | 必需 |
@@ -177,9 +202,11 @@ source $RUN_DIR/env.sh && runner.sh update-context
 {
   "runId": "run_20260428_121000_gh34",
   "sessionId": "cqv7j8s2kq",
+  "modelCallId": "model_ext_002",
   "status": "completed",
   "message": "上下文已同步：任务 T-03 完成，开始 T-04",
-  "duration_ms": 1000
+  "duration_ms": 1000,
+  "replyContent": "上下文已同步"
 }
 ```
 
@@ -299,7 +326,7 @@ run_003 -> update-context -> session_a
 
 ### 3.2 大文本走文件
 
-**推荐：** 通过 `$MSG_FILE`、`$CONTEXT_UPDATE_FILE` 传递内容
+**推荐：** 通过 `$MSG_FILE`、`$HISTORY_SUMMARY_FILE`、`$RECENT_CONVERSATION_FILE` 传递内容
 
 **不推荐：** 命令行参数传递长文本
 
@@ -319,15 +346,56 @@ run_003 -> update-context -> session_a
 
 ### 4.2 事件字段
 
+Trace 事件必须能反序列化为 `crates/core/src/trace_event::TraceEvent`。外部 agent 的 `send` / `update-context` 使用 `model_call_*` 事件。
+
+顶层必需字段：
+
+| 字段 | 说明 |
+|------|------|
+| `event_id` | UUID 字符串 |
+| `event_type` | `model_call_started` / `model_call_completed` / `model_call_failed` |
+| `timestamp` | 毫秒级 Unix 时间戳 |
+| `run_id` | 本次 Run ID |
+| `agent_id` | 外部 Agent ID |
+| `model_call_id` | 本次模型/外部调用 ID，started/completed/failed 必须一致 |
+
+DPML 字段要求：
+
+| 字段 | 要求 |
+|------|------|
+| `tail` | model_call 事件必须包含；`tail.algorithm` 必须存在 |
+| `tail.inputs` | 可为空数组；输入项如存在，必须包含 `data_type`、`data_id`、`ref_type` |
+| `tail.configuration` | 可为空对象；建议包含 `session_id` |
+| `head` | completed/failed 必须包含；started 不包含 |
+| `head.status` | completed 使用 `success`，failed 使用 `failed` |
+| `head.outputs` | completed 至少包含最终文本输出 |
+| `head.outputs[].data_type` | 必须使用 Rust `DataType` 枚举值，如 `text`、`user_input`、`file`；不要使用未定义值 |
+| `head.outputs[].data_id` / `ref_type` | 必须存在 |
+| `head.outputs[].size` / `content` | `content` 承载文本内容，`size` 建议写入字符数 |
+| `head.duration_ms` | completed/failed 建议写入 |
+| `head.error` | failed 必须写入 |
+
+当前 Rust `DataType` 不包含 `thinking_chain`、`references`。如果要输出最终回复，必须放在 `data_type: "text"` 的 output 中；参考资料等扩展格式需另行确认。
+
 **started：**
 ```json
 {
+  "event_id": "uuid",
   "event_type": "model_call_started",
+  "timestamp": 1700000000000,
   "run_id": "run_...",
   "agent_id": "...",
   "model_call_id": "model_ext_...",
   "tail": {
-    "inputs": [{"data_type": "user_input", "content": "..."}],
+    "inputs": [
+      {
+        "data_type": "user_input",
+        "data_id": "run_...",
+        "ref_type": "prompt_injection",
+        "size": 12,
+        "content": "用户输入"
+      }
+    ],
     "algorithm": {"algo_type": "external_call", "algo_id": "{template_id}"},
     "configuration": {"session_id": "..."}
   }
@@ -337,12 +405,52 @@ run_003 -> update-context -> session_a
 **completed：**
 ```json
 {
+  "event_id": "uuid",
   "event_type": "model_call_completed",
+  "timestamp": 1700000005000,
+  "run_id": "run_...",
+  "agent_id": "...",
   "model_call_id": "model_ext_...",
+  "tail": {
+    "inputs": [],
+    "algorithm": {"algo_type": "external_call", "algo_id": "{template_id}"},
+    "configuration": {"session_id": "..."}
+  },
   "head": {
-    "outputs": [{"data_type": "text", "content": "..."}],
+    "outputs": [
+      {
+        "data_type": "text",
+        "data_id": "model_ext_...",
+        "ref_type": "context_pass",
+        "size": 18,
+        "content": "外部智能体回复"
+      }
+    ],
     "status": "success",
     "duration_ms": 5000
+  }
+}
+```
+
+**failed：**
+```json
+{
+  "event_id": "uuid",
+  "event_type": "model_call_failed",
+  "timestamp": 1700000005000,
+  "run_id": "run_...",
+  "agent_id": "...",
+  "model_call_id": "model_ext_...",
+  "tail": {
+    "inputs": [],
+    "algorithm": {"algo_type": "external_call", "algo_id": "{template_id}"},
+    "configuration": {"session_id": "..."}
+  },
+  "head": {
+    "outputs": [],
+    "status": "failed",
+    "duration_ms": 5000,
+    "error": "错误信息"
   }
 }
 ```

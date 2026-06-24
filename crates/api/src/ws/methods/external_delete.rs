@@ -82,7 +82,7 @@ pub async fn handle_delete(msg: &ClientMessage) -> ServerMessage {
                 for entry in entries.flatten() {
                     let path = entry.path();
                     if path.extension().map(|e| e == "yaml").unwrap_or(false) {
-                        if let Some(agent_id) = path.file_stem().and_then(|s| s.to_str()) {
+                        if let Some(_agent_id) = path.file_stem().and_then(|s| s.to_str()) {
                             if let Ok(session) = SessionYaml::from_file(&path) {
                                 // 查询队列状态
                                 let session_id = session.custom_env_vars.as_ref()

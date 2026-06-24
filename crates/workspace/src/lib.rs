@@ -15,7 +15,7 @@ pub mod blob_store;
 
 pub use workspace::{Workspace, WorkspaceManager};
 pub use file_ops::{FileReader, FileWriter};
-pub use path_resolver::{PathResolver, WorkspacePathResolver};
+pub use path_resolver::{PathResolver, WorkspacePathResolver, get_workspace_at_dir, get_workspace_run_dir, get_builtin_run_dir};
 pub use path_fuzzy::{FuzzyMatchResult, fuzzy_match_path};
 pub use todo_parser::{TodoParser, TodoDocument};
 pub use error::WorkspaceError;

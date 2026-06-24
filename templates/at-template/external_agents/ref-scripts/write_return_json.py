@@ -14,14 +14,15 @@ return.json 是 runner.sh 执行完成后必须输出的文件，
 
     write_return_json(
         status="completed",
-        summary="已完成任务",
-        full_message_path="output/full_message.md",
+        message="已完成任务",
+        duration_ms=1200,
+        model_call_id="$MODEL_CALL_ID",
         session_id="$SESSION_ID"
     )
     PYEOF
 
     # 或直接执行:
-    python3 write_return_json.py --completed --summary "任务完成"
+    python3 write_return_json.py --completed --message "任务完成" --duration-ms 1200
 """
 
 import json
@@ -30,17 +31,24 @@ import argparse
 from typing import Optional, Dict, Any
 
 
+VALID_RETURN_STATUSES = ("completed", "failed", "takeover_ready")
+
+
 def write_return_json(
     status: str,
-    summary: Optional[str] = None,
-    full_message_path: Optional[str] = None,
-    file_updates_path: Optional[str] = None,
-    artifacts_dir: Optional[str] = None,
-    next_action_hint: Optional[str] = None,
+    message: Optional[str] = None,
+    duration_ms: int = 0,
     session_id: Optional[str] = None,
+    model_call_id: Optional[str] = None,
+    reply_content: Optional[str] = None,
+    takeover_type: Optional[str] = None,
+    takeover_command: Optional[str] = None,
+    takeover_url: Optional[str] = None,
+    session_status: Optional[str] = None,
+    last_run_id: Optional[str] = None,
+    can_takeover: Optional[bool] = None,
     error: Optional[str] = None,
     run_id: Optional[str] = None,
-    agent_id: Optional[str] = None,
     output_dir: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
@@ -50,19 +58,20 @@ def write_return_json(
         status: 执行状态，可选值:
             - completed: 执行完成
             - failed: 执行失败
-            - running: 仍在运行
-            - blocked: 遇到阻塞
             - takeover_ready: 已生成接管入口
-            - timeout: 超时
-        summary: 执行摘要（简短描述）
-        full_message_path: 完整回复文件路径（相对于 output_dir）
-        file_updates_path: 文件变更记录路径
-        artifacts_dir: 产物目录路径
-        next_action_hint: 下一步建议
+        message: 执行摘要（简短描述），与 runner.sh 当前输出保持一致
+        duration_ms: 执行耗时，毫秒
         session_id: Session ID（用于后续调用）
+        model_call_id: 模型调用 ID（send/update-context 时使用）
+        reply_content: 回复正文（send/update-context 可选冗余字段）
+        takeover_type: 接管类型，cli 或 web
+        takeover_command: CLI 接管命令
+        takeover_url: Web 接管 URL
+        session_status: status 命令返回的 session 状态
+        last_run_id: 最近一次 run ID
+        can_takeover: 是否可接管
         error: 错误信息（status 为 failed 时）
         run_id: Run ID（默认从环境变量读取）
-        agent_id: Agent ID（默认从环境变量读取）
         output_dir: 输出目录（默认从环境变量读取）
 
     Returns:
@@ -70,29 +79,37 @@ def write_return_json(
     """
     if run_id is None:
         run_id = os.environ.get("RUN_ID", "")
-    if agent_id is None:
-        agent_id = os.environ.get("AGENT_ID", "")
     if output_dir is None:
         output_dir = os.environ.get("OUTPUT_DIR", "")
+    if session_id is None:
+        session_id = os.environ.get("SESSION_ID", "")
+    if status not in VALID_RETURN_STATUSES:
+        raise ValueError(f"invalid status: {status!r}; expected one of {', '.join(VALID_RETURN_STATUSES)}")
 
     data = {
         "runId": run_id,
-        "agentId": agent_id,
+        "sessionId": session_id,
         "status": status,
+        "message": message or "",
+        "duration_ms": duration_ms,
     }
 
-    if session_id:
-        data["sessionId"] = session_id
-    if summary:
-        data["summary"] = summary
-    if full_message_path:
-        data["fullMessagePath"] = full_message_path
-    if file_updates_path:
-        data["fileUpdatesPath"] = file_updates_path
-    if artifacts_dir:
-        data["artifactsDir"] = artifacts_dir
-    if next_action_hint:
-        data["nextActionHint"] = next_action_hint
+    if model_call_id:
+        data["modelCallId"] = model_call_id
+    if reply_content:
+        data["replyContent"] = reply_content
+    if takeover_type:
+        data["takeoverType"] = takeover_type
+    if takeover_command:
+        data["takeoverCommand"] = takeover_command
+    if takeover_url:
+        data["takeoverUrl"] = takeover_url
+    if session_status:
+        data["sessionStatus"] = session_status
+    if last_run_id:
+        data["lastRunId"] = last_run_id
+    if can_takeover is not None:
+        data["canTakeover"] = can_takeover
     if error:
         data["error"] = error
 
@@ -137,16 +154,21 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="写入 return.json")
     parser.add_argument(
         "--status",
-        choices=["completed", "failed", "running", "blocked", "takeover_ready", "timeout"],
-        required=True,
+        choices=VALID_RETURN_STATUSES,
+        required=False,
         help="执行状态",
     )
-    parser.add_argument("--summary", help="执行摘要")
-    parser.add_argument("--full-message", help="完整回复路径")
-    parser.add_argument("--file-updates", help="文件变更路径")
-    parser.add_argument("--artifacts", help="产物目录路径")
-    parser.add_argument("--next-action", help="下一步建议")
+    parser.add_argument("--message", default="", help="简要描述")
+    parser.add_argument("--duration-ms", type=int, default=0, help="执行耗时（毫秒）")
     parser.add_argument("--session-id", help="Session ID")
+    parser.add_argument("--model-call-id", help="模型调用 ID")
+    parser.add_argument("--reply-content", help="回复正文（可选冗余字段）")
+    parser.add_argument("--takeover-type", choices=["cli", "web"], help="接管类型")
+    parser.add_argument("--takeover-command", help="CLI 接管命令")
+    parser.add_argument("--takeover-url", help="Web 接管 URL")
+    parser.add_argument("--session-status", help="Session 状态")
+    parser.add_argument("--last-run-id", help="最近一次 Run ID")
+    parser.add_argument("--can-takeover", action="store_true", help="标记为可接管")
     parser.add_argument("--error", help="错误信息")
 
     # 快捷参数
@@ -160,15 +182,22 @@ if __name__ == "__main__":
         status = "completed"
     elif args.failed:
         status = "failed"
+    if not status:
+        parser.error("--status is required unless --completed or --failed is used")
 
     data = write_return_json(
         status=status,
-        summary=args.summary,
-        full_message_path=args.full_message,
-        file_updates_path=args.file_updates,
-        artifacts_dir=args.artifacts,
-        next_action_hint=args.next_action,
+        message=args.message,
+        duration_ms=args.duration_ms,
         session_id=args.session_id,
+        model_call_id=args.model_call_id,
+        reply_content=args.reply_content,
+        takeover_type=args.takeover_type,
+        takeover_command=args.takeover_command,
+        takeover_url=args.takeover_url,
+        session_status=args.session_status,
+        last_run_id=args.last_run_id,
+        can_takeover=args.can_takeover if args.can_takeover else None,
         error=args.error,
     )
 

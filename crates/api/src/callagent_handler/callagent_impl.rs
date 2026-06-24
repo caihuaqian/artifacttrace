@@ -10,9 +10,8 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
 use artifacttrace_executor::{CallAgentHandler, get_external_agent_queue, ExternalAgentRegistry};
-use artifacttrace_core::{RunStartContext, InjectionPlan, TraceEvent, SessionYaml};
+use artifacttrace_core::{RunStartContext, InjectionPlan, TraceEvent};
 use crate::run_registry::get_run_registry;
 use crate::ws::message::RunsStartParams;
 use crate::config::get_workspace_root;

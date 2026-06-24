@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use artifacttrace_core::{SessionStatus, ExternalCallResult, SessionYaml};
+use artifacttrace_core::{SessionStatus, ExternalCallResult};
 
 use crate::error::ExecutorError;
 

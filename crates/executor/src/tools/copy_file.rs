@@ -118,7 +118,7 @@ impl Tool for CopyFileTool {
             return;
         }
 
-        let duration = start.elapsed();
+        let _duration = start.elapsed();
 
         ctx.complete(serde_json::json!({
             "source": source_str,

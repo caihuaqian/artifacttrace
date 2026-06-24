@@ -5,10 +5,24 @@
 
 use actix_web::{get, post, web, HttpResponse};
 use serde::{Deserialize, Serialize};
-use artifacttrace_executor::{MemoryGateway, MemoryGatewayConfig, get_memory_gateway};
+use artifacttrace_executor::{MemoryGatewayConfig, get_memory_gateway};
 use crate::config::get_workspace_root;
 
 // ==================== 响应类型 ====================
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MemoryGatewayTestRequest {
+    url: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MemoryGatewayTestResponse {
+    success: bool,
+    health_status: Option<String>,
+    error: Option<String>,
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,6 +66,64 @@ struct MemoryGatewayRestartResponse {
 }
 
 // ==================== API 端点 ====================
+
+/// POST /api/memory-gateway/test - 测试 Memory Gateway 连接（后端代理请求，避免跨域）
+#[post("/api/memory-gateway/test")]
+pub async fn memory_gateway_test(
+    req: web::Json<MemoryGatewayTestRequest>,
+) -> HttpResponse {
+    let url = req.url.trim().trim_end_matches('/').to_string();
+
+    // 验证 URL 格式
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return HttpResponse::Ok().json(MemoryGatewayTestResponse {
+            success: false,
+            health_status: None,
+            error: Some("URL must start with http:// or https://".to_string()),
+        });
+    }
+
+    let health_url = format!("{}/health", url);
+
+    match reqwest::Client::new()
+        .get(&health_url)
+        .timeout(std::time::Duration::from_secs(5))
+        .send()
+        .await
+    {
+        Ok(response) => {
+            if response.status().is_success() {
+                // Try to parse JSON response for status info
+                let health_status = response.text().await
+                    .ok()
+                    .and_then(|body| {
+                        serde_json::from_str::<serde_json::Value>(&body).ok()
+                            .and_then(|v| v.get("status").and_then(|s| s.as_str()).map(|s| s.to_string()))
+                            .or_else(|| Some("healthy".to_string()))
+                    });
+
+                HttpResponse::Ok().json(MemoryGatewayTestResponse {
+                    success: true,
+                    health_status,
+                    error: None,
+                })
+            } else {
+                HttpResponse::Ok().json(MemoryGatewayTestResponse {
+                    success: false,
+                    health_status: None,
+                    error: Some(format!("HTTP {}", response.status())),
+                })
+            }
+        }
+        Err(e) => {
+            HttpResponse::Ok().json(MemoryGatewayTestResponse {
+                success: false,
+                health_status: None,
+                error: Some(e.to_string()),
+            })
+        }
+    }
+}
 
 /// GET /api/memory-gateway/status - 获取 Memory Gateway 状态
 #[get("/api/memory-gateway/status")]
@@ -269,7 +341,7 @@ fn build_config_from_settings(req: Option<web::Json<MemoryGatewayStartRequest>>)
 
 /// 从 settings 获取 LLM 配置（使用框架的默认模型）
 fn get_llm_config_from_settings() -> (String, String, String) {
-    use artifacttrace_llm::OpenAiProvider;
+    
 
     let workspace_root = get_workspace_root();
     let settings_path = workspace_root.join(".at").join("settings.json");

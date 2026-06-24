@@ -556,7 +556,7 @@ PYEOF
 
 ### 8.1 Path Only 策略
 
-对于 CLI Agent（如 claude_local），可以直接传递文件路径：
+对于 CLI Agent（如 claude_code_local），可以直接传递文件路径：
 
 ```bash
 # CLI Agent 通常在 WORKSPACE_DIR 中执行，可直接读取文件

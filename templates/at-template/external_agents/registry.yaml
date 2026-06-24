@@ -1,14 +1,45 @@
 # 外部智能体模板注册表
 templates:
-  - template_id: claude_local_coder
-    name: Claude Local Coder
+  - template_id: claude_code_local
+    name: Claude Code Local
     description: 本地 Claude CLI 智能体，用于代码生成和修改
     agent_type: cli
-    runner_path: external_agents/claude_local_coder/runner.sh
+    runner_path: external_agents/claude_code_local/runner.sh
     default_timeout_secs: 300
     custom_env_vars:
       - name: WORKING_SUBDIR
         description: 相对于 task 的子目录路径（如 ./subdir），Claude 将在此目录下启动
+        default: ""
+        required: false
+      - name: HTTP_PROXY
+        description: HTTP 代理地址（可选，如 http://127.0.0.1:7890）
+        default: ""
+        required: false
+      - name: HTTPS_PROXY
+        description: HTTPS 代理地址（可选，如 http://127.0.0.1:7890）
+        default: ""
+        required: false
+    capabilities:
+      - code_generation
+      - file_editing
+
+  - template_id: codex_local
+    name: Codex Local
+    description: 本地 Codex CLI 智能体，用于代码生成和修改
+    agent_type: cli
+    runner_path: external_agents/codex_local/runner.sh
+    default_timeout_secs: 300
+    custom_env_vars:
+      - name: WORKING_SUBDIR
+        description: 相对于 task 的子目录路径（如 ./subdir），Codex 将在此目录下启动
+        default: ""
+        required: false
+      - name: HTTP_PROXY
+        description: HTTP 代理地址（可选，如 http://127.0.0.1:7890）
+        default: ""
+        required: false
+      - name: HTTPS_PROXY
+        description: HTTPS 代理地址（可选，如 http://127.0.0.1:7890）
         default: ""
         required: false
     capabilities:

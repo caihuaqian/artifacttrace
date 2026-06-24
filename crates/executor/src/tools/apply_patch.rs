@@ -313,7 +313,7 @@ impl Tool for ApplyPatchTool {
             "apply_patch: success"
         );
 
-        let duration = start.elapsed();
+        let _duration = start.elapsed();
 
         let mut result = serde_json::json!({
             "path": path_str_owned,
@@ -529,7 +529,6 @@ struct SkeletonPosition {
 fn build_skeleton_positions(content: &str) -> Vec<SkeletonPosition> {
     let mut positions = Vec::new();
     let mut skeleton_index = 0;
-    let mut byte_offset = 0;
 
     for (char_index, c) in content.char_indices() {
         if !c.is_whitespace() {
@@ -540,7 +539,6 @@ fn build_skeleton_positions(content: &str) -> Vec<SkeletonPosition> {
             });
             skeleton_index += 1;
         }
-        byte_offset = char_index + c.len_utf8();
     }
 
     positions
@@ -600,7 +598,7 @@ fn extract_original_block(
 ) -> Option<String> {
     // Estimate the original block length based on old_string
     let old_len_chars = old_string.chars().count();
-    let tolerance_chars = old_len_chars * LENGTH_TOLERANCE_PERCENT / 100;
+    let _tolerance_chars = old_len_chars * LENGTH_TOLERANCE_PERCENT / 100;
 
     // The skeleton length is fixed, but whitespace can vary
     // We need to find a block that contains all skeleton chars plus some whitespace
@@ -615,14 +613,13 @@ fn extract_original_block(
     // Try to expand the end to include trailing whitespace
     // Look for the next non-whitespace char or end of content
     let content_bytes = content.as_bytes();
-    let mut end_byte = end_byte_min;
 
     // Expand backward from end_byte_min to find a reasonable boundary
     // We want the block length to be close to old_string length
     let target_end_byte = start_byte + old_string.len(); // Approximate target
 
     // Find valid UTF-8 boundary near target_end_byte
-    end_byte = find_boundary_near(content_bytes, target_end_byte, end_byte_min, content.len());
+    let mut end_byte = find_boundary_near(content_bytes, target_end_byte, end_byte_min, content.len());
 
     // Extract the block
     if end_byte > content.len() {

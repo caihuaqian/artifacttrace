@@ -13,8 +13,6 @@ use actix_web::{web, HttpRequest, HttpResponse};
 use futures_util::StreamExt;
 use std::time::{Duration, Instant};
 use tokio::time::interval;
-use tokio::sync::mpsc;
-use std::sync::Arc;
 
 use artifacttrace_executor::get_tool_context_registry;
 

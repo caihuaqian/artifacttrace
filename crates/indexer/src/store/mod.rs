@@ -8,7 +8,7 @@ mod relation;
 mod query;
 mod sync;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::Connection;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -202,7 +202,7 @@ impl ArtifactStore {
     }
 
     /// Get connection lock
-    fn get_conn(&self) -> Result<std::sync::MutexGuard<Connection>> {
+    fn get_conn(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
         self.conn.lock().map_err(|_| IndexerError::LockError)
     }
 

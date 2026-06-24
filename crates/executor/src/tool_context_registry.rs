@@ -12,6 +12,34 @@ use crate::tool_context::ToolContext;
 use artifacttrace_core::{ToolCallInfo, TraceEvent, ToolCallStatus};
 use portable_pty::{MasterPty, PtySize};
 
+/// Check if a process with given PID is still running.
+/// Returns true if process exists and is running, false otherwise.
+#[cfg(unix)]
+fn is_process_alive(pid: u32) -> bool {
+    if pid == 0 { return false; }
+    // On Unix, check if process exists by sending signal 0
+    use std::process::Command;
+    Command::new("kill")
+        .arg("-0")
+        .arg(pid.to_string())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn is_process_alive(pid: u32) -> bool {
+    if pid == 0 { return false; }
+    // On Windows, use tasklist to check if process exists
+    use std::process::Command;
+    Command::new("tasklist")
+        .arg("/FI")
+        .arg(format!("PID eq {}", pid))
+        .output()
+        .map(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains(&pid.to_string()))
+        .unwrap_or(false)
+}
+
 /// Helper macro to handle poisoned RwLock locks.
 macro_rules! rwlock_unwrap {
     ($lock:expr, read) => {
@@ -67,6 +95,12 @@ pub struct ToolContextStatusInfo {
     pub output_head_len: usize,
     /// 累计输出字节数（永不减少，用于判断截断）
     pub total_output_bytes: usize,
+    /// 是否为常驻服务
+    pub persistent: bool,
+    /// 常驻服务名称
+    pub persistent_name: Option<String>,
+    /// 进程来源类型
+    pub source_type: crate::tool_context::ProcessSourceType,
 }
 
 /// Tool context registry.
@@ -183,7 +217,7 @@ impl ToolContextRegistry {
     /// Register a tool context (for background execution).
     pub async fn register(&self, ctx: ToolContext) -> Result<Arc<ToolContext>, String> {
         // Acquire semaphore permit
-        let permit = self.semaphore.clone()
+        let _permit = self.semaphore.clone()
             .acquire_owned()
             .await
             .map_err(|_| "Too many concurrent background tools")?;
@@ -258,6 +292,9 @@ impl ToolContextRegistry {
             output_tail: ctx.get_output_tail(),
             output_head_len: ctx.get_head_len(),
             total_output_bytes: *ctx.total_output_bytes.lock().unwrap_or_else(|e| e.into_inner()),
+            persistent: ctx.persistent,
+            persistent_name: ctx.persistent_name.clone(),
+            source_type: ctx.source_type,
         })
     }
 
@@ -315,22 +352,63 @@ impl ToolContextRegistry {
         }
     }
 
-    /// List all running tool contexts.
-    pub fn list_running(&self) -> Vec<ToolContextStatusInfo> {
+    /// List running tool contexts with optional filters.
+    ///
+    /// # Arguments
+    /// * `task_id` - Filter by task_id (returns task-bound + persistent for this task)
+    /// * `persistent_only` - Only return persistent services
+    ///
+    /// When both filters are None/false, returns all running contexts (original behavior).
+    pub fn list_running_filtered(
+        &self,
+        task_id: Option<&str>,
+        persistent_only: bool,
+    ) -> Vec<ToolContextStatusInfo> {
         let contexts = rwlock_unwrap!(self.contexts, read);
         contexts.values()
-            .filter(|ctx| *ctx.status.lock().unwrap_or_else(|e| e.into_inner()) == artifacttrace_core::ToolCallStatus::Running)
-            .map(|ctx| {
+            .filter_map(|ctx| {
+                let status_guard = ctx.status.lock().unwrap_or_else(|e| e.into_inner());
+                let is_marked_running = *status_guard == artifacttrace_core::ToolCallStatus::Running;
+
+                // If marked as running but no PTY (Chrome/MCP), check if process is actually alive
+                if is_marked_running && ctx.source_type != crate::tool_context::ProcessSourceType::Shell {
+                    let pid_opt = *ctx.pid.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(pid) = pid_opt {
+                        if pid > 0 && !is_process_alive(pid) {
+                            // Process has exited, update status
+                            drop(status_guard); // Release lock before updating
+                            let mut status_mut = ctx.status.lock().unwrap_or_else(|e| e.into_inner());
+                            *status_mut = artifacttrace_core::ToolCallStatus::Completed;
+                            tracing::info!(
+                                "Process {} (PID {}) has exited, updated status to Completed",
+                                ctx.id, pid
+                            );
+                            return None; // Don't include in running list
+                        }
+                    }
+                }
+
+                if !is_marked_running { return None; }
+
+                // Apply filters
+                let include = match (task_id, persistent_only) {
+                    (Some(tid), _) => {
+                        ctx.task_id.as_ref() == Some(&tid.to_string()) || ctx.persistent
+                    },
+                    (None, true) => ctx.persistent,
+                    (None, false) => true,
+                };
+
+                if !include { return None; }
+
                 let output_tail_raw = ctx.get_output_tail();
-                // Truncate output_tail to MAX_OUTPUT_TAIL_LEN for API safety
-                // Use char-based truncation to handle ANSI escape codes correctly
                 let output_tail = if output_tail_raw.len() > MAX_OUTPUT_TAIL_LEN {
-                    // Take the last MAX_OUTPUT_TAIL_LEN bytes (safe for ASCII/ANSI)
                     output_tail_raw[output_tail_raw.len() - MAX_OUTPUT_TAIL_LEN..].to_string()
                 } else {
                     output_tail_raw
                 };
-                ToolContextStatusInfo {
+
+                Some(ToolContextStatusInfo {
                     tool_context_id: ctx.id.clone(),
                     tool_call_id: ctx.tool_call_id.clone(),
                     tool_name: ctx.tool_name.clone(),
@@ -346,9 +424,17 @@ impl ToolContextRegistry {
                     output_tail,
                     output_head_len: ctx.get_head_len(),
                     total_output_bytes: *ctx.total_output_bytes.lock().unwrap_or_else(|e| e.into_inner()),
-                }
+                    persistent: ctx.persistent,
+                    persistent_name: ctx.persistent_name.clone(),
+                    source_type: ctx.source_type,
+                })
             })
             .collect()
+    }
+
+    /// List all running tool contexts (original API, no filters).
+    pub fn list_running(&self) -> Vec<ToolContextStatusInfo> {
+        self.list_running_filtered(None, false)
     }
 
     /// List all tool contexts (including completed).
@@ -393,12 +479,44 @@ impl ToolContextRegistry {
             output_tail: ctx.get_output_tail(),
             output_head_len: ctx.get_head_len(),
             total_output_bytes: *ctx.total_output_bytes.lock().unwrap_or_else(|e| e.into_inner()),
+            persistent: ctx.persistent,
+            persistent_name: ctx.persistent_name.clone(),
+            source_type: ctx.source_type,
         })
     }
 
     /// List all running contexts with status info (alias for list_running).
     pub fn list_running_status(&self) -> Vec<ToolContextStatusInfo> {
         self.list_running()
+    }
+
+    /// Set a tool context as persistent service.
+    /// Returns Ok(()) if successful, Err if context not found.
+    pub fn set_persistent(&self, id: &str, _name: Option<&str>) -> Result<(), String> {
+        let ctx = self.get(id);
+        match ctx {
+            Some(_ctx) => {
+                // Note: ToolContext fields are not directly mutable, need to use interior mutability
+                // For now, we can't easily modify persistent field after creation
+                // This is a limitation - persistent should be set during creation
+                tracing::warn!("set_persistent called for {}: persistent field must be set during ToolContext creation", id);
+                Err(format!("Cannot set persistent after creation for {}", id))
+            }
+            None => Err(format!("Tool context not found: {}", id)),
+        }
+    }
+
+    /// Unset persistent service flag.
+    /// Returns Ok(()) if successful, Err if context not found.
+    pub fn unset_persistent(&self, id: &str) -> Result<(), String> {
+        let ctx = self.get(id);
+        match ctx {
+            Some(_ctx) => {
+                tracing::warn!("unset_persistent called for {}: persistent field must be set during ToolContext creation", id);
+                Err(format!("Cannot unset persistent after creation for {}", id))
+            }
+            None => Err(format!("Tool context not found: {}", id)),
+        }
     }
 
     /// Switch tool context to async (background) mode.
@@ -525,25 +643,89 @@ impl ToolContextRegistry {
     /// This cancels all tools and kills their PTY processes.
     /// Waits for all processes to terminate before returning.
     pub fn shutdown_all(&self) {
-        tracing::info!("Shutting down all tool contexts...");
+        tracing::info!("=== SHUTDOWN_ALL START ===");
         let contexts = rwlock_unwrap!(self.contexts, read);
         let running_ids: Vec<String> = contexts.keys().cloned().collect();
+        tracing::info!("Found {} tool contexts to check", running_ids.len());
 
-        // Cancel all running tools
+        // First pass: cancel all running tools
+        let mut cancelled_count = 0;
+        let mut no_callback_count = 0;
+        let mut already_stopped_count = 0;
+
         for id in running_ids {
             if let Some(ctx) = contexts.get(&id) {
                 let status = ctx.status.lock().unwrap_or_else(|e| e.into_inner());
+                let pid = ctx.pid.lock().unwrap_or_else(|e| e.into_inner());
+                let has_callback = ctx.cancel_callback.is_some();
+
+                tracing::info!(
+                    "Context {}: status={:?}, pid={:?}, persistent={}, source_type={:?}, has_callback={}",
+                    id, *status, *pid, ctx.persistent, ctx.source_type, has_callback
+                );
+
                 if *status == ToolCallStatus::Running {
-                    tracing::info!("Cancelling tool context {} on shutdown", id);
+                    tracing::info!(">>> Cancelling {} (pid={:?})", id, *pid);
                     ctx.cancel_without_event();
+                    cancelled_count += 1;
+
+                    if !has_callback {
+                        tracing::warn!("!!! Context {} has NO cancel_callback - process may not be killed!", id);
+                        no_callback_count += 1;
+                    }
+
                     // Emit cancelled event for background tools
                     if ctx.switch_to_background_flag.load(std::sync::atomic::Ordering::SeqCst) {
                         self.emit_tool_context_cancelled(&ctx);
+                    }
+                } else {
+                    already_stopped_count += 1;
+                }
+            }
+        }
+
+        tracing::info!(
+            "Shutdown summary: {} cancelled, {} already stopped, {} missing callback",
+            cancelled_count, already_stopped_count, no_callback_count
+        );
+
+        // Give processes a moment to exit (but don't wait indefinitely)
+        tracing::info!("Waiting 500ms for processes to exit...");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+
+        // Second pass: check which processes are still running
+        tracing::info!("=== Checking remaining processes ===");
+        for (id, ctx) in contexts.iter() {
+            let status = ctx.status.lock().unwrap_or_else(|e| e.into_inner());
+            let pid = ctx.pid.lock().unwrap_or_else(|e| e.into_inner());
+
+            // Check if process is actually alive
+            if *status == ToolCallStatus::Cancelled && pid.is_some() {
+                let p = pid.unwrap();
+                #[cfg(unix)]
+                {
+                    let alive = std::process::Command::new("kill")
+                        .arg("-0")
+                        .arg(p.to_string())
+                        .output()
+                        .map(|o| o.status.success())
+                        .unwrap_or(false);
+
+                    if alive {
+                        tracing::warn!("!!! Process {} (PID {}) is STILL ALIVE after cancel!", id, p);
+                        // Force kill
+                        let _ = std::process::Command::new("kill")
+                            .arg("-9")
+                            .arg(p.to_string())
+                            .output();
+                        tracing::info!("Force killed PID {}", p);
+                    } else {
+                        tracing::info!("Process {} (PID {}) has exited", id, p);
                     }
                 }
             }
         }
 
-        tracing::info!("All tool contexts shutdown complete");
+        tracing::info!("=== SHUTDOWN_ALL END ===");
     }
 }

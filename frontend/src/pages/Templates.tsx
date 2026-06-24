@@ -29,26 +29,51 @@ function TaskTemplateCard({ template, onEdit, onDelete }: {
       style={{
         height: '100%',
         border: '1px solid var(--separator)',
+        display: 'flex',
+        flexDirection: 'column',
       }}
       styles={{
-        body: { padding: '12px 16px' }
+        body: {
+          padding: '12px 16px',
+          flex: 1,
+          display: 'flex',
+          flexDirection: 'column',
+        }
       }}
-      actions={[
+    >
+      <Card.Meta
+        title={template.name}
+        description={template.description || t('templates.templateDescription')}
+      />
+      <div style={{
+        marginTop: 8,
+        fontSize: 12,
+        color: 'var(--text-tertiary)',
+        flex: 1,
+      }}>
+        ID: {template.id}
+      </div>
+      {/* Buttons at the bottom */}
+      <div style={{
+        marginTop: 'auto',
+        paddingTop: 12,
+        display: 'flex',
+        gap: 8,
+        borderTop: '1px solid var(--separator)',
+      }}>
         <Button
-          key="edit"
           type="text"
           size="small"
           icon={<EditOutlined />}
           onClick={onEdit}
         >
           {t('templates.editTemplate')}
-        </Button>,
+        </Button>
         <Popconfirm
-          key="delete"
           title={t('templates.deleteConfirmTitle')}
           description={t('templates.deleteConfirmContent', { name: template.name })}
           onConfirm={onDelete}
-          okText={t('common.cancel')}
+          okText={t('common.confirm')}
           cancelText={t('common.cancel')}
         >
           <Button
@@ -59,19 +84,7 @@ function TaskTemplateCard({ template, onEdit, onDelete }: {
           >
             {t('templates.deleteTemplate')}
           </Button>
-        </Popconfirm>,
-      ]}
-    >
-      <Card.Meta
-        title={template.name}
-        description={template.description || t('templates.templateDescription')}
-      />
-      <div style={{
-        marginTop: 8,
-        fontSize: 12,
-        color: 'var(--text-tertiary)',
-      }}>
-        ID: {template.id}
+        </Popconfirm>
       </div>
     </Card>
   );

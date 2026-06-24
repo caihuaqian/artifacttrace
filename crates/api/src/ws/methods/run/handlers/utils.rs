@@ -4,7 +4,6 @@ use std::path::PathBuf;
 
 use crate::ws::message::*;
 
-pub use super::super::utils;
 
 /// Validate runs.start request parameters.
 pub fn validate_request(workspace_root: &PathBuf, request: &RunsStartParams, mode: &str) -> Result<(String, String), String> {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Claude CLI Runner - 外部智能体执行入口
 #
-# 位置: external_agents/claude_local_coder/runner.sh
+# 位置: external_agents/claude_code_local/runner.sh
 # 用途: 执行 Claude CLI 并写入 trace.jsonl
 #
 # 使用方式:
@@ -245,11 +245,15 @@ cmd_init() {
   # 合并为完整提示词
   local init_prompt=$(printf '%s\n' "${prompt_parts[@]}")
 
+  # 写入临时文件，避免长文本在 shell 命令中因特殊字符/多行导致解析错误
+  local temp_prompt_file="$LOG_DIR/init_prompt.txt"
+  echo "$init_prompt" > "$temp_prompt_file"
+
   local session_id=$(generate_uuid)
   local claude_output
   local exit_code=0
 
-  claude_output=$(run_with_timeout "claude --print --session-id \"$session_id\" --permission-mode acceptEdits -p \"$init_prompt\"" 2>&1) || exit_code=$?
+  claude_output=$(run_with_timeout "claude --print --session-id \"$session_id\" --permission-mode acceptEdits" < "$temp_prompt_file" 2>&1) || exit_code=$?
 
   local end_ts=$(get_timestamp_ms)
   local duration=$((end_ts - start_ts))
@@ -363,7 +367,7 @@ started_event = {
     "model_call_id": model_call_id,
     "tail": {
         "inputs": [{"data_type": "user_input", "data_id": run_id, "ref_type": "prompt_injection", "size": len(prompt), "content": prompt}],
-        "algorithm": {"algo_type": "external_call", "algo_id": "claude_cli"},
+        "algorithm": {"algo_type": "external_call", "algo_id": "claude_code_local"},
         "configuration": {"session_id": session_id}
     }
 }
@@ -417,7 +421,7 @@ if exit_code == 0:
         "model_call_id": model_call_id,
         "tail": {
             "inputs": [],
-            "algorithm": {"algo_type": "external_call", "algo_id": "claude_cli"},
+            "algorithm": {"algo_type": "external_call", "algo_id": "claude_code_local"},
             "configuration": {"session_id": session_id}
         },
         "head": {
@@ -453,7 +457,7 @@ elif exit_code == 124:
         "model_call_id": model_call_id,
         "tail": {
             "inputs": [],
-            "algorithm": {"algo_type": "external_call", "algo_id": "claude_cli"},
+            "algorithm": {"algo_type": "external_call", "algo_id": "claude_code_local"},
             "configuration": {"session_id": session_id}
         },
         "head": {
@@ -488,7 +492,7 @@ else:
         "model_call_id": model_call_id,
         "tail": {
             "inputs": [],
-            "algorithm": {"algo_type": "external_call", "algo_id": "claude_cli"},
+            "algorithm": {"algo_type": "external_call", "algo_id": "claude_code_local"},
             "configuration": {"session_id": session_id}
         },
         "head": {
@@ -592,6 +596,10 @@ cmd_update_context() {
   # 合并为完整提示词
   local full_prompt=$(printf '%s\n' "${prompt_parts[@]}")
 
+  # 写入临时文件，避免长文本在 shell 命令中因特殊字符/多行导致解析错误
+  local temp_prompt_file="$LOG_DIR/update_context_prompt.txt"
+  echo "$full_prompt" > "$temp_prompt_file"
+
   local start_ts=$(get_timestamp_ms)
 
   cd "$WORKING_DIR"
@@ -605,7 +613,7 @@ cmd_update_context() {
   local claude_output
   local exit_code=0
 
-  claude_output=$(run_with_timeout "claude --print --resume \"$session_id\" --permission-mode acceptEdits -p \"$full_prompt\"" 2>&1) || exit_code=$?
+  claude_output=$(run_with_timeout "claude --print --resume \"$session_id\" --permission-mode acceptEdits" < "$temp_prompt_file" 2>&1) || exit_code=$?
 
   local end_ts=$(get_timestamp_ms)
   local duration=$((end_ts - start_ts))
@@ -646,8 +654,8 @@ started_event = {
     "agent_id": agent_id,
     "model_call_id": model_call_id,
     "tail": {
-        "inputs": [{"data_type": "context_update", "data_id": run_id, "ref_type": "prompt_injection", "size": len(prompt), "content": prompt}],
-        "algorithm": {"algo_type": "external_call", "algo_id": "claude_local_coder"},
+        "inputs": [{"data_type": "context", "data_id": run_id, "ref_type": "prompt_injection", "size": len(prompt), "content": prompt}],
+        "algorithm": {"algo_type": "external_call", "algo_id": "claude_code_local"},
         "configuration": {"session_id": session_id, "update_type": "update_context"}
     }
 }
@@ -662,7 +670,7 @@ completed_event = {
     "model_call_id": model_call_id,
     "tail": {
         "inputs": [],
-        "algorithm": {"algo_type": "external_call", "algo_id": "claude_local_coder"},
+        "algorithm": {"algo_type": "external_call", "algo_id": "claude_code_local"},
         "configuration": {"session_id": session_id, "update_type": "update_context"}
     },
     "head": {

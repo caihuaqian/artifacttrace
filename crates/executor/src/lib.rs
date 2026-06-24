@@ -19,7 +19,7 @@ pub use error::ExecutorError;
 pub use tool::{Tool, ToolError, ToolOutput};
 pub use registry::ToolRegistry;
 pub use context::{RunnerContext, StepContext, StepEventCallback};
-pub use tool_context::{ToolContext, ToolContextEventType, ToolContextEventCallback, stream_output};
+pub use tool_context::{ToolContext, ToolContextEventType, ToolContextEventCallback, ProcessSourceType, stream_output};
 pub use tool_context_registry::{ToolContextRegistry, init_tool_context_registry, get_tool_context_registry};
 pub use agentic_loop::{AgenticLoop, LoopConfig, LoopOutcome, LoopExecutionSummary, ToolCallResult, ToolStep, EventCallback};
 pub use external_loop::{

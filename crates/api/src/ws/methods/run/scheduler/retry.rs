@@ -12,12 +12,10 @@ use artifacttrace_executor::{
     register_builtin_tools,
 };
 use artifacttrace_executor::mcp::manager::get_mcp_manager;
-use artifacttrace_llm::ChatMessage;
 use tokio::sync::mpsc;
 
-use crate::run_registry::get_run_registry;
 use crate::history::get_history_manager;
-use crate::ws::methods::run::scheduler::{build_full_prompt, build_messages_from_result, PromptBuildResult};
+use crate::ws::methods::run::scheduler::{build_full_prompt, build_messages_from_result};
 
 use super::super::utils;
 use super::events::create_event_forwarding_callback;

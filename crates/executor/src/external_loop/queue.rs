@@ -22,7 +22,6 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{RwLock, Notify};
 
-use crate::error::ExecutorError;
 
 /// 全局 ExternalAgentQueue 单例
 static EXTERNAL_AGENT_QUEUE: std::sync::OnceLock<Arc<ExternalAgentQueue>> = std::sync::OnceLock::new();

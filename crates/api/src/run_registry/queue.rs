@@ -1,6 +1,6 @@
 //! Queue operations for run registry
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 
 use super::{QueuedRunRequest, RunRegistry, RunningRun};
 use crate::ws::methods::run::utils;

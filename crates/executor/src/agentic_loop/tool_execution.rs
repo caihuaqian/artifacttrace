@@ -8,14 +8,13 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use artifacttrace_llm::ToolCallRequest;
-use artifacttrace_core::{ToolCallStatus, ToolCallInfo};
+use artifacttrace_core::ToolCallStatus;
 
-use super::types::{AgenticLoop, ToolCallResult, ToolStep};
+use super::types::{AgenticLoop, ToolCallResult};
 use crate::context::RunnerContext;
 use crate::tool::{ToolError, ToolOutput};
-use crate::tool_context::{ToolContext, ToolContextEventType};
+use crate::tool_context::ToolContext;
 use crate::tool_context_registry::get_tool_context_registry;
-use crate::{CommitType, BlobInfo};
 
 impl AgenticLoop {
     /// Execute tool calls with trace recording.
@@ -144,7 +143,7 @@ impl AgenticLoop {
         &self,
         call: &ToolCallRequest,
         ctx: &RunnerContext,
-        step_id: &str,
+        _step_id: &str,
         tool: &Arc<dyn crate::tool::Tool>,
     ) -> Arc<ToolContext> {
         use std::sync::Mutex;
@@ -184,6 +183,9 @@ impl AgenticLoop {
             mode: ctx.mode.clone(),
             injection_plan: ctx.injection_plan.clone(),
             event_callback: self.streaming_callback.clone(),
+            persistent: false,
+            persistent_name: None,
+            source_type: crate::tool_context::ProcessSourceType::Shell,
         };
 
         Arc::new(tool_ctx)

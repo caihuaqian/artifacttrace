@@ -317,11 +317,24 @@ export interface BackgroundToolStatusInfo {
   command?: string;
   output_buffer?: string;
   arguments?: Record<string, unknown>;
+  /// 是否为常驻服务
+  persistent?: boolean;
+  /// 常驻服务名称
+  persistent_name?: string;
+  /// 进程来源类型
+  source_type?: 'shell' | 'mcp_stdio' | 'chrome' | 'daemon';
 }
 
-//! List running background tools
-export async function toolsListRunning(): Promise<{ tools: BackgroundToolStatusInfo[]; total: number }> {
-  const response: WsMessage = await getWsClient().send('tools.list_running', {});
+//! List running background tools with optional filters
+export interface ToolsListRunningFilter {
+  task_id?: string;
+  persistent_only?: boolean;
+}
+
+export async function toolsListRunning(
+  filter?: ToolsListRunningFilter
+): Promise<{ tools: BackgroundToolStatusInfo[]; total: number }> {
+  const response: WsMessage = await getWsClient().send('tools.list_running', filter || {});
   if (response.payload && typeof response.payload === 'object') {
     return response.payload as { tools: BackgroundToolStatusInfo[]; total: number };
   }

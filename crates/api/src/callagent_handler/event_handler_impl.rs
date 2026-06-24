@@ -6,7 +6,7 @@
 use std::future::Future;
 use std::pin::Pin;
 use artifacttrace_executor::{ExternalAgentEventHandler, get_external_agent_queue};
-use artifacttrace_core::{SessionYaml, TraceEvent};
+use artifacttrace_core::SessionYaml;
 use crate::run_registry::get_run_registry;
 use crate::config::get_workspace_root;
 

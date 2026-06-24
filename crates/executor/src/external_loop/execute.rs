@@ -3,15 +3,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::{channel, Sender, Receiver};
+use std::sync::mpsc::channel;
 
-use artifacttrace_core::{RunnerEnv, SessionStatus, ExternalCallResult, SessionYaml, TraceEvent};
+use artifacttrace_core::{RunnerEnv, SessionYaml};
 
 use crate::error::ExecutorError;
 
 use super::types::{OutputCallback, TraceEventCallback, RunnerResult, InputFiles, RunDirConfig};
 use super::RunDir;
-use super::ExternalAgentRegistry;
 use super::runner_caller::build_runner_command;
 use super::trace_watcher::spawn_trace_watcher;
 use super::pty_executor::execute_with_pty;
@@ -284,7 +283,7 @@ async fn execute(
     let selected_content_file_path = input_dir.join("selected_content.md");
     let history_summary_file_path = input_dir.join("history_summary.md");
     let recent_conversation_file_path = input_dir.join("recent_conversation.md");
-    let context_update_file_path = input_dir.join("context_update.md");
+    let _context_update_file_path = input_dir.join("context_update.md");
     let injection_plan_file_path = input_dir.join("injection_plan.json");
 
     let session_yaml_file = workspace_dir
@@ -370,6 +369,7 @@ async fn execute(
     let exit_status = execute_with_pty(
         &shell_cmd,
         &task_dir,
+        Some(&workspace_dir),
         session.default_timeout_secs as u64,
         &run_id,
         &agent_id,

@@ -349,7 +349,7 @@ fn estimate_file_tokens(path: &PathBuf) -> u64 {
         estimate_tokens(&content)
     } else {
         // 如果无法读取（可能是二进制），使用文件大小估算
-        let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        let _size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
         // 二进制文件不注入文本，估算为 0
         0
     }

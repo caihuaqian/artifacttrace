@@ -7,11 +7,10 @@ use actix_web::web;
 use futures_util::StreamExt;
 use std::time::{Duration, Instant};
 use tokio::time::interval;
-use tokio::sync::{mpsc, broadcast};
+use tokio::sync::mpsc;
 use std::collections::HashSet;
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use artifacttrace_core::TraceEventType;
 
 use crate::ws::message::*;
 use crate::ws::methods::*;

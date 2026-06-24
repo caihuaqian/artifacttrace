@@ -133,7 +133,7 @@ impl Tool for GlobTool {
             }
         }
 
-        let duration = start.elapsed();
+        let _duration = start.elapsed();
 
         ctx.complete(serde_json::json!({
             "pattern": pattern,

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+#[allow(unused_imports)]
 use portable_pty::{PtySize, CommandBuilder, native_pty_system, ExitStatus, ChildKiller};
 
 use crate::error::ExecutorError;
@@ -16,6 +17,7 @@ use super::types::OutputCallback;
 pub async fn execute_with_pty(
     shell_cmd: &str,
     working_dir: &PathBuf,
+    workspace_dir: Option<&std::path::Path>,
     timeout_secs: u64,
     run_id: &str,
     agent_id: &str,
@@ -50,10 +52,11 @@ pub async fn execute_with_pty(
         cmd.cwd(working_dir);
 
         // 设置打包的 Node/Playwright 环境（兼容已有 PATH）
-        if let Some((path, node_path)) = build_env_for_external_agent() {
+        // 优先用 workspace_dir 下的 node_playwright（找不到再回退到 exe 同目录）
+        if let Some((path, node_path)) = build_env_for_external_agent(workspace_dir) {
             cmd.env("PATH", path);
             cmd.env("NODE_PATH", node_path);
-            tracing::info!("execute_with_pty: set bundled PATH and NODE_PATH");
+            tracing::info!("execute_with_pty: set bundled PATH and NODE_PATH (workspace_dir={:?})", workspace_dir);
         }
     }
 
@@ -65,14 +68,15 @@ pub async fn execute_with_pty(
         cmd.cwd(working_dir);
 
         // 设置打包的 Node/Playwright 环境（兼容已有 PATH）
-        if let Some((path, node_path)) = build_env_for_external_agent() {
+        // 优先用 workspace_dir 下的 node_playwright（找不到再回退到 exe 同目录）
+        if let Some((path, node_path)) = build_env_for_external_agent(workspace_dir) {
             cmd.env("PATH", path);
             cmd.env("NODE_PATH", node_path);
-            tracing::info!("execute_with_pty: set bundled PATH and NODE_PATH");
+            tracing::info!("execute_with_pty: set bundled PATH and NODE_PATH (workspace_dir={:?})", workspace_dir);
         }
     }
 
-    let mut child = match pair.slave.spawn_command(cmd) {
+    let child = match pair.slave.spawn_command(cmd) {
         Ok(c) => c,
         Err(e) => {
             tracing::error!("execute_with_pty: failed to spawn command: {}", e);
@@ -102,7 +106,7 @@ pub async fn execute_with_pty(
     let callback_clone = output_callback.map(|cb| Arc::clone(cb));
 
     tokio::spawn(async move {
-        tokio::task::spawn_blocking(move || {
+        let _ = tokio::task::spawn_blocking(move || {
             let mut buf = [0u8; 4096];
             let mut last_read_time = std::time::Instant::now();
             const NO_OUTPUT_TIMEOUT_MS: u64 = 100;
@@ -160,7 +164,7 @@ pub async fn execute_with_pty(
         if cancel_flag.load(Ordering::SeqCst) {
             tracing::info!("execute_with_pty: cancel flag detected, sending SIGTERM");
             if let Ok(mut c) = child_mutex.lock() {
-                c.kill();
+                let _ = c.kill();
             }
 
             match tokio::time::timeout(Duration::from_secs(3), &mut completion_rx).await {
@@ -172,7 +176,7 @@ pub async fn execute_with_pty(
         if start_wait.elapsed() >= timeout_dur {
             tracing::warn!("execute_with_pty: timeout after {}s", timeout_secs);
             if let Ok(mut c) = child_mutex.lock() {
-                c.kill();
+                let _ = c.kill();
             }
             return Err(ExecutorError::IoError(format!("Timeout after {}s", timeout_secs)));
         }

@@ -2,8 +2,7 @@
 //!
 //! 管理 artifact 同步到知识库的状态记录
 
-use rusqlite::{params, OptionalExtension, Connection};
-use std::sync::MutexGuard;
+use rusqlite::{params, OptionalExtension};
 
 use crate::error::{IndexerError, Result};
 use crate::schema::ArtifactSyncStatus;
@@ -166,7 +165,7 @@ pub fn list_artifacts_needing_sync(
     knowledge_id: &str,
     current_hashes: &std::collections::HashMap<String, String>,
 ) -> Result<Vec<(String, Option<ArtifactSyncStatus>)>> {
-    let conn = store.get_conn()?;
+    let _conn = store.get_conn()?;
 
     // 获取所有已同步到该知识库的记录
     let synced_records = list_sync_status_by_knowledge(store, knowledge_id)?;

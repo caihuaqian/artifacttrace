@@ -10,7 +10,7 @@
 //! - How to create new external agents
 //! - The difference between templates and existing agents
 
-use super::types::{TeamContextData, BuiltinAgentInfo, ExternalAgentInfo};
+use super::types::TeamContextData;
 
 /// Build Layer 2: Team Context.
 ///
@@ -72,7 +72,7 @@ pub fn build_team_context_layer(data: &Option<TeamContextData>) -> Option<String
     } else {
         section.push_str("| agentId | 来源模板 | 状态 | 调用方式 |\n|---------|----------|------|----------|\n");
         for agent in &team_data.external_agents {
-            let summary = agent.last_run_summary.as_deref().unwrap_or("-");
+            let _summary = agent.last_run_summary.as_deref().unwrap_or("-");
             section.push_str(&format!("| {} | {} | {} | call_agent |\n",
                 agent.agent_id, agent.template_id, agent.status));
         }

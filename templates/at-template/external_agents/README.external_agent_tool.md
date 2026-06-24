@@ -63,7 +63,7 @@
   → 捕获 stdout/stderr 写入文件
 
 步骤 7: 解析 init 结果
-  → 读取 $RUN_DIR/custom_env_vars.sh
+  → 读取 $OUTPUT_DIR/custom_env_vars.sh
   → 解析所有 KEY=VALUE 变量
   → 合并到 {agent_id}.yaml 的 custom_env_vars（init 返回值优先）
 
@@ -144,7 +144,7 @@ last_run_at: null
 
 ### 4.2 runner.sh init 返回的环境变量
 
-runner.sh 写入 `$RUN_DIR/custom_env_vars.sh`：
+runner.sh 写入 `$OUTPUT_DIR/custom_env_vars.sh`：
 
 ```bash
 # custom_env_vars.sh - runner.sh init 输出的环境变量

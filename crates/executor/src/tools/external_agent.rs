@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::tool::{Tool, require_str};
 use crate::tool_context::ToolContext;
 use crate::external_loop::{ExternalAgentRegistry, execute_init};
+#[allow(unused_imports)]
 use crate::tools::call_agent::{get_external_agent_event_handler, ExternalAgentEventHandler,
     get_external_agent_history_provider};
 
@@ -144,7 +145,7 @@ impl ExternalAgentTool {
             for entry in entries.flatten() {
                 let path = entry.path();
                 if path.extension().map(|e| e == "yaml").unwrap_or(false) {
-                    if let Some(agent_id) = path.file_stem().and_then(|s| s.to_str()) {
+                    if let Some(_agent_id) = path.file_stem().and_then(|s| s.to_str()) {
                         if let Ok(session) = read_session_yaml_core(&path) {
                             agents.push(serde_json::json!({
                                 "agent_id": session.agent_id,

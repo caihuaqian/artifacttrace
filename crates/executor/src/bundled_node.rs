@@ -257,8 +257,12 @@ pub fn build_compatible_node_path(bundled_info: &BundledNodeInfo) -> String {
 /// 为外部智能体构建完整的环境变量
 ///
 /// 返回需要额外设置的环境变量（PATH 和 NODE_PATH）
-pub fn build_env_for_external_agent() -> Option<(String, String)> {
-    let bundled_info = find_bundled_node_playwright();
+///
+/// `workspace_root`: 外部智能体的 workspace 根目录（即放置 node_playwright 的目录）。
+/// 优先从 `workspace_root/node_playwright` 查找打包的 Node/Playwright；
+/// 为 `None` 时回退到可执行文件同目录。
+pub fn build_env_for_external_agent(workspace_root: Option<&std::path::Path>) -> Option<(String, String)> {
+    let bundled_info = find_bundled_node_playwright_with_workspace(workspace_root.map(|p| p.to_path_buf()));
     if !bundled_info.found {
         return None;
     }

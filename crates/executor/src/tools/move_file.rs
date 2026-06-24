@@ -8,7 +8,7 @@ use async_trait::async_trait;
 
 use crate::tool::{Tool, require_str, soft_error_param};
 use crate::tool_context::ToolContext;
-use artifacttrace_workspace::{FuzzyMatchResult, fuzzy_match_path};
+use artifacttrace_workspace::fuzzy_match_path;
 
 /// Tool for moving or renaming files and directories.
 pub struct MoveFileTool;
@@ -121,7 +121,7 @@ impl Tool for MoveFileTool {
             return;
         }
 
-        let duration = start.elapsed();
+        let _duration = start.elapsed();
 
         let mut result = serde_json::json!({
             "source": matched_source_str,

@@ -25,7 +25,7 @@ impl AgenticLoop {
     ) -> Result<LlmResponse, ExecutorError> {
         let cancellation_check_interval = Duration::from_millis(100);
         let check_count = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let check_count_clone = Arc::clone(&check_count);
+        let _check_count_clone = Arc::clone(&check_count);
 
         match self.llm.respond_stream(messages, tool_defs).await {
             Ok(mut stream) => {

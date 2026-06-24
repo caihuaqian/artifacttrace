@@ -24,6 +24,7 @@ mod types;
 mod execute;
 mod trace_watcher;
 mod pty_executor;
+pub use pty_executor::execute_with_pty;
 mod legacy;
 
 pub use registry::ExternalAgentRegistry;

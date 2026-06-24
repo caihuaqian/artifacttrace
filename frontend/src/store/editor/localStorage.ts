@@ -114,17 +114,20 @@ export function detectFileType(fileName: string): FileType {
   // 图片类型 (P0: 已实现预览)
   if (['png', 'jpg', 'jpeg', 'gif', 'bmp', 'ico', 'svg', 'webp'].includes(ext)) return 'image';
 
-  // 文档类型 (P0: pdf 已实现预览)
-  if (['pdf'].includes(ext)) return 'document';
+  // 文档类型 (P0: pdf 已实现预览; P1: docx 已实现预览)
+  if (['pdf', 'docx'].includes(ext)) return 'document';
 
   // 表格类型 (P1: 已实现预览)
   if (['xls', 'xlsx', 'csv'].includes(ext)) return 'spreadsheet';
 
-  // 演示类型 (P2: 暂未实现预览，归类为 binary)
-  if (['ppt', 'pptx'].includes(ext)) return 'binary';
+  // 演示类型 (P2: pptx 已实现预览)
+  if (['pptx'].includes(ext)) return 'presentation';
 
-  // Word 类型 (P2/P3: 暂未实现预览，归类为 binary)
-  if (['doc', 'docx'].includes(ext)) return 'binary';
+  // PPT 旧格式 (P3: 暂未实现预览，归类为 binary)
+  if (['ppt'].includes(ext)) return 'binary';
+
+  // Word 旧格式 (P3: 暂未实现预览，归类为 binary)
+  if (['doc'].includes(ext)) return 'binary';
 
   // 音频类型 (P3: 暂未实现，归类为 binary)
   if (['mp3', 'wav', 'ogg', 'flac', 'aac'].includes(ext)) return 'binary';

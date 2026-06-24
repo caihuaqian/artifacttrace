@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use artifacttrace_core::{TraceEvent, TraceEventType};
+use artifacttrace_core::TraceEvent;
 use artifacttrace_trace::{FileTracer, Tracer};
 use tokio::sync::broadcast;
 
@@ -54,7 +54,7 @@ impl RunRegistry {
         }
 
         // Create resources
-        let (event_tx, cancelled, tracer) = {
+        let (event_tx, _cancelled, tracer) = {
             let mut runs = self.runs.write().await;
             let (tx, _) = broadcast::channel(256);
             let cancelled = Arc::new(AtomicBool::new(false));

@@ -21,7 +21,7 @@ use crate::history::get_history_manager;
 use crate::config::get_workspace_root;
 
 use super::super::utils;
-use super::events::{parse_executor_event, create_event_forwarding_callback};
+use super::events::create_event_forwarding_callback;
 use super::history::{parse_request_params, create_return_run};
 use super::prompt_utils::{build_full_prompt, build_messages_from_result};
 use super::retry::handle_retry_after_compact;

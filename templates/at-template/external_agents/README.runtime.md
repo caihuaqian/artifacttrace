@@ -10,7 +10,7 @@ runner.sh 的五个命令与框架的交互入口如下：
 |------|--------------|------|------|
 | `init` | `external_agent` tool (action=create) | ✅ 已实现 | 创建 Agent 实例时自动调用 init |
 | `send` | `runs.start` API | ✅ 已实现 | 用户启动 Run 时调用 send 发送消息 |
-| `update-context` | 待设计 | ⏳ 待实现 | 向已有 session 注入上下文更新 |
+| `update-context` | 待接入 | 📌 已确认协议 | 向已有 session 注入历史摘要和最近对话 |
 | `takeover` | 待设计 | ⏳ 待实现 | 用户手动接管会话 |
 | `status` | 待设计 | ⏳ 待实现 | 查询 session 状态 |
 
@@ -29,6 +29,7 @@ send:
 ```
 update-context:
   建议: WebSocket: external_agent(action=update-context) 或新增 runs.update-context API
+  输入: HISTORY_SUMMARY_FILE + RECENT_CONVERSATION_FILE
 
 takeover:
   建议: WebSocket: external_agent(action=takeover) 或前端直接调用
@@ -60,8 +61,8 @@ status:
 
 | 变量名 | 来源 | 说明 | 命令 |
 |--------|------|------|------|
-| `HISTORY_SUMMARY_FILE` | 框架生成 | `$INPUT_DIR/history_summary.md`，压缩的历史摘要 | send |
-| `RECENT_CONVERSATION_FILE` | 框架生成 | `$INPUT_DIR/recent_conversation.md`，最近完整对话 | send |
+| `HISTORY_SUMMARY_FILE` | 框架生成 | `$INPUT_DIR/history_summary.md`，压缩的历史摘要 | send, update-context |
+| `RECENT_CONVERSATION_FILE` | 框架生成 | `$INPUT_DIR/recent_conversation.md`，最近完整对话 | send, update-context |
 
 #### Layer 4: Task Context（任务上下文）
 
@@ -274,7 +275,7 @@ $OUTPUT_DIR/
 ```json
 {
   "runId": "run_xxx",
-  "agentId": "claude_local_coder",
+  "agentId": "claude_code_local",
   "status": "completed",
   "sessionId": "session_xxx",
   "summary": "已完成 T-03，实现了核心功能并修改 3 个文件。",
@@ -305,8 +306,8 @@ $RUN_DIR/
 ├── env.sh              # 框架生成
 ├── input/              # 输入目录
 │   ├── msg.md          # 用户消息
-│   ├── context_update.md  # update-context 时
-│   ├── history_summary.md # send 时
+│   ├── history_summary.md     # send/update-context 时
+│   ├── recent_conversation.md # send/update-context 时
 │   └── selected_content.md
 ├── output/             # 输出目录（空）
 ├── log/                # 日志目录
@@ -326,7 +327,7 @@ $RUN_DIR/
 ├── log/
 │   └── debug.log       # 可选
 ├── state/
-└── trace.jsonl         # send 时
+└── trace.jsonl         # send/update-context 时
 ```
 
 ## 3. 执行生命周期
@@ -449,23 +450,26 @@ Trace Watcher (实时)
     │
     │  WebSocket: external_agent.update_context
     │  agent_id: my_kimi
-    │  context_update: "任务 T-03 已完成，请继续 T-04..."
+    │  同步最新历史摘要和最近对话
     │
     ▼
 external_agent.update_context handler
     │
     │  1. 创建 $RUN_DIR 目录
     │  2. 写入 env.sh（从 yaml 读取 SESSION_ID）
-    │  3. 写入 INPUT_DIR/context_update.md
-    │  4. 启动 PTY 执行 runner.sh update-context
+    │  3. 写入 INPUT_DIR/history_summary.md
+    │  4. 写入 INPUT_DIR/recent_conversation.md
+    │  5. 启动 PTY 执行 runner.sh update-context
     │
     ▼
 runner.sh update-context
     │
-    │  1. 从 $CONTEXT_UPDATE_FILE 读取上下文更新
-    │  2. 使用 $SESSION_ID 恢复会话
-    │  3. 注入上下文到外部 agent
-    │  4. 写入 OUTPUT_DIR/return.json
+    │  1. 从 $HISTORY_SUMMARY_FILE 读取历史摘要
+    │  2. 从 $RECENT_CONVERSATION_FILE 读取最近对话
+    │  3. 使用 $SESSION_ID 恢复会话
+    │  4. 注入上下文到外部 agent
+    │  5. 写入 RUN_DIR/trace.jsonl
+    │  6. 写入 OUTPUT_DIR/return.json
     │
     ▼
 框架

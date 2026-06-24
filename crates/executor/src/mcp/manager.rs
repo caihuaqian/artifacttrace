@@ -195,6 +195,58 @@ impl McpManager {
         Ok((client, cached_tools))
     }
 
+    /// Add a single MCP server dynamically (from persistent_services.json).
+    ///
+    /// This method is used by persistent_services.rs to start MCP servers
+    /// that are not in settings.json but in persistent_services.json.
+    pub async fn add_server(
+        &self,
+        config: &McpServerConfig,
+        workspace_root: Option<String>,
+    ) -> Result<(), String> {
+        let mut clients = self.clients.write().await;
+        let mut tool_cache = self.tool_cache.write().await;
+
+        // Check if already exists
+        if clients.contains_key(&config.name) {
+            return Err(format!("Server '{}' already exists", config.name));
+        }
+
+        // Initialize the server
+        let (client, tools) = self.init_server(config, workspace_root).await?;
+
+        let tools_count = tools.len();
+
+        clients.insert(config.name.clone(), client);
+        tool_cache.insert(config.name.clone(), tools);
+
+        tracing::info!(
+            "Added MCP server '{}' with {} tool(s)",
+            config.name,
+            tools_count
+        );
+
+        Ok(())
+    }
+
+    /// Remove a single MCP server.
+    ///
+    /// Used by persistent_services.rs to stop/remove MCP servers.
+    pub async fn remove_server(&self, server_name: &str) -> Result<(), String> {
+        let mut clients = self.clients.write().await;
+        let mut tool_cache = self.tool_cache.write().await;
+
+        if let Some(client) = clients.remove(server_name) {
+            // Shutdown the client
+            let _ = client.shutdown().await;
+            tool_cache.remove(server_name);
+            tracing::info!("Removed MCP server '{}'", server_name);
+            Ok(())
+        } else {
+            Err(format!("Server '{}' not found", server_name))
+        }
+    }
+
     /// Register all MCP tools with the tool registry.
     ///
     /// This uses the cached tool list for quick registration.

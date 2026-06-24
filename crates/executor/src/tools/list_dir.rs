@@ -134,7 +134,7 @@ impl Tool for ListDirTool {
             return;
         }
 
-        let duration = start.elapsed();
+        let _duration = start.elapsed();
 
         ctx.complete(serde_json::json!({
             "path": path_str,

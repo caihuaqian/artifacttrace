@@ -38,6 +38,7 @@ interface MemoryGatewayState {
 
   // Actions
   checkStatus: () => Promise<void>;
+  testConnection: (url: string) => Promise<{ success: boolean; healthStatus?: string; error?: string }>;
   startGateway: (port?: number) => Promise<void>;
   stopGateway: () => Promise<void>;
   restartGateway: () => Promise<void>;
@@ -108,6 +109,19 @@ export const useMemoryGatewayStore = create<MemoryGatewayState>((set) => ({
         error: `获取状态失败: ${e}`,
         isLoading: false,
       });
+    }
+  },
+
+  // 测试连接（通过后端代理，避免跨域）
+  testConnection: async (url: string) => {
+    try {
+      const result = await apiPost<{ success: boolean; healthStatus?: string; error?: string }>(
+        '/api/memory-gateway/test',
+        { url }
+      );
+      return result;
+    } catch (e) {
+      return { success: false, error: String(e) };
     }
   },
 

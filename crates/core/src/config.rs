@@ -65,6 +65,183 @@ fn default_init_timeout() -> u64 { 60 }
 fn default_mcp_timeout() -> u64 { 30 }
 
 // ============================================================================
+// Persistent Services Configuration (常驻服务配置)
+// ============================================================================
+
+/// 常驻服务类型
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PersistentServiceType {
+    /// MCP stdio server (启动子进程)
+    McpStdio,
+    /// MCP HTTP server (远程服务)
+    McpHttp,
+    /// 用户脚本 (.sh/.bat)
+    Script,
+    /// Chrome CDP
+    Chrome,
+    /// 其他后台服务
+    Daemon,
+}
+
+impl std::fmt::Display for PersistentServiceType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PersistentServiceType::McpStdio => write!(f, "mcp_stdio"),
+            PersistentServiceType::McpHttp => write!(f, "mcp_http"),
+            PersistentServiceType::Script => write!(f, "script"),
+            PersistentServiceType::Chrome => write!(f, "chrome"),
+            PersistentServiceType::Daemon => write!(f, "daemon"),
+        }
+    }
+}
+
+/// 常驻服务配置
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PersistentServiceConfig {
+    /// 服务名称 (唯一标识)
+    pub name: String,
+
+    /// 服务类型
+    #[serde(rename = "type")]
+    pub service_type: PersistentServiceType,
+
+    /// 启动命令 (mcp_stdio, daemon 类型用)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+
+    /// 命令参数
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+
+    /// 环境变量
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub env: HashMap<String, String>,
+
+    /// 脚本路径 (script 类型用，相对于 workdir)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+
+    /// 关联的任务 ID (script/daemon 类型用，可选)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+
+    /// 工作目录 (script, daemon 类型用，相对于 workspace)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workdir: Option<String>,
+
+    /// Chrome CDP 端口 (chrome 类型用)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+
+    /// MCP HTTP URL (mcp_http 类型用)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+
+    /// 是否自动启动
+    #[serde(default, rename = "autoStart")]
+    pub auto_start: bool,
+
+    /// 服务描述
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+
+    /// 初始化超时时间（秒）(default: 60)
+    #[serde(rename = "initTimeoutSeconds", default = "default_init_timeout")]
+    pub init_timeout_seconds: u64,
+
+    /// 普通请求超时时间（秒）(default: 30)
+    #[serde(rename = "timeoutSeconds", default = "default_mcp_timeout")]
+    pub timeout_seconds: u64,
+}
+
+impl PersistentServiceConfig {
+    /// 从 McpServerConfig 创建 (用于迁移)
+    pub fn from_mcp(mcp: &McpServerConfig) -> Self {
+        match &mcp.transport {
+            McpTransportConfig::Stdio { command, args, env } => Self {
+                name: mcp.name.clone(),
+                service_type: PersistentServiceType::McpStdio,
+                command: Some(command.clone()),
+                args: args.clone(),
+                env: env.clone(),
+                path: None,
+                task_id: None,
+                workdir: None,
+                port: None,
+                url: None,
+                auto_start: mcp.enabled,
+                description: None,
+                init_timeout_seconds: mcp.init_timeout_seconds,
+                timeout_seconds: mcp.timeout_seconds,
+            },
+            McpTransportConfig::Http { url } => Self {
+                name: mcp.name.clone(),
+                service_type: PersistentServiceType::McpHttp,
+                command: None,
+                args: Vec::new(),
+                env: HashMap::new(),
+                path: None,
+                task_id: None,
+                workdir: None,
+                port: None,
+                url: Some(url.clone()),
+                auto_start: mcp.enabled,
+                description: None,
+                init_timeout_seconds: mcp.init_timeout_seconds,
+                timeout_seconds: mcp.timeout_seconds,
+            },
+        }
+    }
+
+    /// 转换为 McpServerConfig (用于启动 MCP)
+    pub fn to_mcp_config(&self) -> Option<McpServerConfig> {
+        match self.service_type {
+            PersistentServiceType::McpStdio => Some(McpServerConfig {
+                name: self.name.clone(),
+                transport: McpTransportConfig::Stdio {
+                    command: self.command.clone().unwrap_or_default(),
+                    args: self.args.clone(),
+                    env: self.env.clone(),
+                },
+                enabled: self.auto_start,
+                init_timeout_seconds: self.init_timeout_seconds,
+                timeout_seconds: self.timeout_seconds,
+            }),
+            PersistentServiceType::McpHttp => Some(McpServerConfig {
+                name: self.name.clone(),
+                transport: McpTransportConfig::Http {
+                    url: self.url.clone().unwrap_or_default(),
+                },
+                enabled: self.auto_start,
+                init_timeout_seconds: self.init_timeout_seconds,
+                timeout_seconds: self.timeout_seconds,
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// 常驻服务配置文件结构
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PersistentServicesConfig {
+    /// 配置版本
+    pub version: u32,
+
+    /// 服务列表
+    pub services: Vec<PersistentServiceConfig>,
+}
+
+impl Default for PersistentServicesConfig {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            services: Vec::new(),
+        }
+    }
+}
+
+// ============================================================================
 // Settings Configuration
 // ============================================================================
 

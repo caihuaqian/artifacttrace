@@ -867,7 +867,7 @@ started_event = {
     "agent_id": agent_id,
     "model_call_id": model_call_id,
     "tail": {
-        "inputs": [{"data_type": "context_update", "data_id": run_id, "ref_type": "prompt_injection", "size": len(prompt), "content": prompt}],
+        "inputs": [{"data_type": "context", "data_id": run_id, "ref_type": "prompt_injection", "size": len(prompt), "content": prompt}],
         "algorithm": {"algo_type": "external_call", "algo_id": "gpt_chat"},
         "configuration": {"session_id": session_id, "update_type": "update_context"}
     }

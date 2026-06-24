@@ -83,7 +83,7 @@ pub fn load_history_messages(
         run_dirs.drain(0..run_dirs.len() - max_runs);
     }
 
-    let run_dirs_count = run_dirs.len();
+    let _run_dirs_count = run_dirs.len();
 
     // 从每个 run 解析消息
     let mut messages = Vec::new();
@@ -154,7 +154,7 @@ pub fn load_agent_history_messages(
         run_dirs.drain(0..run_dirs.len() - max_runs);
     }
 
-    let run_dirs_count = run_dirs.len();
+    let _run_dirs_count = run_dirs.len();
 
     // 解析消息
     let mut messages = Vec::new();

@@ -9,7 +9,7 @@ pub use io::{get_runs_to_compact_count, load_latest_summary_blocking, load_lates
 pub use parse::load_messages_from_runs;
 pub use llm::{get_compact_system_prompt, build_llm_messages, build_mock_tool_definitions, format_messages_for_prompt, call_llm_for_summary, generate_summary};
 
-use super::{CompactResult, HistoryManager, HistorySummary};
+use super::{CompactResult, HistoryManager};
 
 /// 执行 Compact 操作
 ///

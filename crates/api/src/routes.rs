@@ -12,7 +12,7 @@ use crate::ws;
 use crate::ws::methods::init_scheduler;
 use actix_files::NamedFile;
 use actix_web::{get, web, App, HttpRequest, HttpResponse, HttpServer, Responder};
-use artifacttrace_core::{DpmlDataRef, DpmlHead, DpmlTail, TraceEvent};
+use artifacttrace_core::TraceEvent;
 use artifacttrace_executor::mcp::manager::get_mcp_manager;
 use artifacttrace_executor::{get_tool_context_registry, init_tool_context_registry};
 use std::path::PathBuf;
@@ -113,6 +113,16 @@ pub fn create_app(
             "/api/files/{task_id}/move",
             web::post().to(crate::http::move_file),
         )
+        // 复制文件到系统剪贴板（文件引用，可在 Finder/微信粘贴）
+        .route(
+            "/api/files/{task_id}/copy_to_clipboard",
+            web::post().to(crate::http::copy_to_clipboard),
+        )
+        // 从系统剪贴板粘贴文件到目录
+        .route(
+            "/api/files/{task_id}/paste_from_clipboard",
+            web::post().to(crate::http::paste_from_clipboard),
+        )
         // Models API - 代理获取 LLM 模型列表
         .route(
             "/api/models/fetch",
@@ -181,9 +191,18 @@ pub fn create_app(
         .service(crate::http::artifacts_reindex)
         // Memory Gateway API - Memory Gateway 管理
         .service(crate::memory_gateway::memory_gateway_status)
+        .service(crate::memory_gateway::memory_gateway_test)
         .service(crate::memory_gateway::memory_gateway_start)
         .service(crate::memory_gateway::memory_gateway_stop)
         .service(crate::memory_gateway::memory_gateway_restart)
+        // Persistent Services API - 常驻服务配置管理
+        .service(crate::persistent_services::list_services)
+        .service(crate::persistent_services::get_service_handler)
+        .service(crate::persistent_services::add_service_handler)
+        .service(crate::persistent_services::update_service_handler)
+        .service(crate::persistent_services::delete_service_handler)
+        .service(crate::persistent_services::start_service_handler)
+        .service(crate::persistent_services::stop_service_handler)
         // WebSocket 入口
         .route("/ws", actix_web::web::get().to(ws::ws_index))
         // Terminal WebSocket 入口 (PTY streaming)
@@ -311,6 +330,15 @@ pub async fn run_server(host: &str, port: u16) -> std::io::Result<()> {
         tracing::warn!("No settings available, skipping MCP Manager initialization");
     }
 
+    // Initialize Persistent Services and auto-start
+    tracing::info!("Initializing Persistent Services...");
+    if let Err(e) = crate::persistent_services::init_persistent_services() {
+        tracing::warn!("Failed to initialize persistent services: {}", e);
+    } else {
+        // Auto-start services with auto_start=true
+        crate::persistent_services::auto_start_services().await;
+    }
+
     // Initialize file watcher
     let file_watcher_result = start_file_watcher(workspace_root.clone());
     match file_watcher_result {
@@ -355,12 +383,16 @@ pub async fn run_server(host: &str, port: u16) -> std::io::Result<()> {
         tracing::info!("Received Ctrl+C signal, shutting down gracefully...");
 
         // First: shutdown all PTY processes
+        tracing::info!("Calling shutdown_all()...");
         if let Some(reg) = get_tool_context_registry() {
             reg.shutdown_all();
         }
+        tracing::info!("shutdown_all() completed");
 
         // Then: stop HTTP server
+        tracing::info!("Stopping HTTP server...");
         handle.stop(true).await;
+        tracing::info!("HTTP server stopped");
     };
 
     // macOS/Linux 监听 SIGTERM
@@ -373,12 +405,16 @@ pub async fn run_server(host: &str, port: u16) -> std::io::Result<()> {
         tracing::info!("Received SIGTERM signal, shutting down gracefully...");
 
         // First: shutdown all PTY processes
+        tracing::info!("Calling shutdown_all()...");
         if let Some(reg) = get_tool_context_registry() {
             reg.shutdown_all();
         }
+        tracing::info!("shutdown_all() completed");
 
         // Then: stop HTTP server
+        tracing::info!("Stopping HTTP server...");
         handle.stop(true).await;
+        tracing::info!("HTTP server stopped");
     };
 
     #[cfg(not(unix))]

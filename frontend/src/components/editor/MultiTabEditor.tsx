@@ -244,8 +244,9 @@ export default function MultiTabEditor({
               </Button>
             )}
 
-            {/* Document/PDF open in new tab */}
-            {activeTab.fileType === FileType.Document && (
+            {/* Document/PDF open in new tab - only for PDF, not DOCX */}
+            {activeTab.fileType === FileType.Document &&
+             !activeTab.fileName.toLowerCase().endsWith('.docx') && (
               <Button
                 size="small"
                 icon={<ExportOutlined />}
@@ -278,7 +279,11 @@ export default function MultiTabEditor({
             )}
 
             {/* Version history button - opens version history tab */}
-            {!activeTab.isVersionView && !activeTab.isDiffTab && !activeTab.isVersionHistoryTab && (
+            {/* Hide for DOCX files */}
+            {!activeTab.isVersionView &&
+             !activeTab.isDiffTab &&
+             !activeTab.isVersionHistoryTab &&
+             !activeTab.fileName.toLowerCase().endsWith('.docx') && (
               <Button
                 size="small"
                 icon={<HistoryOutlined />}

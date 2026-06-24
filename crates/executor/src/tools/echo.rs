@@ -52,7 +52,7 @@ impl Tool for EchoTool {
         params: serde_json::Value,
         _ctx: Arc<ToolContext>,
     ) {
-        let start = Instant::now();
+        let _start = Instant::now();
         let message = match require_str(&params, "message") {
             Ok(m) => m,
             Err(e) => {
