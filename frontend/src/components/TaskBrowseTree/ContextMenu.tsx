@@ -2,8 +2,8 @@
 
 import { useEditorStore } from '../../store/editorStore';
 import { useInjectionPlanStore } from '../../store/injectionPlanStore';
-import { fileDelete, fileWrite, artifactsMark, artifactsUnmark, fileRead, fileMove } from '../../services/api';
-import { FolderIcon, FileIcon, Trash2, Star, Copy, Plus, ArrowRightLeft, Edit3 } from '../Icons';
+import { fileDelete, fileWrite, artifactsMark, artifactsUnmark, fileRead, fileMove, fileCopyToClipboard, filePasteFromClipboard } from '../../services/api';
+import { FolderIcon, FileIcon, Trash2, Star, Copy, Plus, ArrowRightLeft, Edit3, Terminal } from '../Icons';
 import type { TreeNode } from './types';
 import { message } from 'antd';
 
@@ -16,6 +16,7 @@ interface ContextMenuProps {
   onArtifactChange?: () => void;
   isArtifact: boolean;
   t: (key: string, options?: any) => string;
+  onAddToPersistentService?: (node: TreeNode) => void;
 }
 
 export function TreeNodeContextMenu({
@@ -27,11 +28,15 @@ export function TreeNodeContextMenu({
   onArtifactChange,
   isArtifact,
   t,
+  onAddToPersistentService,
 }: ContextMenuProps) {
   const { openFile, openFileDiffTab, getActiveTab, contents } = useEditorStore();
   const injectionPlan = useInjectionPlanStore((state) => state.plan);
   const addManualFile = useInjectionPlanStore((state) => state.addManualFile);
   const isFolder = node.type === 'folder';
+
+  // 检测是否为 shell 脚本
+  const isShellScript = !isFolder && (node.name.endsWith('.sh') || node.name.endsWith('.bat'));
 
   //! Get current active tab (file A)
   const activeTab = getActiveTab();
@@ -156,6 +161,50 @@ export function TreeNodeContextMenu({
     message.success(t('editor.copied'));
   };
 
+  // 复制文件本体（文件引用）到系统剪贴板，可在 Finder/微信等本地应用粘贴出文件
+  const handleCopyFile = async () => {
+    if (!taskId || isFolder) {
+      onClose();
+      return;
+    }
+    try {
+      const result = await fileCopyToClipboard(taskId, node.path);
+      if (result.fallback === 'text_path') {
+        message.info(t('editor.copied'));
+      } else {
+        message.success(t('editor.copied'));
+      }
+    } catch (e) {
+      console.error('Failed to copy file to clipboard:', e);
+      message.error(e instanceof Error ? e.message : 'Failed to copy file');
+    }
+    onClose();
+  };
+
+  // 从系统剪贴板粘贴文件/图片到当前目录（仅目录显示）
+  const handlePasteFile = async () => {
+    if (!taskId || !isFolder) {
+      onClose();
+      return;
+    }
+    try {
+      const result = await filePasteFromClipboard(taskId, node.path);
+      if (result.kind === 'files') {
+        const count = result.pasted?.length || 0;
+        message.success(t('editor.pastedFiles', { count }));
+      } else if (result.kind === 'image') {
+        message.success(t('editor.pastedImage'));
+      } else {
+        message.info(t('editor.clipboardEmpty'));
+      }
+      // 文件落地后由 file_watcher 推送刷新，无需手动刷新树
+    } catch (e) {
+      console.error('Failed to paste from clipboard:', e);
+      message.error(e instanceof Error ? e.message : 'Failed to paste');
+    }
+    onClose();
+  };
+
   //! Handle compare with current file
   const handleCompareWithCurrent = async () => {
     if (!taskId || !activeTab || !activeTab.filePath) return;
@@ -182,6 +231,16 @@ export function TreeNodeContextMenu({
     } catch (e) {
       console.error('Failed to compare files:', e);
       message.error('读取文件失败');
+    }
+  };
+
+  //! Handle add script to persistent services
+  const handleAddToPersistentService = () => {
+    // 关闭 ContextMenu
+    onClose();
+    // 调用父组件的回调来打开 Modal
+    if (onAddToPersistentService) {
+      onAddToPersistentService(node);
     }
   };
 
@@ -241,6 +300,28 @@ export function TreeNodeContextMenu({
         <Copy size={14} />
         {t('editor.copyFilePath')}
       </button>
+      {/* 复制文件本体（文件引用，可粘贴进 Finder/微信）- 仅文件 */}
+      {!isFolder && (
+        <button
+          onClick={handleCopyFile}
+          style={{
+            width: '100%',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 'var(--space-2)',
+            padding: 'var(--space-2) var(--space-3)',
+            border: 'none',
+            background: 'transparent',
+            cursor: 'pointer',
+            borderRadius: 'var(--radius-sm)',
+            fontSize: 'var(--text-footnote)',
+            color: 'var(--text-primary)',
+          }}
+        >
+          <Copy size={14} />
+          {t('editor.copyFile')}
+        </button>
+      )}
       {/* 分隔线 */}
       <div style={{
         height: 1,
@@ -317,6 +398,50 @@ export function TreeNodeContextMenu({
         >
           <Plus size={14} />
           {t('editor.addToInjectionContext')}
+        </button>
+      )}
+      {/* 设置为常驻服务 - 仅 shell 脚本 */}
+      {isShellScript && (
+        <button
+          onClick={handleAddToPersistentService}
+          style={{
+            width: '100%',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 'var(--space-2)',
+            padding: 'var(--space-2) var(--space-3)',
+            border: 'none',
+            background: 'transparent',
+            cursor: 'pointer',
+            borderRadius: 'var(--radius-sm)',
+            fontSize: 'var(--text-footnote)',
+            color: 'var(--system-purple)',
+          }}
+        >
+          <Terminal size={14} />
+          {t('editor.setAsPersistentService') || '设置为常驻服务'}
+        </button>
+      )}
+      {/* 粘贴文件 - 仅目录 */}
+      {isFolder && (
+        <button
+          onClick={handlePasteFile}
+          style={{
+            width: '100%',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 'var(--space-2)',
+            padding: 'var(--space-2) var(--space-3)',
+            border: 'none',
+            background: 'transparent',
+            cursor: 'pointer',
+            borderRadius: 'var(--radius-sm)',
+            fontSize: 'var(--text-footnote)',
+            color: 'var(--text-primary)',
+          }}
+        >
+          <Copy size={14} />
+          {t('editor.pasteFile')}
         </button>
       )}
       {/* 新建文件夹 */}

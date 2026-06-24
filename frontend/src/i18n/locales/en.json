@@ -171,7 +171,30 @@
     "errorLoadingSettings": "Error loading settings",
     "settingsNotLoaded": "Settings not loaded",
     "checkWorkspaceConfig": "Please check your workspace configuration.",
-    "retry": "Retry"
+    "retry": "Retry",
+    "subprocess": "Subprocess",
+    "health": "Health",
+    "connected": "Connected",
+    "notConnected": "Not Connected",
+    "checkConnection": "Check Connection",
+    "test": "Test",
+    "memoryGatewayManagement": "Memory Gateway Management",
+    "memoryGatewayUrl": "Memory Service URL",
+    "memoryGatewayUrlHint": "Enter Memory service URL, availability will be checked via /health endpoint",
+    "memoryGatewayConnected": "Memory Gateway connected",
+    "memoryGatewayConnectFailed": "Connection failed: ",
+    "memoryGatewayError": "Memory Gateway returned error",
+    "memoryGatewayApis": "Available APIs"
+  },
+  "subprocess": {
+    "totalProcesses": "{{count}} processes",
+    "noProcesses": "No running processes",
+    "mcpServer": "MCP Server",
+    "chrome": "Chrome",
+    "daemon": "Daemon",
+    "shell": "Shell",
+    "selectProcess": "Click a process on the left to view output",
+    "noOutput": "No output yet"
   },
   "chat": {
     "agentMode": "Agent Mode",
@@ -301,6 +324,8 @@
     "viewTrace": "View Trace",
     "newFolder": "New Folder",
     "newFile": "New File",
+    "searchFiles": "Search files...",
+    "noMatchingFiles": "No matching files",
     "delete": "Delete",
     "rename": "Rename",
     "move": "Move",
@@ -314,6 +339,11 @@
     "moveFailed": "Move failed",
     "copyFileName": "Copy File Name",
     "copyFilePath": "Copy File Path",
+    "copyFile": "Copy File",
+    "pasteFile": "Paste File",
+    "pastedFiles": "Pasted {{count}} file(s)",
+    "pastedImage": "Pasted clipboard image",
+    "clipboardEmpty": "Clipboard has no files or image to paste",
     "copied": "Copied",
     "loadFileFailed": "Failed to load file",
     "saveFileFailed": "Failed to save file",
@@ -325,7 +355,9 @@
     "save": "Save",
     "expand": "Expand",
     "addToInjectionContext": "Add to injection context",
-    "addedToInjectionContext": "Added {{name}} to injection context"
+    "addedToInjectionContext": "Added {{name}} to injection context",
+    "setAsPersistentService": "Set as persistent service",
+    "compareWithCurrent": "Compare with current file"
   },
   "runFeed": {
     "seconds": "{{count}}s",

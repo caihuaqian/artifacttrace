@@ -171,7 +171,30 @@
     "errorLoadingSettings": "加载设置错误",
     "settingsNotLoaded": "设置未加载",
     "checkWorkspaceConfig": "请检查工作空间配置。",
-    "retry": "重试"
+    "retry": "重试",
+    "subprocess": "后台进程",
+    "health": "健康状态",
+    "connected": "已连接",
+    "notConnected": "未连接",
+    "checkConnection": "检测连接",
+    "test": "测试",
+    "memoryGatewayManagement": "Memory Gateway 管理",
+    "memoryGatewayUrl": "Memory 服务地址",
+    "memoryGatewayUrlHint": "填写 Memory 服务地址，将通过 /health 接口检测服务可用性",
+    "memoryGatewayConnected": "Memory Gateway 连接成功",
+    "memoryGatewayConnectFailed": "连接失败: ",
+    "memoryGatewayError": "Memory Gateway 返回错误",
+    "memoryGatewayApis": "提供的 API"
+  },
+  "subprocess": {
+    "totalProcesses": "{{count}} 个进程",
+    "noProcesses": "没有运行中的进程",
+    "mcpServer": "MCP 服务",
+    "chrome": "Chrome",
+    "daemon": "守护进程",
+    "shell": "Shell",
+    "selectProcess": "点击左侧进程查看输出",
+    "noOutput": "暂无输出"
   },
   "chat": {
     "agentMode": "Agent 模式",
@@ -301,6 +324,8 @@
     "viewTrace": "查看 Trace",
     "newFolder": "新建文件夹",
     "newFile": "新建文件",
+    "searchFiles": "搜索文件...",
+    "noMatchingFiles": "无匹配文件",
     "delete": "删除",
     "rename": "重命名",
     "move": "移动",
@@ -314,6 +339,11 @@
     "moveFailed": "移动失败",
     "copyFileName": "复制文件名",
     "copyFilePath": "复制文件路径",
+    "copyFile": "复制文件",
+    "pasteFile": "粘贴文件",
+    "pastedFiles": "已粘贴 {{count}} 个文件",
+    "pastedImage": "已粘贴剪贴板图片",
+    "clipboardEmpty": "剪贴板里没有可粘贴的文件/图片",
     "copied": "已复制",
     "loadFileFailed": "加载文件失败",
     "saveFileFailed": "保存文件失败",
@@ -325,7 +355,9 @@
     "save": "保存",
     "expand": "放大",
     "addToInjectionContext": "添加到当前注入上下文",
-    "addedToInjectionContext": "已将 {{name}} 添加到注入上下文"
+    "addedToInjectionContext": "已将 {{name}} 添加到注入上下文",
+    "setAsPersistentService": "设置为常驻服务",
+    "compareWithCurrent": "与当前文件对比"
   },
   "runFeed": {
     "seconds": "{{count}}秒",

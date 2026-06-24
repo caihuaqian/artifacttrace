@@ -47,6 +47,7 @@ export {
   type DpmlHead,
   type DpmlDataRef,
   type BackgroundToolStatusInfo,
+  type ToolsListRunningFilter,
   type ToolsSwitchAsyncResult,
   type AlgorithmRef,
   type SideEffect,
@@ -64,6 +65,8 @@ export {
   fileInfo,
   fileCheckExternal,
   fileMove,
+  fileCopyToClipboard,
+  filePasteFromClipboard,
 } from './fileApi';
 
 // Version API
@@ -212,6 +215,22 @@ export {
   type FailedFile,
   type RefreshTokenResponse,
 } from './knowledgeApi';
+
+// Persistent Services API
+export {
+  listPersistentServices,
+  getPersistentService,
+  addPersistentService,
+  updatePersistentService,
+  deletePersistentService,
+  startPersistentService,
+  stopPersistentService,
+  type PersistentServiceType,
+  type ServiceStatus,
+  type PersistentServiceConfig,
+  type ServiceStatusResponse,
+  type StartServiceResponse,
+} from './persistentServicesApi';
 
 //! Export prompt context (from runApi context)
 export { tasksExportPrompt, type ExportPromptParams, type ExportPromptResult } from './exportApi';

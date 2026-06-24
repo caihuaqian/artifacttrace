@@ -90,3 +90,41 @@ export async function fileMove(taskId: string, source: string, dest: string): Pr
   }
   return response.json();
 }
+
+//! 复制文件到系统剪贴板（文件引用，可在 Finder/微信等本地应用粘贴出文件本体）
+export async function fileCopyToClipboard(taskId: string, path: string): Promise<{
+  success: boolean;
+  count?: number;
+  fallback?: string;
+}> {
+  const response = await fetch(`/api/files/${taskId}/copy_to_clipboard`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path }),
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({ message: response.statusText }));
+    throw new Error(error.message || `Failed to copy file: ${response.statusText}`);
+  }
+  return response.json();
+}
+
+//! 从系统剪贴板粘贴文件/图片到目标目录
+export async function filePasteFromClipboard(taskId: string, destDir: string): Promise<{
+  success: boolean;
+  kind: 'files' | 'image' | 'none';
+  pasted?: string[];
+  renamed?: string[];
+  errors?: string[];
+}> {
+  const response = await fetch(`/api/files/${taskId}/paste_from_clipboard`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dest_dir: destDir }),
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({ message: response.statusText }));
+    throw new Error(error.message || `Failed to paste: ${response.statusText}`);
+  }
+  return response.json();
+}
