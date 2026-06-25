@@ -21,7 +21,7 @@ import { TaskDetailView } from '../../components/TaskDetailView';
 import { ArtifactTraceDrawer } from '../../components/ArtifactTraceDrawer';
 import { AgentStatusBar } from '../../components/AgentStatusBar';
 import { ToolOutputStatusBar } from '../../components/ToolOutputStatusBar';
-import { Loader2, Columns, ChevronLeft, ChevronRight } from '../../components/Icons';
+import { Loader2, ChevronRight } from '../../components/Icons';
 import { TaskHeader } from './components/TaskHeader';
 import { ExpandedFileModal } from './components/ExpandedFileModal';
 import { useTaskState } from './hooks/useTaskState';

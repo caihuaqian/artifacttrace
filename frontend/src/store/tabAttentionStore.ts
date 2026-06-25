@@ -40,7 +40,7 @@ interface TabAttentionState {
     wasEdited: boolean;
   }>;
   //! Focus timer reference (internal)
-  _focusTimer: number | null;
+  _focusTimer: ReturnType<typeof setInterval> | null;
   //! Current focus segment start (internal)
   _currentFocusStart: number | null;
 

@@ -4,7 +4,22 @@
 //!
 //! Configuration file: {workspace}/templates/templates.json
 //!
-//! Format:
+//! Format (new simplified format - id equals directory name):
+//! ```json
+//! {
+//!   "templates": [
+//!     {
+//!       "id": "Research",
+//!       "name": "Research",
+//!       "description": "研究工作的模板，调研、复现、写论文...",
+//!       "agent": "阿排",
+//!       "exists": true
+//!     }
+//!   ]
+//! }
+//! ```
+//!
+//! Legacy format (with explicit directory field, still supported):
 //! ```json
 //! {
 //!   "templates": [
@@ -33,7 +48,7 @@ struct TemplatesConfig {
 /// Template metadata (used in config and API response)
 #[derive(Debug, Serialize, Deserialize)]
 pub struct TemplateInfo {
-    /// Template ID (unique identifier)
+    /// Template ID (unique identifier, also used as directory name)
     pub id: String,
     /// Template display name
     pub name: String,
@@ -41,13 +56,23 @@ pub struct TemplateInfo {
     #[serde(default)]
     pub description: Option<String>,
     /// Template directory name (relative to templates/)
-    pub directory: String,
+    /// If not specified, defaults to id
+    #[serde(default)]
+    pub directory: Option<String>,
     /// Default agent for this template
     #[serde(default)]
     pub agent: Option<String>,
     /// Template directory exists on disk
     #[serde(default)]
     pub exists: bool,
+}
+
+impl TemplateInfo {
+    /// Get the actual directory name for this template
+    /// If directory is not specified, use id
+    pub fn get_directory(&self) -> &str {
+        self.directory.as_ref().unwrap_or(&self.id)
+    }
 }
 
 /// List all templates GET /api/templates
@@ -107,7 +132,7 @@ fn scan_template_directories(templates_dir: &std::path::PathBuf) -> TemplatesCon
                     id: dir_name.to_string(),
                     name: dir_name.to_string(),
                     description: None,
-                    directory: dir_name.to_string(),
+                    directory: None, // 默认使用 id
                     agent: None,
                     exists: true,
                 });
@@ -115,8 +140,8 @@ fn scan_template_directories(templates_dir: &std::path::PathBuf) -> TemplatesCon
         }
     }
 
-    // Sort by directory name
-    templates.sort_by(|a, b| a.directory.cmp(&b.directory));
+    // Sort by id
+    templates.sort_by(|a, b| a.id.cmp(&b.id));
 
     TemplatesConfig { templates }
 }

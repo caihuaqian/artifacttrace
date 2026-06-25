@@ -34,7 +34,6 @@ import {
   LoadingOutlined,
   ApiOutlined,
   CodeOutlined,
-  GlobalOutlined,
   CloudServerOutlined,
   PlayCircleOutlined,
   ChromeOutlined,
@@ -56,7 +55,7 @@ interface TreeNode {
   key: string;
   label: string;
   pid?: number;
-  status: 'running' | 'stopped' | 'configured';
+  status: 'running' | 'stopped' | 'configured' | 'completed' | 'failed' | 'cancelled';
   icon: React.ReactNode;
   isConfigured: boolean; // from persistent_services.json
   isRunning: boolean; // from ToolContextRegistry
@@ -71,7 +70,7 @@ interface SubprocessTab {
   id: string;
   name: string;
   pid?: number;
-  status: 'running' | 'completed' | 'failed' | 'cancelled';
+  status: 'running' | 'stopped' | 'configured' | 'completed' | 'failed' | 'cancelled';
 }
 
 /// Build tree from persistent services + running processes
@@ -397,7 +396,7 @@ function TerminalPanel({
   pid?: number;
   status: 'running' | 'completed' | 'failed' | 'cancelled';
   processName: string;
-  sourceType?: 'shell' | 'mcp_stdio' | 'chrome' | 'daemon' | 'script';
+  sourceType?: 'shell' | 'mcp_stdio' | 'mcp_http' | 'chrome' | 'daemon' | 'script';
   onRefresh: () => void;
 }) {
   const terminalRef = useRef<HTMLDivElement>(null);
@@ -764,12 +763,6 @@ export default function SubprocessSettings() {
   };
 
   const activeProcess = processes.find(p => p.tool_context_id === activeTabId);
-  const activeService = services.find(s => runningByPersistentName(s.name)?.tool_context_id === activeTabId);
-
-  // Helper function (defined inside component for closure)
-  function runningByPersistentName(name: string): BackgroundToolStatusInfo | undefined {
-    return processes.find(p => p.persistent_name === name);
-  }
 
   if (loading && processes.length === 0 && services.length === 0) {
     return (

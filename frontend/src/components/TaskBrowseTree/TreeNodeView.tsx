@@ -7,7 +7,7 @@ import { tasksBrowse, fileMove, addPersistentService } from '../../services/api'
 import type { PersistentServiceConfig } from '../../services/api';
 import { useFolderStatusStore } from '../../store/folderStatusStore';
 import { FolderIcon, FileIcon, ChevronRight, Star, Loader2 } from '../Icons';
-import type { TreeNodeViewProps, DragItem } from './types';
+import type { TreeNodeViewProps, DragItem, TreeNode } from './types';
 import { DRAG_TYPE } from './types';
 import { isViewableFile, formatSize } from './utils';
 import { buildChildrenFromResult } from './nodeLoading';

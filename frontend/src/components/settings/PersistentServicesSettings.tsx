@@ -4,7 +4,6 @@
 //! Provides start/stop/restart buttons
 
 import { useState, useEffect } from 'react';
-import { useTranslation } from 'react-i18next';
 import {
   Button,
   Card,
@@ -12,7 +11,6 @@ import {
   Tag,
   Space,
   Modal,
-  Input,
   message,
   Spin,
   Empty,
@@ -35,7 +33,7 @@ import {
   stopPersistentService,
   deletePersistentService,
   updatePersistentService,
-  type PersistentServiceConfig,
+  type ServiceStatusResponse,
 } from '../../services/api';
 
 const { Text } = Typography;
@@ -91,8 +89,7 @@ function getStatusColor(status: string) {
 }
 
 export default function PersistentServicesSettings() {
-  const { t } = useTranslation();
-  const [services, setServices] = useState<PersistentServiceConfig[]>([]);
+  const [services, setServices] = useState<ServiceStatusResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [operating, setOperating] = useState<string | null>(null); // service name being operated
 
@@ -216,7 +213,7 @@ export default function PersistentServicesSettings() {
       title: '随系统启动',
       dataIndex: 'autoStart',
       key: 'autoStart',
-      render: (autoStart: boolean, record: PersistentServiceConfig) => (
+      render: (autoStart: boolean, record: ServiceStatusResponse) => (
         <Switch
           checked={autoStart}
           onChange={(checked) => handleAutoStartChange(record.name, checked)}
@@ -228,7 +225,7 @@ export default function PersistentServicesSettings() {
       title: '路径/命令',
       dataIndex: 'path',
       key: 'path',
-      render: (path: string | null, record: PersistentServiceConfig) => {
+      render: (path: string | null, record: ServiceStatusResponse) => {
         if (record.type === 'script') return <Text type="secondary">{path}</Text>;
         if (record.command) return <Text type="secondary">{record.command}</Text>;
         if (record.url) return <Text type="secondary">{record.url}</Text>;
@@ -239,7 +236,7 @@ export default function PersistentServicesSettings() {
     {
       title: '操作',
       key: 'actions',
-      render: (_: unknown, record: PersistentServiceConfig) => {
+      render: (_: unknown, record: ServiceStatusResponse) => {
         const isOperating = operating === record.name;
         const isRunning = record.status === 'running';
 
