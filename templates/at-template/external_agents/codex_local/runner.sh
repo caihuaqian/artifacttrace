@@ -5,7 +5,7 @@
 # 用途: 执行 Codex CLI 并写入 trace.jsonl
 #
 # 使用方式:
-#   source $RUN_DIR/env.sh && runner.sh <command>
+#   source ${RUN_DIR}/env.sh && runner.sh <command>
 #
 # 命令:
 #   init           - 初始化 session
@@ -24,17 +24,17 @@ export INPUT_DIR="${RUN_DIR}/input"
 export OUTPUT_DIR="${RUN_DIR}/output"
 export LOG_DIR="${RUN_DIR}/log"
 
-# 工作目录：默认 TASK_DIR，如果设置 WORKING_SUBDIR 则用 $TASK_DIR/$WORKING_SUBDIR
+# 工作目录：默认 TASK_DIR，如果设置 WORKING_SUBDIR 则用 ${TASK_DIR}/${WORKING_SUBDIR}
 WORKING_DIR="${TASK_DIR}"
 if [[ -n "${WORKING_SUBDIR:-}" ]]; then
   WORKING_DIR="${TASK_DIR}/${WORKING_SUBDIR}"
 fi
 
 # 输出文件路径
-TRACE_FILE="$RUN_DIR/trace.jsonl"
-RETURN_FILE="$OUTPUT_DIR/return.json"
-CUSTOM_ENV_VARS_FILE="$OUTPUT_DIR/custom_env_vars.sh"
-STATUS_FILE="$OUTPUT_DIR/status.json"
+TRACE_FILE="${RUN_DIR}/trace.jsonl"
+RETURN_FILE="${OUTPUT_DIR}/return.json"
+CUSTOM_ENV_VARS_FILE="${OUTPUT_DIR}/custom_env_vars.sh"
+STATUS_FILE="${OUTPUT_DIR}/status.json"
 
 MODEL_CALL_ID="model_ext_$(date +%s)"
 export MODEL_CALL_ID  # export 给 Python 使用
@@ -42,13 +42,13 @@ TIMEOUT_SECS="${TIMEOUT_SECS:-300}"
 
 # ==================== 初始化输出目录 ====================
 
-mkdir -p "$OUTPUT_DIR"
-mkdir -p "$LOG_DIR"
+mkdir -p "${OUTPUT_DIR}"
+mkdir -p "${LOG_DIR}"
 
 # ==================== 工具函数 ====================
 
 get_timestamp_ms() {
-  if [[ "$OSTYPE" == "darwin"* ]]; then
+  if [[ "${OSTYPE}" == "darwin"* ]]; then
     perl -MTime::HiRes=time -e 'printf "%.0f\n", time * 1000'
   else
     date +%s%3N
@@ -56,7 +56,7 @@ get_timestamp_ms() {
 }
 
 generate_uuid() {
-  if [[ "$OSTYPE" == "darwin"* ]]; then
+  if [[ "${OSTYPE}" == "darwin"* ]]; then
     uuidgen | tr '[:upper:]' '[:lower:]'
   else
     if command -v uuidgen &> /dev/null; then
@@ -69,24 +69,24 @@ generate_uuid() {
 
 run_with_timeout() {
   local cmd="$1"
-  local timeout_secs="$TIMEOUT_SECS"
+  local timeout_secs="${TIMEOUT_SECS}"
 
   if command -v timeout &> /dev/null; then
-    timeout "$timeout_secs" bash -c "$cmd"
+    timeout "${timeout_secs}" bash -c "${cmd}"
   elif command -v gtimeout &> /dev/null; then
-    gtimeout "$timeout_secs" bash -c "$cmd"
+    gtimeout "${timeout_secs}" bash -c "${cmd}"
   else
-    bash -c "$cmd"
+    bash -c "${cmd}"
   fi
 }
 
 run_with_timeout_cmd() {
-  local timeout_secs="$TIMEOUT_SECS"
+  local timeout_secs="${TIMEOUT_SECS}"
 
   if command -v timeout &> /dev/null; then
-    timeout "$timeout_secs" "$@"
+    timeout "${timeout_secs}" "$@"
   elif command -v gtimeout &> /dev/null; then
-    gtimeout "$timeout_secs" "$@"
+    gtimeout "${timeout_secs}" "$@"
   else
     "$@"
   fi
@@ -96,16 +96,16 @@ append_codex_exec_args() {
   CODEX_EXEC_ARGS=(--skip-git-repo-check)
 
   if [[ -n "${CODEX_MODEL:-}" ]]; then
-    CODEX_EXEC_ARGS+=(-m "$CODEX_MODEL")
+    CODEX_EXEC_ARGS+=(-m "${CODEX_MODEL}")
   fi
   if [[ -n "${CODEX_PROFILE:-}" ]]; then
-    CODEX_EXEC_ARGS+=(-p "$CODEX_PROFILE")
+    CODEX_EXEC_ARGS+=(-p "${CODEX_PROFILE}")
   fi
   if [[ -n "${CODEX_SANDBOX:-}" ]]; then
-    CODEX_EXEC_ARGS+=(-s "$CODEX_SANDBOX")
+    CODEX_EXEC_ARGS+=(-s "${CODEX_SANDBOX}")
   fi
   if [[ -n "${CODEX_APPROVAL_POLICY:-}" ]]; then
-    CODEX_EXEC_ARGS+=(-a "$CODEX_APPROVAL_POLICY")
+    CODEX_EXEC_ARGS+=(-a "${CODEX_APPROVAL_POLICY}")
   fi
 }
 
@@ -113,7 +113,7 @@ append_codex_resume_args() {
   CODEX_RESUME_ARGS=(--skip-git-repo-check)
 
   if [[ -n "${CODEX_MODEL:-}" ]]; then
-    CODEX_RESUME_ARGS+=(-m "$CODEX_MODEL")
+    CODEX_RESUME_ARGS+=(-m "${CODEX_MODEL}")
   fi
 }
 
@@ -121,7 +121,7 @@ extract_codex_session_id() {
   local events_file="$1"
   local stderr_file="${2:-}"
 
-  python3 - "$events_file" "$stderr_file" << 'PYEOF'
+  python3 - "${events_file}" "${stderr_file}" << 'PYEOF'
 import json
 import os
 import re
@@ -195,9 +195,9 @@ import os
 data = {
     "runId": os.environ.get("RUN_ID", ""),
     "sessionId": os.environ.get("SESSION_ID", ""),
-    "status": "$status",
-    "message": "$message",
-    "duration_ms": $duration
+    "status": "${status}",
+    "message": "${message}",
+    "duration_ms": ${duration}
 }
 
 # 额外参数通过环境变量传递
@@ -228,7 +228,7 @@ PYEOF
 
 # 写入 trace.jsonl
 write_trace() {
-  echo "$1" >> "$TRACE_FILE"
+  echo "$1" >> "${TRACE_FILE}"
 }
 
 # CLI Agent：构建文件路径列表（不 inline 内容）
@@ -276,61 +276,61 @@ PYEOF
 cmd_init() {
   local start_ts=$(get_timestamp_ms)
 
-  cd "$WORKING_DIR"
+  cd "${WORKING_DIR}"
 
   # ==================== 构建完整 init prompt（XML 标签分隔）====================
   local prompt_parts=()
 
   # Layer 1: 身份信息
   prompt_parts+=("<identity>")
-  prompt_parts+=("你的昵称是 $AGENT_ID（模板: $AGENT_TEMPLATE_ID）。")
+  prompt_parts+=("你的昵称是 ${AGENT_ID}（模板: ${AGENT_TEMPLATE_ID}）。")
   prompt_parts+=("")
   prompt_parts+=("你正在参与多智能体框架 ArtifactTrace 的协作。")
   prompt_parts+=("@阿排 是内置主智能体，负责规划和协调。")
-  prompt_parts+=("当阿排需要你的专业能力时，会通过 @$AGENT_ID 调用你。")
+  prompt_parts+=("当阿排需要你的专业能力时，会通过 @${AGENT_ID} 调用你。")
   prompt_parts+=("")
   prompt_parts+=("注意：你是 CLI 智能体，可以直接访问本地文件系统。")
-  prompt_parts+=("工作目录: $CWD")
+  prompt_parts+=("工作目录: ${CWD}")
   prompt_parts+=("</identity>")
 
   # Layer 5: 工作环境
   prompt_parts+=("")
   prompt_parts+=("<environment>")
-  prompt_parts+=("Workspace 根目录: $WORKSPACE_DIR")
+  prompt_parts+=("Workspace 根目录: ${WORKSPACE_DIR}")
   prompt_parts+=("</environment>")
 
   # Layer 2: 历史摘要（如有）
-  if [[ -f "$HISTORY_SUMMARY_FILE" ]]; then
+  if [[ -f "${HISTORY_SUMMARY_FILE}" ]]; then
     prompt_parts+=("")
     prompt_parts+=("<history_summary>")
-    prompt_parts+=("$(cat "$HISTORY_SUMMARY_FILE")")
+    prompt_parts+=("$(cat "${HISTORY_SUMMARY_FILE}")")
     prompt_parts+=("</history_summary>")
   fi
 
   # Layer 3: 最近对话（如有）
-  if [[ -f "$RECENT_CONVERSATION_FILE" ]]; then
+  if [[ -f "${RECENT_CONVERSATION_FILE}" ]]; then
     prompt_parts+=("")
     prompt_parts+=("<recent_conversation>")
-    prompt_parts+=("$(cat "$RECENT_CONVERSATION_FILE")")
+    prompt_parts+=("$(cat "${RECENT_CONVERSATION_FILE}")")
     prompt_parts+=("</recent_conversation>")
   fi
 
   # Layer 4: 任务背景
-  if [[ -f "$TASK_FILE" ]]; then
+  if [[ -f "${TASK_FILE}" ]]; then
     prompt_parts+=("")
     prompt_parts+=("<task_context>")
-    prompt_parts+=("$(cat "$TASK_FILE")")
+    prompt_parts+=("$(cat "${TASK_FILE}")")
     prompt_parts+=("</task_context>")
   fi
-  if [[ -f "$SKILLS_FILE" ]]; then
+  if [[ -f "${SKILLS_FILE}" ]]; then
     prompt_parts+=("")
     prompt_parts+=("<skills>")
-    prompt_parts+=("$(cat "$SKILLS_FILE")")
+    prompt_parts+=("$(cat "${SKILLS_FILE}")")
     prompt_parts+=("</skills>")
   fi
 
   # Layer 6: 注入文件（CLI Agent：文件路径列表）
-  if [[ -f "$INJECTION_PLAN_FILE" ]]; then
+  if [[ -f "${INJECTION_PLAN_FILE}" ]]; then
     prompt_parts+=("")
     prompt_parts+=("<injected_files>")
     prompt_parts+=("以下文件路径可供你直接读取：")
@@ -348,54 +348,54 @@ cmd_init() {
   local init_prompt=$(printf '%s\n' "${prompt_parts[@]}")
 
   # 写入临时文件，避免长文本在 shell 命令中因特殊字符/多行导致解析错误
-  local temp_prompt_file="$LOG_DIR/init_prompt.txt"
-  echo "$init_prompt" > "$temp_prompt_file"
+  local temp_prompt_file="${LOG_DIR}/init_prompt.txt"
+  echo "${init_prompt}" > "${temp_prompt_file}"
 
   local session_id=""
-  local events_file="$LOG_DIR/codex_init_events.jsonl"
-  local stderr_file="$LOG_DIR/codex_init_stderr.txt"
-  local last_message_file="$LOG_DIR/codex_init_last_message.txt"
+  local events_file="${LOG_DIR}/codex_init_events.jsonl"
+  local stderr_file="${LOG_DIR}/codex_init_stderr.txt"
+  local last_message_file="${LOG_DIR}/codex_init_last_message.txt"
   local exit_code=0
 
   append_codex_exec_args
   run_with_timeout_cmd codex exec \
-    --cd "$WORKING_DIR" \
+    --cd "${WORKING_DIR}" \
     --json \
-    --output-last-message "$last_message_file" \
+    --output-last-message "${last_message_file}" \
     "${CODEX_EXEC_ARGS[@]}" \
-    - < "$temp_prompt_file" > "$events_file" 2> "$stderr_file" || exit_code=$?
+    - < "${temp_prompt_file}" > "${events_file}" 2> "${stderr_file}" || exit_code=$?
 
-  if [[ $exit_code -eq 0 ]]; then
-    session_id=$(extract_codex_session_id "$events_file" "$stderr_file")
+  if [[ ${exit_code} -eq 0 ]]; then
+    session_id=$(extract_codex_session_id "${events_file}" "${stderr_file}")
   fi
 
   local end_ts=$(get_timestamp_ms)
   local duration=$((end_ts - start_ts))
 
-  if [[ $exit_code -eq 0 ]] && [[ -n "$session_id" ]]; then
+  if [[ ${exit_code} -eq 0 ]] && [[ -n "${session_id}" ]]; then
     # 写入 custom_env_vars.sh
-    echo "export SESSION_ID=\"$session_id\"" > "$CUSTOM_ENV_VARS_FILE"
+    echo "export SESSION_ID=\"${session_id}\"" > "${CUSTOM_ENV_VARS_FILE}"
 
     # 写入 return.json
-    export _RETURN_SESSION_ID="$session_id"
-    write_return_json "completed" "会话已初始化" "$duration"
+    export _RETURN_SESSION_ID="${session_id}"
+    write_return_json "completed" "会话已初始化" "${duration}"
     unset _RETURN_SESSION_ID
 
-    echo "[INFO] Session initialized: $session_id"
+    echo "[INFO] Session initialized: ${session_id}"
 
-  elif [[ $exit_code -eq 124 ]]; then
+  elif [[ ${exit_code} -eq 124 ]]; then
     export _RETURN_ERROR="timeout"
-    write_return_json "failed" "初始化超时 (${TIMEOUT_SECS}s)" "$duration"
+    write_return_json "failed" "初始化超时 (${TIMEOUT_SECS}s)" "${duration}"
     unset _RETURN_ERROR
     exit 1
-  elif [[ $exit_code -eq 0 ]]; then
+  elif [[ ${exit_code} -eq 0 ]]; then
     export _RETURN_ERROR="no_session_id"
-    write_return_json "failed" "初始化失败：无法从 Codex 输出解析 SESSION_ID" "$duration"
+    write_return_json "failed" "初始化失败：无法从 Codex 输出解析 SESSION_ID" "${duration}"
     unset _RETURN_ERROR
     exit 1
   else
-    export _RETURN_ERROR="exit_code_$exit_code"
-    write_return_json "failed" "初始化失败 (exit_code=$exit_code)" "$duration"
+    export _RETURN_ERROR="exit_code_${exit_code}"
+    write_return_json "failed" "初始化失败 (exit_code=${exit_code})" "${duration}"
     unset _RETURN_ERROR
     exit 1
   fi
@@ -404,14 +404,14 @@ cmd_init() {
 cmd_send() {
   local session_id="${SESSION_ID:-}"
 
-  if [[ -z "$session_id" ]]; then
+  if [[ -z "${session_id}" ]]; then
     export _RETURN_ERROR="no_session"
     write_return_json "failed" "SESSION_ID 未设置" "0"
     unset _RETURN_ERROR
     exit 1
   fi
 
-  if [[ ! -f "$MSG_FILE" ]]; then
+  if [[ ! -f "${MSG_FILE}" ]]; then
     export _RETURN_ERROR="no_msg_file"
     write_return_json "failed" "MSG_FILE 不存在" "0"
     unset _RETURN_ERROR
@@ -419,23 +419,23 @@ cmd_send() {
   fi
 
   local start_ts=$(get_timestamp_ms)
-  local output_file="$LOG_DIR/codex_last_message.txt"
-  local events_file="$LOG_DIR/codex_send_events.jsonl"
-  local stderr_file="$LOG_DIR/codex_send_stderr.txt"
+  local output_file="${LOG_DIR}/codex_last_message.txt"
+  local events_file="${LOG_DIR}/codex_send_events.jsonl"
+  local stderr_file="${LOG_DIR}/codex_send_stderr.txt"
 
   # ==================== 构建 send prompt（XML 标签分隔）====================
   local prompt_parts=()
 
   # Layer 4: 任务上下文
-  if [[ -f "$TASK_FILE" ]]; then
+  if [[ -f "${TASK_FILE}" ]]; then
     prompt_parts+=("<task_context>")
-    prompt_parts+=($(head -50 "$TASK_FILE"))
+    prompt_parts+=($(head -50 "${TASK_FILE}"))
     prompt_parts+=("</task_context>")
     prompt_parts+=("")
   fi
 
   # Layer 6: 注入文件（CLI Agent：文件路径列表）
-  if [[ -f "$INJECTION_PLAN_FILE" ]]; then
+  if [[ -f "${INJECTION_PLAN_FILE}" ]]; then
     prompt_parts+=("<injected_files>")
     prompt_parts+=("以下文件路径可供你直接读取：")
     prompt_parts+=($(build_file_path_list))
@@ -444,16 +444,16 @@ cmd_send() {
   fi
 
   # Layer 7: 用户请求
-  local prompt=$(cat "$MSG_FILE")
+  local prompt=$(cat "${MSG_FILE}")
   prompt_parts+=("<user_request>")
-  prompt_parts+=("$prompt")
+  prompt_parts+=("${prompt}")
   prompt_parts+=("</user_request>")
 
   # Layer 7: 选中内容（如有）
-  if [[ -f "$SELECTED_CONTENT_FILE" ]] && [[ -s "$SELECTED_CONTENT_FILE" ]]; then
+  if [[ -f "${SELECTED_CONTENT_FILE}" ]] && [[ -s "${SELECTED_CONTENT_FILE}" ]]; then
     prompt_parts+=("")
     prompt_parts+=("<selected_content>")
-    prompt_parts+=("$(cat "$SELECTED_CONTENT_FILE")")
+    prompt_parts+=("$(cat "${SELECTED_CONTENT_FILE}")")
     prompt_parts+=("</selected_content>")
   fi
 
@@ -461,13 +461,13 @@ cmd_send() {
   local full_prompt=$(printf '%s\n' "${prompt_parts[@]}")
 
   # 写入临时文件供 codex 读取
-  local temp_prompt_file="$LOG_DIR/prompt.txt"
-  echo "$full_prompt" > "$temp_prompt_file"
+  local temp_prompt_file="${LOG_DIR}/prompt.txt"
+  echo "${full_prompt}" > "${temp_prompt_file}"
 
   # ==================== 立即写入 model_call_started ====================
-  export _START_TS="$start_ts"
-  export _SESSION_ID="$session_id"
-  export _PROMPT="$prompt"
+  export _START_TS="${start_ts}"
+  export _SESSION_ID="${session_id}"
+  export _PROMPT="${prompt}"
 
   python3 << 'PYEOF'
 import json, os, uuid
@@ -496,25 +496,25 @@ with open(trace_file, "a") as f:
     f.write(json.dumps(started_event, ensure_ascii=False) + "\n")
 PYEOF
 
-  cd "$WORKING_DIR"
+  cd "${WORKING_DIR}"
   local exit_code=0
 
   append_codex_resume_args
   run_with_timeout_cmd codex exec resume \
     --json \
-    --output-last-message "$output_file" \
+    --output-last-message "${output_file}" \
     "${CODEX_RESUME_ARGS[@]}" \
-    "$session_id" \
-    - < "$temp_prompt_file" > "$events_file" 2> "$stderr_file" || exit_code=$?
+    "${session_id}" \
+    - < "${temp_prompt_file}" > "${events_file}" 2> "${stderr_file}" || exit_code=$?
 
   local end_ts=$(get_timestamp_ms)
   local duration=$((end_ts - start_ts))
 
   # ==================== 完成后写入 model_call_completed/failed ====================
-  export _END_TS="$end_ts"
-  export _EXIT_CODE="$exit_code"
-  export _OUTPUT_FILE="$output_file"
-  export _STDERR_FILE="$stderr_file"
+  export _END_TS="${end_ts}"
+  export _EXIT_CODE="${exit_code}"
+  export _OUTPUT_FILE="${output_file}"
+  export _STDERR_FILE="${stderr_file}"
 
   python3 << 'PYEOF'
 import json, os, uuid
@@ -652,7 +652,7 @@ PYEOF
 
   unset _START_TS _END_TS _EXIT_CODE _OUTPUT_FILE _STDERR_FILE _SESSION_ID _PROMPT
 
-  if [[ $exit_code -ne 0 ]]; then
+  if [[ ${exit_code} -ne 0 ]]; then
     exit 1
   fi
 }
@@ -660,7 +660,7 @@ PYEOF
 cmd_update_context() {
   local session_id="${SESSION_ID:-}"
 
-  if [[ -z "$session_id" ]]; then
+  if [[ -z "${session_id}" ]]; then
     export _RETURN_ERROR="no_session"
     write_return_json "failed" "SESSION_ID 未设置" "0"
     unset _RETURN_ERROR
@@ -668,17 +668,17 @@ cmd_update_context() {
   fi
 
   # 定义默认文件路径
-  local history_file="${HISTORY_SUMMARY_FILE:-$INPUT_DIR/history_summary.md}"
-  local recent_file="${RECENT_CONVERSATION_FILE:-$INPUT_DIR/recent_conversation.md}"
-  local task_file="${TASK_FILE:-$INPUT_DIR/task.md}"
+  local history_file="${HISTORY_SUMMARY_FILE:-${INPUT_DIR}/history_summary.md}"
+  local recent_file="${RECENT_CONVERSATION_FILE:-${INPUT_DIR}/recent_conversation.md}"
+  local task_file="${TASK_FILE:-${INPUT_DIR}/task.md}"
 
   # 检查是否有至少一个文件存在
   local has_content=false
-  [[ -f "$history_file" ]] && has_content=true
-  [[ -f "$recent_file" ]] && has_content=true
-  [[ -f "$task_file" ]] && has_content=true
+  [[ -f "${history_file}" ]] && has_content=true
+  [[ -f "${recent_file}" ]] && has_content=true
+  [[ -f "${task_file}" ]] && has_content=true
 
-  if [[ "$has_content" == "false" ]]; then
+  if [[ "${has_content}" == "false" ]]; then
     export _RETURN_ERROR="no_content_files"
     write_return_json "failed" "没有任何上下文文件存在" "0"
     unset _RETURN_ERROR
@@ -689,31 +689,31 @@ cmd_update_context() {
   local prompt_parts=()
 
   # Layer 2: 历史摘要
-  if [[ -f "$history_file" ]]; then
+  if [[ -f "${history_file}" ]]; then
     prompt_parts+=("<history_summary>")
-    prompt_parts+=("$(cat "$history_file")")
+    prompt_parts+=("$(cat "${history_file}")")
     prompt_parts+=("</history_summary>")
     prompt_parts+=("")
   fi
 
   # Layer 3: 最近对话
-  if [[ -f "$recent_file" ]]; then
+  if [[ -f "${recent_file}" ]]; then
     prompt_parts+=("<recent_conversation>")
-    prompt_parts+=("$(cat "$recent_file")")
+    prompt_parts+=("$(cat "${recent_file}")")
     prompt_parts+=("</recent_conversation>")
     prompt_parts+=("")
   fi
 
   # Layer 4: 任务信息
-  if [[ -f "$task_file" ]]; then
+  if [[ -f "${task_file}" ]]; then
     prompt_parts+=("<task_context>")
-    prompt_parts+=("$(cat "$task_file")")
+    prompt_parts+=("$(cat "${task_file}")")
     prompt_parts+=("</task_context>")
     prompt_parts+=("")
   fi
 
   # Layer 6: 注入文件（CLI Agent：文件路径列表）
-  if [[ -f "$INJECTION_PLAN_FILE" ]]; then
+  if [[ -f "${INJECTION_PLAN_FILE}" ]]; then
     prompt_parts+=("<injected_files>")
     prompt_parts+=("以下文件路径可供你直接读取：")
     prompt_parts+=($(build_file_path_list))
@@ -730,43 +730,43 @@ cmd_update_context() {
   local full_prompt=$(printf '%s\n' "${prompt_parts[@]}")
 
   # 写入临时文件，避免长文本在 shell 命令中因特殊字符/多行导致解析错误
-  local temp_prompt_file="$LOG_DIR/update_context_prompt.txt"
-  echo "$full_prompt" > "$temp_prompt_file"
+  local temp_prompt_file="${LOG_DIR}/update_context_prompt.txt"
+  echo "${full_prompt}" > "${temp_prompt_file}"
 
   local start_ts=$(get_timestamp_ms)
 
-  cd "$WORKING_DIR"
+  cd "${WORKING_DIR}"
 
   # 导出环境变量供 Python 使用
-  export _START_TS="$start_ts"
-  export _SESSION_ID="$session_id"
-  export _PROMPT="$full_prompt"
+  export _START_TS="${start_ts}"
+  export _SESSION_ID="${session_id}"
+  export _PROMPT="${full_prompt}"
 
   # 发送上下文更新到 Codex
-  local output_file="$LOG_DIR/codex_update_last_message.txt"
-  local events_file="$LOG_DIR/codex_update_events.jsonl"
-  local stderr_file="$LOG_DIR/codex_update_stderr.txt"
+  local output_file="${LOG_DIR}/codex_update_last_message.txt"
+  local events_file="${LOG_DIR}/codex_update_events.jsonl"
+  local stderr_file="${LOG_DIR}/codex_update_stderr.txt"
   local exit_code=0
 
   append_codex_resume_args
   run_with_timeout_cmd codex exec resume \
     --json \
-    --output-last-message "$output_file" \
+    --output-last-message "${output_file}" \
     "${CODEX_RESUME_ARGS[@]}" \
-    "$session_id" \
-    - < "$temp_prompt_file" > "$events_file" 2> "$stderr_file" || exit_code=$?
+    "${session_id}" \
+    - < "${temp_prompt_file}" > "${events_file}" 2> "${stderr_file}" || exit_code=$?
 
   local end_ts=$(get_timestamp_ms)
   local duration=$((end_ts - start_ts))
-  export _END_TS="$end_ts"
+  export _END_TS="${end_ts}"
 
-  if [[ $exit_code -eq 0 ]]; then
+  if [[ ${exit_code} -eq 0 ]]; then
     # 提取回复内容（去除一些控制字符）
     local reply_content=""
-    if [[ -f "$output_file" ]]; then
-      reply_content=$(sed 's/\x1b\[[0-9;]*m//g' "$output_file" | tr '\n' ' ')
+    if [[ -f "${output_file}" ]]; then
+      reply_content=$(sed 's/\x1b\[[0-9;]*m//g' "${output_file}" | tr '\n' ' ')
     fi
-    export _REPLY_CONTENT="$reply_content"
+    export _REPLY_CONTENT="${reply_content}"
 
     # 用 Python 生成 trace 和 return.json
     python3 << 'PYEOF'
@@ -846,8 +846,8 @@ PYEOF
 
     unset _START_TS _END_TS _SESSION_ID _PROMPT _REPLY_CONTENT
   else
-    export _RETURN_ERROR="exit_code_$exit_code"
-    write_return_json "failed" "上下文同步失败" "$duration"
+    export _RETURN_ERROR="exit_code_${exit_code}"
+    write_return_json "failed" "上下文同步失败" "${duration}"
     unset _RETURN_ERROR
     exit 1
   fi
@@ -856,7 +856,7 @@ PYEOF
 cmd_takeover() {
   local session_id="${SESSION_ID:-}"
 
-  if [[ -z "$session_id" ]]; then
+  if [[ -z "${session_id}" ]]; then
     export _RETURN_ERROR="no_session"
     write_return_json "failed" "SESSION_ID 未设置" "0"
     unset _RETURN_ERROR
@@ -864,15 +864,15 @@ cmd_takeover() {
   fi
 
   # 生成接管命令
-  local takeover_command="cd \"$WORKING_DIR\" && codex resume --include-non-interactive \"$session_id\""
+  local takeover_command="cd \"${WORKING_DIR}\" && codex resume --include-non-interactive \"${session_id}\""
 
   # 写入 return.json
   export _RETURN_TAKEOVER_TYPE="cli"
-  export _RETURN_TAKEOVER_COMMAND="$takeover_command"
+  export _RETURN_TAKEOVER_COMMAND="${takeover_command}"
   write_return_json "takeover_ready" "请打开命令行，粘贴以下命令" "500"
   unset _RETURN_TAKEOVER_TYPE _RETURN_TAKEOVER_COMMAND
 
-  echo "[INFO] Takeover command ready: $takeover_command"
+  echo "[INFO] Takeover command ready: ${takeover_command}"
 }
 
 cmd_status() {
@@ -880,13 +880,13 @@ cmd_status() {
 
   # 简单检查：如果有 SESSION_ID，就认为 ready
   local session_status="uninitialized"
-  if [[ -n "$session_id" ]]; then
+  if [[ -n "${session_id}" ]]; then
     session_status="ready"
   fi
 
   # 写入 return.json（status 命令额外字段）
-  export _RETURN_SESSION_STATUS="$session_status"
-  export _RETURN_LAST_RUN_ID="$RUN_ID"
+  export _RETURN_SESSION_STATUS="${session_status}"
+  export _RETURN_LAST_RUN_ID="${RUN_ID}"
   export _RETURN_CAN_TAKEOVER="true"
   write_return_json "completed" "状态查询成功" "200"
   unset _RETURN_SESSION_STATUS _RETURN_LAST_RUN_ID _RETURN_CAN_TAKEOVER
@@ -917,9 +917,9 @@ case "$1" in
     echo "  RUN_ID, AGENT_ID, SESSION_ID, WORKSPACE_DIR, TASK_DIR, WORKING_SUBDIR, RUN_DIR, MSG_FILE, TIMEOUT_SECS"
     echo ""
     echo "输出文件："
-    echo "  $OUTPUT_DIR/return.json        - 统一返回结果"
-    echo "  $OUTPUT_DIR/custom_env_vars.sh - init 输出的持久化变量"
-    echo "  $RUN_DIR/trace.jsonl           - send 输出的 trace 事件"
+    echo "  ${OUTPUT_DIR}/return.json        - 统一返回结果"
+    echo "  ${OUTPUT_DIR}/custom_env_vars.sh - init 输出的持久化变量"
+    echo "  ${RUN_DIR}/trace.jsonl           - send 输出的 trace 事件"
     exit 1
     ;;
 esac

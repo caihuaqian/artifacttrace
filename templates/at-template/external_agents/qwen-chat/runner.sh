@@ -5,7 +5,7 @@
 # 用途: 通过 playwright-cli 操作千问网站
 #
 # 使用方式:
-#   source $RUN_DIR/env.sh && runner.sh <command>
+#   source ${RUN_DIR}/env.sh && runner.sh <command>
 #
 # 命令:
 #   init           - 初始化 session
@@ -31,9 +31,9 @@ export LOG_DIR="${RUN_DIR}/log"
 WORKING_DIR="${TASK_DIR}"
 
 # 输出文件路径
-TRACE_FILE="$RUN_DIR/trace.jsonl"
-RETURN_FILE="$OUTPUT_DIR/return.json"
-CUSTOM_ENV_VARS_FILE="$OUTPUT_DIR/custom_env_vars.sh"
+TRACE_FILE="${RUN_DIR}/trace.jsonl"
+RETURN_FILE="${OUTPUT_DIR}/return.json"
+CUSTOM_ENV_VARS_FILE="${OUTPUT_DIR}/custom_env_vars.sh"
 
 MODEL_CALL_ID="model_ext_$(date +%s)"
 export MODEL_CALL_ID
@@ -43,13 +43,13 @@ SESSION_NAME="qwen_session"
 
 # ==================== 初始化输出目录 ====================
 
-mkdir -p "$OUTPUT_DIR"
-mkdir -p "$LOG_DIR"
+mkdir -p "${OUTPUT_DIR}"
+mkdir -p "${LOG_DIR}"
 
 # ==================== 工具函数 ====================
 
 get_timestamp_ms() {
-  if [[ "$OSTYPE" == "darwin"* ]]; then
+  if [[ "${OSTYPE}" == "darwin"* ]]; then
     perl -MTime::HiRes=time -e 'printf "%.0f\n", time * 1000'
   else
     date +%s%3N
@@ -57,7 +57,7 @@ get_timestamp_ms() {
 }
 
 generate_uuid() {
-  if [[ "$OSTYPE" == "darwin"* ]]; then
+  if [[ "${OSTYPE}" == "darwin"* ]]; then
     uuidgen | tr '[:upper:]' '[:lower:]'
   else
     python3 -c "import uuid; print(str(uuid.uuid4()))"
@@ -66,11 +66,11 @@ generate_uuid() {
 
 # playwright-cli 命令封装
 pw_cli() {
-  playwright-cli -s="$SESSION_NAME" "$@"
+  playwright-cli -s="${SESSION_NAME}" "$@"
 }
 
 pw_attach() {
-  playwright-cli -s="$SESSION_NAME" attach --cdp="$CDP_ENDPOINT" 2>&1 | head -20
+  playwright-cli -s="${SESSION_NAME}" attach --cdp="${CDP_ENDPOINT}" 2>&1 | head -20
 }
 
 get_page_url() {
@@ -80,7 +80,7 @@ get_page_url() {
 # 千问 URL 格式: https://www.qianwen.com/chat/{conversation_id}
 extract_session_id() {
   local url="$1"
-  echo "$url" | awk '{split($0, a, "/chat/"); split(a[2], b, "?"); print b[1]}'
+  echo "${url}" | awk '{split($0, a, "/chat/"); split(a[2], b, "?"); print b[1]}'
 }
 
 # 导航到目标对话：检测是否已有目标标签，有则切换，无则新开
@@ -90,13 +90,13 @@ navigate_to_session() {
 
   # 获取当前标签列表
   local tab_list=$(pw_cli tab-list 2>&1)
-  debug_log "Checking tabs for target URL: $target_url"
+  debug_log "Checking tabs for target URL: ${target_url}"
 
   # 用 Python 解析 tab index（避免 grep/sed 的跨平台问题）
   local target_tab_index=$(python3 << PYEOF
 import re
-tab_list = '''$tab_list'''
-target_url = '$target_url'
+tab_list = '''${tab_list}'''
+target_url = '${target_url}'
 
 # 找包含 target_url 的行，提取 "- N:" 中的 N
 for line in tab_list.split('\n'):
@@ -108,21 +108,21 @@ for line in tab_list.split('\n'):
 PYEOF
 )
 
-  if [[ -n "$target_tab_index" ]] && [[ "$target_tab_index" =~ ^[0-9]+$ ]]; then
-    debug_log "Found existing tab at index $target_tab_index, selecting it"
-    pw_cli tab-select "$target_tab_index" 2>&1 || true
+  if [[ -n "${target_tab_index}" ]] && [[ "${target_tab_index}" =~ ^[0-9]+$ ]]; then
+    debug_log "Found existing tab at index ${target_tab_index}, selecting it"
+    pw_cli tab-select "${target_tab_index}" 2>&1 || true
     sleep 1
     # 验证切换是否成功
     local new_url=$(get_page_url)
-    if [[ "$new_url" != *"$target_session"* ]]; then
+    if [[ "${new_url}" != *"${target_session}"* ]]; then
       debug_log "Tab select failed, falling back to new tab"
-      pw_cli tab-new "$target_url" 2>&1 || true
+      pw_cli tab-new "${target_url}" 2>&1 || true
       sleep 2
     fi
   else
     # 目标标签不存在或解析失败，新开标签
     debug_log "Target tab not found or parse failed, opening new tab"
-    pw_cli tab-new "$target_url" 2>&1 || true
+    pw_cli tab-new "${target_url}" 2>&1 || true
     sleep 2
   fi
 }
@@ -140,9 +140,9 @@ import os
 data = {
     "runId": os.environ.get("RUN_ID", ""),
     "sessionId": os.environ.get("SESSION_ID", ""),
-    "status": "$status",
-    "message": "$message",
-    "duration_ms": $duration
+    "status": "${status}",
+    "message": "${message}",
+    "duration_ms": ${duration}
 }
 
 if os.environ.get("_RETURN_SESSION_ID"):
@@ -170,9 +170,9 @@ PYEOF
 
 debug_log() {
   local msg="$1"
-  echo "[DEBUG] $msg"
-  if [[ -n "$LOG_DIR" ]]; then
-    echo "[DEBUG] $msg" >> "$LOG_DIR/debug.log"
+  echo "[DEBUG] ${msg}"
+  if [[ -n "${LOG_DIR}" ]]; then
+    echo "[DEBUG] ${msg}" >> "${LOG_DIR}/debug.log"
   fi
 }
 
@@ -182,73 +182,73 @@ qwen_input() {
 
   # 使用 playwright fill 命令输入文本
   # 注意：需要用 ANSI-C quoting ($'...\n...') 传递真正的换行符
-  pw_cli fill "[contenteditable=\"true\"][role=\"textbox\"]" "$text" 2>&1 || true
+  pw_cli fill "[contenteditable=\"true\"][role=\"textbox\"]" "${text}" 2>&1 || true
 }
 
 # ==================== 命令处理 ====================
 
 cmd_init() {
   debug_log "=== cmd_init START ==="
-  debug_log "CDP_ENDPOINT=$CDP_ENDPOINT"
+  debug_log "CDP_ENDPOINT=${CDP_ENDPOINT}"
 
   local start_ts=$(get_timestamp_ms)
 
   # ==================== 构建完整 init prompt（使用 XML 标签分隔）====================
   # Layer 1: 身份信息（使用拼接方式确保变量正确替换）
   local identity=$'<identity>\n你的昵称是 '
-  identity+="$AGENT_ID"
+  identity+="${AGENT_ID}"
   identity+=$'（模板: '
-  identity+="$AGENT_TEMPLATE_ID"
+  identity+="${AGENT_TEMPLATE_ID}"
   identity+=$'）。\n\n你正在参与多智能体框架 ArtifactTrace 的协作。\n@阿排 是内置主智能体，负责规划和协调。\n当阿排需要你的专业能力时，会通过 @'
-  identity+="$AGENT_ID"
+  identity+="${AGENT_ID}"
   identity+=$' 调用你。\n\n注意：你是 Web 智能体，无法直接访问本地文件系统。\n框架会通过上传文件和提示词同步的方式传递文件给你。\n</identity>'
 
   # Layer 2: 历史摘要（如有）
   local history_summary=""
-  if [[ -f "$HISTORY_SUMMARY_FILE" ]]; then
+  if [[ -f "${HISTORY_SUMMARY_FILE}" ]]; then
     history_summary="<history_summary>
-$(cat "$HISTORY_SUMMARY_FILE")
+$(cat "${HISTORY_SUMMARY_FILE}")
 </history_summary>
 "
   fi
 
   # Layer 3: 最近对话（如有）
   local recent_conv=""
-  if [[ -f "$RECENT_CONVERSATION_FILE" ]]; then
+  if [[ -f "${RECENT_CONVERSATION_FILE}" ]]; then
     recent_conv="<recent_conversation>
-$(cat "$RECENT_CONVERSATION_FILE")
+$(cat "${RECENT_CONVERSATION_FILE}")
 </recent_conversation>
 "
   fi
 
   # Layer 4: 任务背景
   local task_context=""
-  if [[ -f "$TASK_FILE" ]]; then
+  if [[ -f "${TASK_FILE}" ]]; then
     task_context="<task_context>
-$(cat "$TASK_FILE")
+$(cat "${TASK_FILE}")
 </task_context>
 "
   fi
-  if [[ -f "$SKILLS_FILE" ]]; then
+  if [[ -f "${SKILLS_FILE}" ]]; then
     task_context+="<skills>
-$(cat "$SKILLS_FILE")
+$(cat "${SKILLS_FILE}")
 </skills>
 "
   fi
 
   # Layer 5: 工作环境
   local environment="<environment>
-Workspace 根目录: $WORKSPACE_DIR
-当前工作目录: $CWD
+Workspace 根目录: ${WORKSPACE_DIR}
+当前工作目录: ${CWD}
 </environment>"
 
   # Layer 6: 注入文件（如有 injection_plan）
   local injected_files=""
-  if [[ -f "$INJECTION_PLAN_FILE" ]]; then
+  if [[ -f "${INJECTION_PLAN_FILE}" ]]; then
     local files_desc=$(generate_injection_files_description)
-    if [[ -n "$files_desc" ]]; then
+    if [[ -n "${files_desc}" ]]; then
       injected_files="<injected_files>
-$files_desc
+${files_desc}
 </injected_files>
 "
     fi
@@ -260,14 +260,14 @@ Session initialized. Ready for tasks.
 </user_request>"
 
   # 构建完整 prompt：按 Layer 顺序拼接，XML 标签自动分隔
-  local init_prompt="$identity
-$history_summary$recent_conv$task_context$environment
-$injected_files$init_msg"
+  local init_prompt="${identity}
+${history_summary}${recent_conv}${task_context}${environment}
+${injected_files}${init_msg}"
 
   # Step 1: Attach 到 CDP
   debug_log "Attaching to CDP endpoint"
   local attach_output=$(pw_attach 2>&1)
-  debug_log "Attach output: $attach_output"
+  debug_log "Attach output: ${attach_output}"
 
   # Step 2: 新开标签页打开千问新聊天页面
   debug_log "Opening new tab for Qwen"
@@ -275,13 +275,13 @@ $injected_files$init_msg"
   sleep 3
 
   # Step 3: 上传文件（如有 injection_plan 中的 full 模式大文件）
-  if [[ -f "$INJECTION_PLAN_FILE" ]]; then
+  if [[ -f "${INJECTION_PLAN_FILE}" ]]; then
     upload_files_from_injection_plan
   fi
 
   # Step 4: 输入初始消息并发送
   debug_log "Sending init prompt"
-  qwen_input "$init_prompt"
+  qwen_input "${init_prompt}"
   sleep 0.5
 
   # 点击发送按钮
@@ -290,26 +290,26 @@ $injected_files$init_msg"
 
   # Step 5: 获取当前 URL 并提取 session_id
   local url=$(get_page_url)
-  debug_log "Current URL: $url"
-  local session_id=$(extract_session_id "$url")
-  debug_log "Extracted session_id: $session_id"
+  debug_log "Current URL: ${url}"
+  local session_id=$(extract_session_id "${url}")
+  debug_log "Extracted session_id: ${session_id}"
 
   local end_ts=$(get_timestamp_ms)
   local duration=$((end_ts - start_ts))
 
-  if [[ -n "$session_id" ]]; then
+  if [[ -n "${session_id}" ]]; then
     # 写入 custom_env_vars.sh
-    echo "export SESSION_ID=\"$session_id\"" > "$CUSTOM_ENV_VARS_FILE"
+    echo "export SESSION_ID=\"${session_id}\"" > "${CUSTOM_ENV_VARS_FILE}"
 
     # 写入 return.json
-    export _RETURN_SESSION_ID="$session_id"
-    write_return_json "completed" "会话已初始化" "$duration"
+    export _RETURN_SESSION_ID="${session_id}"
+    write_return_json "completed" "会话已初始化" "${duration}"
     unset _RETURN_SESSION_ID
 
-    echo "[INFO] Session initialized: $session_id"
+    echo "[INFO] Session initialized: ${session_id}"
   else
     export _RETURN_ERROR="no_session_id"
-    write_return_json "failed" "无法提取 SESSION_ID" "$duration"
+    write_return_json "failed" "无法提取 SESSION_ID" "${duration}"
     unset _RETURN_ERROR
     exit 1
   fi
@@ -406,19 +406,19 @@ print(";".join(upload_files))
 PYEOF
 )
 
-  if [[ -n "$upload_files" ]]; then
-    IFS=';' read -ra files <<< "$upload_files"
+  if [[ -n "${upload_files}" ]]; then
+    IFS=';' read -ra files <<< "${upload_files}"
     for file_path in "${files[@]}"; do
-      [[ -z "$file_path" ]] && continue
-      if [[ ! -f "$file_path" ]]; then continue; fi
-      debug_log "Uploading: $file_path"
+      [[ -z "${file_path}" ]] && continue
+      if [[ ! -f "${file_path}" ]]; then continue; fi
+      debug_log "Uploading: ${file_path}"
 
       # 尝试触发 file chooser，最多重试 3 次
       local retry_count=0
       local max_retry=3
       local upload_success=false
 
-      while [[ $retry_count -lt $max_retry ]] && [[ "$upload_success" == "false" ]]; do
+      while [[ ${retry_count} -lt ${max_retry} ]] && [[ "${upload_success}" == "false" ]]; do
         # 触发隐藏的 input[type="file"] 元素打开文件选择对话框
         pw_cli eval "() => {
           const input = document.querySelectorAll('input[type=\"file\"][name=\"file\"]')[0];
@@ -435,8 +435,8 @@ PYEOF
         }" 2>&1 | grep -o "File chooser" || echo "")
 
         # 直接尝试上传，如果成功则退出循环
-        local upload_result=$(pw_cli upload "$file_path" 2>&1)
-        if echo "$upload_result" | grep -q "setFiles"; then
+        local upload_result=$(pw_cli upload "${file_path}" 2>&1)
+        if echo "${upload_result}" | grep -q "setFiles"; then
           debug_log "Upload successful"
           upload_success=true
         else
@@ -446,27 +446,27 @@ PYEOF
         fi
       done
 
-      if [[ "$upload_success" == "false" ]]; then
-        debug_log "Failed to upload $file_path after $max_retry attempts"
+      if [[ "${upload_success}" == "false" ]]; then
+        debug_log "Failed to upload ${file_path} after ${max_retry} attempts"
       fi
 
       # 等待文件解析完成：检测发送按钮是否变为可用
       # 千问上传文件后会有"解析文件"过程，此时发送按钮 disabled
       local parse_wait=0
       local max_parse_wait=30
-      while [[ $parse_wait -lt $max_parse_wait ]]; do
+      while [[ ${parse_wait} -lt ${max_parse_wait} ]]; do
         local send_btn_disabled=$(pw_cli eval "() => {
           const sendBtn = document.querySelector('button[aria-label=\"发送消息\"]');
           if (!sendBtn) return 'unknown';
           return sendBtn.disabled ? 'true' : 'false';
-        }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "unknown")
+        }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;${d}' | tr -d '"' || echo "unknown")
 
-        if [[ "$send_btn_disabled" == "false" ]]; then
+        if [[ "${send_btn_disabled}" == "false" ]]; then
           debug_log "File parsing complete, send button enabled"
           break
         fi
 
-        debug_log "Waiting for file parsing... (btn_disabled=$send_btn_disabled)"
+        debug_log "Waiting for file parsing... (btn_disabled=${send_btn_disabled})"
         sleep 1
         parse_wait=$((parse_wait + 1))
       done
@@ -480,14 +480,14 @@ PYEOF
 cmd_send() {
   local session_id="${SESSION_ID:-}"
 
-  if [[ -z "$session_id" ]]; then
+  if [[ -z "${session_id}" ]]; then
     export _RETURN_ERROR="no_session"
     write_return_json "failed" "SESSION_ID 未设置" "0"
     unset _RETURN_ERROR
     exit 1
   fi
 
-  if [[ ! -f "$MSG_FILE" ]]; then
+  if [[ ! -f "${MSG_FILE}" ]]; then
     export _RETURN_ERROR="no_msg_file"
     write_return_json "failed" "MSG_FILE 不存在" "0"
     unset _RETURN_ERROR
@@ -499,54 +499,54 @@ cmd_send() {
   # ==================== 构建 send prompt（使用 XML 标签分隔）====================
   # Layer 6: 注入文件（从 injection_plan 加载）
   local injected_files=""
-  if [[ -f "$INJECTION_PLAN_FILE" ]]; then
+  if [[ -f "${INJECTION_PLAN_FILE}" ]]; then
     local files_desc=$(generate_injection_files_description)
-    if [[ -n "$files_desc" ]]; then
+    if [[ -n "${files_desc}" ]]; then
       injected_files="<injected_files>
-$files_desc
+${files_desc}
 </injected_files>
 "
     fi
   fi
 
   # Layer 7: 用户请求
-  local prompt=$(cat "$MSG_FILE")
+  local prompt=$(cat "${MSG_FILE}")
   local user_request="<user_request>
-$prompt
+${prompt}
 </user_request>"
 
   # Layer 7: 选中内容（如有）
   local selected=""
-  if [[ -f "$SELECTED_CONTENT_FILE" ]] && [[ -s "$SELECTED_CONTENT_FILE" ]]; then
+  if [[ -f "${SELECTED_CONTENT_FILE}" ]] && [[ -s "${SELECTED_CONTENT_FILE}" ]]; then
     selected="<selected_content>
-$(cat "$SELECTED_CONTENT_FILE")
+$(cat "${SELECTED_CONTENT_FILE}")
 </selected_content>"
   fi
 
   # 构建完整 prompt
-  local full_prompt="$injected_files$user_request$selected"
+  local full_prompt="${injected_files}${user_request}${selected}"
 
   # 设置环境变量供后续 Python 使用
-  export _START_TS="$start_ts"
-  export _SESSION_ID="$session_id"
-  export _PROMPT="$prompt"
+  export _START_TS="${start_ts}"
+  export _SESSION_ID="${session_id}"
+  export _PROMPT="${prompt}"
 
   # Attach 到 CDP
   pw_attach 2>&1 || true
 
   # 检查当前页面是否已经是目标对话
   # 导航到目标对话（检测已有标签或新开）
-  local target_url="https://www.qianwen.com/chat/$session_id"
-  navigate_to_session "$target_url" "$session_id"
+  local target_url="https://www.qianwen.com/chat/${session_id}"
+  navigate_to_session "${target_url}" "${session_id}"
 
   # ==================== 文件上传（从 injection_plan）====================
-  if [[ -f "$INJECTION_PLAN_FILE" ]]; then
+  if [[ -f "${INJECTION_PLAN_FILE}" ]]; then
     upload_files_from_injection_plan
   fi
 
   # ==================== 输入消息（使用 keyboard.type）====================
   debug_log "Inputting message"
-  qwen_input "$full_prompt"
+  qwen_input "${full_prompt}"
   sleep 0.5
 
   # ==================== 点击发送按钮 ====================
@@ -599,13 +599,13 @@ PYEOF
   local stable_count=0
   local btn_disabled_count=0
 
-  while [[ $waited -lt $max_wait ]]; do
+  while [[ ${waited} -lt ${max_wait} ]]; do
     # 检测发送按钮状态
     local send_btn_disabled=$(pw_cli eval "() => {
       const sendBtn = document.querySelector('button[aria-label=\"发送消息\"]');
       if (!sendBtn) return 'false';
       return sendBtn.disabled ? 'true' : 'false';
-    }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "false")
+    }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;${d}' | tr -d '"' || echo "false")
 
     # 检测内容长度
     local current_len=$(pw_cli eval "() => {
@@ -614,30 +614,30 @@ PYEOF
       const answerWrapper = chatRound.querySelector('[class*=\"answer\"]');
       if (!answerWrapper) return '0';
       return String(answerWrapper.innerText.length);
-    }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "0")
+    }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;${d}' | tr -d '"' || echo "0")
 
     # 按钮变灰计数
-    if [[ "$send_btn_disabled" == "true" ]]; then
+    if [[ "${send_btn_disabled}" == "true" ]]; then
       btn_disabled_count=$((btn_disabled_count + 1))
     else
       btn_disabled_count=0
     fi
 
     # 内容稳定计数
-    if [[ "$current_len" == "$last_len" ]] && [[ "$current_len" -gt 10 ]]; then
+    if [[ "${current_len}" == "${last_len}" ]] && [[ "${current_len}" -gt 10 ]]; then
       stable_count=$((stable_count + 1))
     else
       stable_count=0
-      last_len="$current_len"
+      last_len="${current_len}"
     fi
 
     # 双重条件满足：按钮持续变灰(>=2次) + 内容稳定(>=2次)
-    if [[ $btn_disabled_count -ge 2 ]] && [[ $stable_count -ge 2 ]]; then
-      debug_log "AI response complete: btn disabled ($btn_disabled_count times), content stable ($stable_count times, len=$current_len)"
+    if [[ ${btn_disabled_count} -ge 2 ]] && [[ ${stable_count} -ge 2 ]]; then
+      debug_log "AI response complete: btn disabled (${btn_disabled_count} times), content stable (${stable_count} times, len=${current_len})"
       break
     fi
 
-    debug_log "Waiting... btn_disabled=$send_btn_disabled (count=$btn_disabled_count), len=$current_len (stable=$stable_count)"
+    debug_log "Waiting... btn_disabled=${send_btn_disabled} (count=${btn_disabled_count}), len=${current_len} (stable=${stable_count})"
     sleep 1
     waited=$((waited + 1))
   done
@@ -699,10 +699,10 @@ PYEOF
     }
 
     return result.trim();
-  }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "")
+  }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;${d}' | tr -d '"' || echo "")
 
   # 清理内容
-  reply_content=$(echo "$reply_content" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+  reply_content=$(echo "${reply_content}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 
   # ==================== 提取引用信息 ====================
   # 千问的引用在 .source-item 元素中，URL 在 data-click-extra JSON 的 ref_url 字段
@@ -714,9 +714,9 @@ PYEOF
     if (!answerWrapper) return 'no';
     const refWrap = answerWrapper.querySelector('[class*=\"reference-wrap\"]');
     return refWrap ? 'yes' : 'no';
-  }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "no")
+  }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;${d}' | tr -d '"' || echo "no")
 
-  if [[ "$has_ref" == "yes" ]]; then
+  if [[ "${has_ref}" == "yes" ]]; then
     debug_log "Found reference button, clicking to expand"
     # 点击引用按钮展开
     pw_cli click "[class*=\"reference-wrap\"]" 2>&1 || true
@@ -756,15 +756,15 @@ PYEOF
       }
 
       return refs.join('\\n\\n');
-    }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "")
+    }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;${d}' | tr -d '"' || echo "")
 
     debug_log "Extracted references: ${references_content:0:100}..."
   fi
 
   local end_ts=$(get_timestamp_ms)
-  export _END_TS="$end_ts"
-  export _REPLY_CONTENT="$reply_content"
-  export _REFERENCES_CONTENT="$references_content"
+  export _END_TS="${end_ts}"
+  export _REPLY_CONTENT="${reply_content}"
+  export _REFERENCES_CONTENT="${references_content}"
 
   # ==================== 写入 model_call_completed ====================
   python3 << 'PYEOF'
@@ -837,23 +837,23 @@ PYEOF
 cmd_update_context() {
   local session_id="${SESSION_ID:-}"
 
-  if [[ -z "$session_id" ]]; then
+  if [[ -z "${session_id}" ]]; then
     export _RETURN_ERROR="no_session"
     write_return_json "failed" "SESSION_ID 未设置" "0"
     unset _RETURN_ERROR
     exit 1
   fi
 
-  local history_file="${HISTORY_SUMMARY_FILE:-$INPUT_DIR/history_summary.md}"
-  local recent_file="${RECENT_CONVERSATION_FILE:-$INPUT_DIR/recent_conversation.md}"
-  local task_file="${TASK_FILE:-$INPUT_DIR/task.md}"
+  local history_file="${HISTORY_SUMMARY_FILE:-${INPUT_DIR}/history_summary.md}"
+  local recent_file="${RECENT_CONVERSATION_FILE:-${INPUT_DIR}/recent_conversation.md}"
+  local task_file="${TASK_FILE:-${INPUT_DIR}/task.md}"
 
   local has_content=false
-  [[ -f "$history_file" ]] && has_content=true
-  [[ -f "$recent_file" ]] && has_content=true
-  [[ -f "$task_file" ]] && has_content=true
+  [[ -f "${history_file}" ]] && has_content=true
+  [[ -f "${recent_file}" ]] && has_content=true
+  [[ -f "${task_file}" ]] && has_content=true
 
-  if [[ "$has_content" == "false" ]]; then
+  if [[ "${has_content}" == "false" ]]; then
     export _RETURN_ERROR="no_content_files"
     write_return_json "failed" "没有任何上下文文件存在" "0"
     unset _RETURN_ERROR
@@ -864,29 +864,29 @@ cmd_update_context() {
   local prompt_parts=()
   prompt_parts+=("<context_sync>")
 
-  if [[ -f "$history_file" ]]; then
+  if [[ -f "${history_file}" ]]; then
     prompt_parts+=("<history_summary>
-$(cat "$history_file")
+$(cat "${history_file}")
 </history_summary>")
   fi
 
-  if [[ -f "$recent_file" ]]; then
+  if [[ -f "${recent_file}" ]]; then
     prompt_parts+=("<recent_conversation>
-$(cat "$recent_file")
+$(cat "${recent_file}")
 </recent_conversation>")
   fi
 
-  if [[ -f "$task_file" ]]; then
+  if [[ -f "${task_file}" ]]; then
     prompt_parts+=("<task_context>
-$(cat "$task_file")
+$(cat "${task_file}")
 </task_context>")
   fi
 
-  if [[ -f "$INJECTION_PLAN_FILE" ]]; then
+  if [[ -f "${INJECTION_PLAN_FILE}" ]]; then
     local files_desc=$(generate_injection_files_description)
-    if [[ -n "$files_desc" ]]; then
+    if [[ -n "${files_desc}" ]]; then
       prompt_parts+=("<injected_files>
-$files_desc
+${files_desc}
 </injected_files>")
     fi
   fi
@@ -901,10 +901,10 @@ $files_desc
   pw_attach 2>&1 || true
 
   # 导航到目标对话（检测已有标签或新开）
-  local target_url="https://www.qianwen.com/chat/$session_id"
-  navigate_to_session "$target_url" "$session_id"
+  local target_url="https://www.qianwen.com/chat/${session_id}"
+  navigate_to_session "${target_url}" "${session_id}"
 
-  qwen_input "$full_prompt"
+  qwen_input "${full_prompt}"
   sleep 0.5
   pw_cli click "button[aria-label=\"发送消息\"]" 2>&1 || true
 
@@ -917,12 +917,12 @@ $files_desc
   local stable_count=0
   local btn_disabled_count=0
 
-  while [[ $waited -lt $max_wait ]]; do
+  while [[ ${waited} -lt ${max_wait} ]]; do
     local send_btn_disabled=$(pw_cli eval "() => {
       const sendBtn = document.querySelector('button[aria-label=\"发送消息\"]');
       if (!sendBtn) return 'false';
       return sendBtn.disabled ? 'true' : 'false';
-    }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "false")
+    }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;${d}' | tr -d '"' || echo "false")
 
     local current_len=$(pw_cli eval "() => {
       const chatRound = document.querySelector('.chat-round.last-message-item');
@@ -930,22 +930,22 @@ $files_desc
       const answerWrapper = chatRound.querySelector('[class*=\"answer\"]');
       if (!answerWrapper) return '0';
       return String(answerWrapper.innerText.length);
-    }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "0")
+    }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;${d}' | tr -d '"' || echo "0")
 
-    if [[ "$send_btn_disabled" == "true" ]]; then
+    if [[ "${send_btn_disabled}" == "true" ]]; then
       btn_disabled_count=$((btn_disabled_count + 1))
     else
       btn_disabled_count=0
     fi
 
-    if [[ "$current_len" == "$last_len" ]] && [[ "$current_len" -gt 10 ]]; then
+    if [[ "${current_len}" == "${last_len}" ]] && [[ "${current_len}" -gt 10 ]]; then
       stable_count=$((stable_count + 1))
     else
       stable_count=0
-      last_len="$current_len"
+      last_len="${current_len}"
     fi
 
-    if [[ $btn_disabled_count -ge 2 ]] && [[ $stable_count -ge 2 ]]; then
+    if [[ ${btn_disabled_count} -ge 2 ]] && [[ ${stable_count} -ge 2 ]]; then
       debug_log "AI response complete"
       break
     fi
@@ -963,18 +963,18 @@ $files_desc
     if (!answerWrapper) return '';
     const contentEl = answerWrapper.querySelector('[class*=\"content\"]');
     return contentEl ? contentEl.innerText.trim() : '';
-  }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;$d' | tr -d '"' || echo "")
+  }" 2>&1 | sed -n '/^### Result/,/^### Ran/p' | sed '1d;${d}' | tr -d '"' || echo "")
 
-  reply_content=$(echo "$reply_content" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+  reply_content=$(echo "${reply_content}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 
   local end_ts=$(get_timestamp_ms)
   local duration=$((end_ts - start_ts))
 
-  export _START_TS="$start_ts"
-  export _END_TS="$end_ts"
-  export _SESSION_ID="$session_id"
-  export _PROMPT="$full_prompt"
-  export _REPLY_CONTENT="$reply_content"
+  export _START_TS="${start_ts}"
+  export _END_TS="${end_ts}"
+  export _SESSION_ID="${session_id}"
+  export _PROMPT="${full_prompt}"
+  export _REPLY_CONTENT="${reply_content}"
   export _UPDATE_TYPE="update_context"
 
   python3 << 'PYEOF'
@@ -1053,33 +1053,33 @@ PYEOF
 cmd_takeover() {
   local session_id="${SESSION_ID:-}"
 
-  if [[ -z "$session_id" ]]; then
+  if [[ -z "${session_id}" ]]; then
     export _RETURN_ERROR="no_session"
     write_return_json "failed" "SESSION_ID 未设置" "0"
     unset _RETURN_ERROR
     exit 1
   fi
 
-  local takeover_url="https://www.qianwen.com/chat/$session_id"
+  local takeover_url="https://www.qianwen.com/chat/${session_id}"
 
   export _RETURN_TAKEOVER_TYPE="web"
-  export _RETURN_TAKEOVER_URL="$takeover_url"
+  export _RETURN_TAKEOVER_URL="${takeover_url}"
   write_return_json "takeover_ready" "请打开浏览器，URL 已复制到剪贴板" "500"
   unset _RETURN_TAKEOVER_TYPE _RETURN_TAKEOVER_URL
 
-  echo "[INFO] Takeover URL: $takeover_url"
+  echo "[INFO] Takeover URL: ${takeover_url}"
 }
 
 cmd_status() {
   local session_id="${SESSION_ID:-}"
 
   local session_status="uninitialized"
-  if [[ -n "$session_id" ]]; then
+  if [[ -n "${session_id}" ]]; then
     session_status="ready"
   fi
 
-  export _RETURN_SESSION_STATUS="$session_status"
-  export _RETURN_LAST_RUN_ID="$RUN_ID"
+  export _RETURN_SESSION_STATUS="${session_status}"
+  export _RETURN_LAST_RUN_ID="${RUN_ID}"
   export _RETURN_CAN_TAKEOVER="true"
   write_return_json "completed" "状态查询成功" "200"
   unset _RETURN_SESSION_STATUS _RETURN_LAST_RUN_ID _RETURN_CAN_TAKEOVER
