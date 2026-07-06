@@ -349,6 +349,7 @@
     "copyFilePath": "Copy File Path",
     "copyFile": "Copy File",
     "pasteFile": "Paste File",
+    "openInFolder": "Reveal in File Manager",
     "pastedFiles": "Pasted {{count}} file(s)",
     "pastedImage": "Pasted clipboard image",
     "clipboardEmpty": "Clipboard has no files or image to paste",

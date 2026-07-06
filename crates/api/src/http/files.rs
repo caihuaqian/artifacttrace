@@ -451,6 +451,110 @@ pub struct MoveFileRequest {
     pub dest: String,
 }
 
+/// 在系统文件管理器中打开 请求参数
+#[derive(serde::Deserialize)]
+pub struct OpenInFileManagerRequest {
+    /// 文件/文件夹的相对路径（相对于 task 目录）
+    pub path: String,
+}
+
+/// 在系统文件管理器中打开 POST /api/files/{task_id}/open_in_file_manager
+///
+/// Body: `{ "path": "rel/path" }`
+///
+/// - 文件：在文件管理器中定位并选中该文件（macOS `open -R` / Windows `explorer /select,`）
+/// - 文件夹：直接打开该文件夹（macOS `open` / Windows `explorer` / Linux `xdg-open`）
+pub async fn open_in_file_manager(
+    path: web::Path<String>,
+    body: web::Json<OpenInFileManagerRequest>,
+) -> impl Responder {
+    let task_id = path.into_inner();
+    let workspace_root = get_workspace_root();
+    let task_dir = workspace_root.join("tasks").join(&task_id);
+
+    if !task_dir.exists() || !task_dir.is_dir() {
+        return HttpResponse::NotFound().json(serde_json::json!({
+            "error": "TASK_NOT_FOUND",
+            "message": format!("Task {} not found", task_id)
+        }));
+    }
+
+    let rel = body.path.trim();
+    if rel.contains("..") || rel.starts_with('/') {
+        return HttpResponse::BadRequest().json(serde_json::json!({
+            "error": "INVALID_PATH",
+            "message": "Path traversal not allowed"
+        }));
+    }
+
+    let full = task_dir.join(rel);
+    if !full.exists() {
+        return HttpResponse::NotFound().json(serde_json::json!({
+            "error": "FILE_NOT_FOUND",
+            "message": format!("{} not found", rel)
+        }));
+    }
+
+    let abs = full.to_string_lossy().to_string();
+    let is_dir = full.is_dir();
+    tracing::info!(
+        "[open_in_file_manager] task={} path={} abs={} is_dir={}",
+        task_id, rel, abs, is_dir
+    );
+
+    // 跨平台调用系统文件管理器（spawn 后不等待，立即返回；文件管理器是长驻 GUI）
+    let spawn_result = {
+        #[cfg(target_os = "macos")]
+        {
+            if is_dir {
+                std::process::Command::new("open").arg(&abs).spawn()
+            } else {
+                std::process::Command::new("open").arg("-R").arg(&abs).spawn()
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            if is_dir {
+                std::process::Command::new("explorer").arg(&abs).spawn()
+            } else {
+                std::process::Command::new("explorer")
+                    .arg(format!("/select,{}", abs))
+                    .spawn()
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let target = if is_dir {
+                abs.clone()
+            } else {
+                full.parent()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_else(|| abs.clone())
+            };
+            std::process::Command::new("xdg-open").arg(target).spawn()
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+        {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "unsupported platform",
+            ))
+        }
+    };
+
+    match spawn_result {
+        Ok(_child) => HttpResponse::Ok().json(serde_json::json!({
+            "success": true,
+            "absolute_path": abs,
+            "is_dir": is_dir,
+        })),
+        Err(e) => HttpResponse::InternalServerError().json(serde_json::json!({
+            "error": "OPEN_FAILED",
+            "message": format!("failed to launch file manager: {}", e)
+        })),
+    }
+}
+
 /// 复制文件到剪贴板请求参数
 #[derive(serde::Deserialize)]
 pub struct CopyToClipboardRequest {

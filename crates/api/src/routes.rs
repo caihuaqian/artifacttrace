@@ -123,6 +123,11 @@ pub fn create_app(
             "/api/files/{task_id}/paste_from_clipboard",
             web::post().to(crate::http::paste_from_clipboard),
         )
+        // 在系统文件管理器中打开（Reveal in Finder / Explorer）
+        .route(
+            "/api/files/{task_id}/open_in_file_manager",
+            web::post().to(crate::http::open_in_file_manager),
+        )
         // Models API - 代理获取 LLM 模型列表
         .route(
             "/api/models/fetch",

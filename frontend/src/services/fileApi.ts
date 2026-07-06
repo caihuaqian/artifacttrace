@@ -91,6 +91,20 @@ export async function fileMove(taskId: string, source: string, dest: string): Pr
   return response.json();
 }
 
+//! 在系统文件管理器中打开（Reveal in Finder / Explorer / xdg-open）
+export async function fileOpenInFileManager(taskId: string, path: string): Promise<{ success: boolean }> {
+  const response = await fetch(`/api/files/${taskId}/open_in_file_manager`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path }),
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({ message: response.statusText }));
+    throw new Error(error.message || `Failed to open in file manager: ${response.statusText}`);
+  }
+  return response.json();
+}
+
 //! 复制文件到系统剪贴板（文件引用，可在 Finder/微信等本地应用粘贴出文件本体）
 export async function fileCopyToClipboard(taskId: string, path: string): Promise<{
   success: boolean;

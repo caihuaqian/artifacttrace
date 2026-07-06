@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useEditorStore } from '../../store/editorStore';
 import { useInjectionPlanStore } from '../../store/injectionPlanStore';
-import { fileDelete, fileWrite, artifactsMark, artifactsUnmark, fileRead, fileMove, fileCopyToClipboard, filePasteFromClipboard } from '../../services/api';
-import { FolderIcon, FileIcon, Trash2, Star, Copy, Plus, ArrowRightLeft, Edit3, Terminal } from '../Icons';
+import { fileDelete, fileWrite, artifactsMark, artifactsUnmark, fileRead, fileMove, fileCopyToClipboard, filePasteFromClipboard, fileOpenInFileManager } from '../../services/api';
+import { FolderIcon, FileIcon, Trash2, Star, Copy, Plus, ArrowRightLeft, Edit3, Terminal, ExternalLink } from '../Icons';
 import type { TreeNode } from './types';
 import { message } from 'antd';
 
@@ -221,6 +221,22 @@ export function TreeNodeContextMenu({
     } catch (e) {
       console.error('Failed to paste from clipboard:', e);
       message.error(e instanceof Error ? e.message : 'Failed to paste');
+    }
+    onClose();
+  };
+
+  // 在系统文件管理器中打开（Reveal in Finder / Explorer / xdg-open）
+  const handleOpenInFolder = async () => {
+    if (!taskId) {
+      onClose();
+      return;
+    }
+    try {
+      await fileOpenInFileManager(taskId, node.path);
+      // 后端会拉起系统文件管理器，前端无需后续动作
+    } catch (e) {
+      console.error('Failed to open in file manager:', e);
+      message.error(e instanceof Error ? e.message : 'Failed to open in file manager');
     }
     onClose();
   };
@@ -465,6 +481,26 @@ export function TreeNodeContextMenu({
           {t('editor.pasteFile')}
         </button>
       )}
+      {/* 在系统文件管理器中打开（文件和目录都可用） */}
+      <button
+        onClick={handleOpenInFolder}
+        style={{
+          width: '100%',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 'var(--space-2)',
+          padding: 'var(--space-2) var(--space-3)',
+          border: 'none',
+          background: 'transparent',
+          cursor: 'pointer',
+          borderRadius: 'var(--radius-sm)',
+          fontSize: 'var(--text-footnote)',
+          color: 'var(--text-primary)',
+        }}
+      >
+        <ExternalLink size={14} />
+        {t('editor.openInFolder')}
+      </button>
       {/* 新建文件夹 */}
       <button
         onClick={handleNewFolder}

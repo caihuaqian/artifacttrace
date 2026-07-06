@@ -349,6 +349,7 @@
     "copyFilePath": "复制文件路径",
     "copyFile": "复制文件",
     "pasteFile": "粘贴文件",
+    "openInFolder": "在文件夹中打开",
     "pastedFiles": "已粘贴 {{count}} 个文件",
     "pastedImage": "已粘贴剪贴板图片",
     "clipboardEmpty": "剪贴板里没有可粘贴的文件/图片",

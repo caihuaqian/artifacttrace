@@ -66,6 +66,7 @@ export {
   fileCheckExternal,
   fileMove,
   fileCopyToClipboard,
+  fileOpenInFileManager,
   filePasteFromClipboard,
 } from './fileApi';
 
