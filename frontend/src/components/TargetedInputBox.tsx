@@ -241,12 +241,15 @@ export function TargetedInputBox({
     }
   }, [filteredMentionItems.length]);
 
-  // Get stored default agent ID
+  // Get stored default agent ID (global) + per-task default
   const storedDefaultAgentId = useDefaultAgentStore((state) => state.defaultAgentId);
+  const taskDefaultAgentId = useDefaultAgentStore((state) => state.taskDefaults[taskId]) || null;
+  const setTaskDefault = useDefaultAgentStore((state) => state.setTaskDefault);
 
   // Determine default target agent
-  // Priority: 1) selected agent (from props), 2) stored default agent, 3) first agent
+  // Priority: 1) selected agent (from props), 2) 该 task 的 @默认, 3) 全局默认, 4) first agent
   const defaultAgent = selectedAgent
+    || agents.find(a => a.id === taskDefaultAgentId)
     || agents.find(a => a.id === storedDefaultAgentId)
     || agents[0];
   const defaultAgentId = defaultAgent?.id || null;
@@ -593,6 +596,12 @@ export function TargetedInputBox({
 
     if (targetAgents.length === 0) {
       return;
+    }
+
+    // 群聊场景（无 selectedAgent）：把第一个 @ 的智能体记为该 task 的默认，
+    // 下一条不带 @ 的消息默认就发给它（per-task，存 localStorage）
+    if (!selectedAgent && explicitMentions.length > 0) {
+      setTaskDefault(taskId, explicitMentions[0]);
     }
 
     setIsSending(true);
