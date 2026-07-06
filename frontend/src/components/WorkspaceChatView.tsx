@@ -33,14 +33,14 @@ export function WorkspaceChatView({
   const { t } = useTranslation();
   const taskState = useTaskChannelStore((state) => state.taskStates[taskId] || DEFAULT_TASK_STATE);
 
-  // Collect and sort messages from all runs
+  // Collect messages from all runs.
+  // 排序统一交给 MessageList（同 run 内 user 置顶 + 占位置后，跨 run 按时间），
+  // 这里只做 agent 信息补全，不再自带排序，避免与 MessageList 的排序逻辑不一致。
   const allMessages = useMemo(() => {
-    console.log('[WorkspaceChatView] computing allMessages, runIds:', taskState.runIds.length);
     const messages: ChatMessage[] = [];
     for (const runId of taskState.runIds) {
       const run = taskState.runs[runId];
       if (run?.messages) {
-        console.log('[WorkspaceChatView] run:', runId, 'messages:', run.messages.length, 'agent:', run.agentName);
         for (const msg of run.messages) {
           // Enrich assistant messages with agent info
           if (msg.role === 'assistant' && run.agentName) {
@@ -56,20 +56,7 @@ export function WorkspaceChatView({
         }
       }
     }
-
-    // Sort: placeholder (stream-*) goes last within same run
-    const sorted = [...messages].sort((a, b) => {
-      const aIsPlaceholder = a.id.startsWith('stream-');
-      const bIsPlaceholder = b.id.startsWith('stream-');
-      if (a.runId === b.runId) {
-        if (aIsPlaceholder && !bIsPlaceholder) return 1;
-        if (!aIsPlaceholder && bIsPlaceholder) return -1;
-      }
-      return a.timestamp - b.timestamp;
-    });
-
-    console.log('[WorkspaceChatView] total messages:', sorted.length);
-    return sorted;
+    return messages;
   }, [taskState.runs, taskState.runIds]);
 
   return (
@@ -82,7 +69,6 @@ export function WorkspaceChatView({
       loadingText={t('taskDetail.loadingWorkspaceMessages')}
       emptyText={t('taskDetail.noMessages')}
       emptySubText={t('taskDetail.sendMessageToStart')}
-      sortPlaceholdersLast={false}
     />
   );
 }

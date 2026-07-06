@@ -234,7 +234,7 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
             id: placeholderId,
             role: 'assistant',
             content,
-            timestamp: Date.now(),
+            timestamp: run.startedAt || Date.now(),
             runId,
             agentId: run.agentId,
             agentName: run.agentName,
@@ -642,69 +642,64 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
       }
 
       case 'model_call_completed': {
-        // First: sync stream buffer if there's streaming content
-        const buffer = getStreamBuffer(runId);
-        if (buffer && buffer.content.length > 0) {
-          syncStreamBufferToState(runId, get());
+        // 权威终态：一律以 head.outputs 为准，丢弃本地流式 buffer 的部分内容。
+        // 这样多浏览器即使没收全中间 chunk，completed 一到就收敛一致（修 Bug 2 + 多端一致性）。
+        clearStreamBuffer(runId);
+
+        const run = get().taskStates[taskId]?.runs[runId];
+        if (!run) break;
+
+        const outputs = event.head?.outputs;
+        const textOutput = Array.isArray(outputs)
+          ? outputs.find((out: any) => out.data_type === 'text' && out.content)
+          : undefined;
+
+        // 没有文本输出（如纯 tool_calls 的 model_call）—— 不动消息
+        if (!textOutput?.content) break;
+
+        // 1) 优先替换 external-output 占位（外部 agent 路径）
+        const externalOutputIdx = run.messages.findIndex(m =>
+          m.id.startsWith(`external-output-${runId}-`) && m.isExternalOutput
+        );
+        if (externalOutputIdx >= 0) {
+          const newMessages = [...run.messages];
+          newMessages[externalOutputIdx] = {
+            ...newMessages[externalOutputIdx],
+            content: textOutput.content,
+            isExternalOutput: true,
+            isExternalError: false,
+          };
+          get().setRunMessages(taskId, runId, newMessages);
+          console.log('[runSlice] model_call_completed: replaced external output message');
+          break;
+        }
+
+        // 2) 替换 stream-${runId} 占位为权威内容，并用 completed 的服务器时间戳
+        const placeholderId = `stream-${runId}`;
+        const placeholderIdx = run.messages.findIndex(m => m.id === placeholderId);
+        if (placeholderIdx >= 0) {
+          const newMessages = [...run.messages];
+          newMessages[placeholderIdx] = {
+            ...newMessages[placeholderIdx],
+            content: textOutput.content,
+            timestamp: event.timestamp,
+          };
+          get().setRunMessages(taskId, runId, newMessages);
+          console.log('[runSlice] model_call_completed: set placeholder content from outputs');
         } else {
-          // No streaming content - this might be an external agent
-          // Directly set the output from head.outputs
-          const run = get().taskStates[taskId]?.runs[runId];
-          if (run) {
-            const outputs = event.head?.outputs;
-            if (outputs && Array.isArray(outputs)) {
-              const textOutput = outputs.find((out: any) => out.data_type === 'text' && out.content);
-              if (textOutput?.content) {
-                // Find any existing external output message for this run (regardless of call_id)
-                // This handles ID mismatch between external_call_output_chunk (ext_xxx) and model_call_completed
-                const externalOutputIdx = run.messages.findIndex(m =>
-                  m.id.startsWith(`external-output-${runId}-`) && m.isExternalOutput
-                );
-
-                if (externalOutputIdx >= 0) {
-                  // Replace accumulated chunks with final content
-                  const newMessages = [...run.messages];
-                  newMessages[externalOutputIdx] = {
-                    ...newMessages[externalOutputIdx],
-                    content: textOutput.content,
-                    isExternalOutput: true,
-                    isExternalError: false,
-                  };
-                  get().setRunMessages(taskId, runId, newMessages);
-                  console.log('[runSlice] model_call_completed: replaced external output message');
-                } else {
-                  // Find placeholder and update its content
-                  const placeholderId = `stream-${runId}`;
-                  const placeholderIdx = run.messages.findIndex(m => m.id === placeholderId);
-
-                  if (placeholderIdx >= 0) {
-                    // Update placeholder with actual content
-                    const newMessages = [...run.messages];
-                    newMessages[placeholderIdx] = {
-                      ...newMessages[placeholderIdx],
-                      content: textOutput.content,
-                    };
-                    get().setRunMessages(taskId, runId, newMessages);
-                    console.log('[runSlice] model_call_completed: set placeholder content from outputs');
-                  } else {
-                    // No placeholder found - create new assistant message
-                    const assistantMessage: ChatMessage = {
-                      id: `assistant-${event.event_id}`,
-                      role: 'assistant',
-                      content: textOutput.content,
-                      timestamp: event.timestamp,
-                      runId,
-                      agentId: run.agentId,
-                      agentName: run.agentName,
-                      agentAvatar: run.agentAvatar,
-                    };
-                    get().setRunMessages(taskId, runId, [...run.messages, assistantMessage]);
-                    console.log('[runSlice] model_call_completed: created assistant message from outputs');
-                  }
-                }
-              }
-            }
-          }
+          // 3) 无占位 → 新建 assistant 消息
+          const assistantMessage: ChatMessage = {
+            id: `assistant-${event.event_id}`,
+            role: 'assistant',
+            content: textOutput.content,
+            timestamp: event.timestamp,
+            runId,
+            agentId: run.agentId,
+            agentName: run.agentName,
+            agentAvatar: run.agentAvatar,
+          };
+          get().setRunMessages(taskId, runId, [...run.messages, assistantMessage]);
+          console.log('[runSlice] model_call_completed: created assistant message from outputs');
         }
         break;
       }

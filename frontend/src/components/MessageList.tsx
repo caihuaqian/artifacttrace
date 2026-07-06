@@ -89,17 +89,24 @@ function dedupeUserMessages(messages: ChatMessage[]): ChatMessage[] {
   return messages.filter(msg => !skipIds.has(msg.id));
 }
 
-/// Sort messages: placeholder (stream-*) goes last within same run
+/// Sort messages:
+/// - 不同 run：按 timestamp
+/// - 同一 run：user 消息永远在最前（修 Bug 1：避免占位/工具消息排到用户消息前面），
+///   其余按 timestamp，stream-* 占位排最后
 function sortMessagesWithPlaceholdersLast(messages: ChatMessage[]): ChatMessage[] {
   return [...messages].sort((a, b) => {
+    if (a.runId !== b.runId) {
+      return a.timestamp - b.timestamp;
+    }
+    // 同一 run：user 置顶
+    const aUser = a.role === 'user' ? 0 : 1;
+    const bUser = b.role === 'user' ? 0 : 1;
+    if (aUser !== bUser) return aUser - bUser;
+    // stream-* 占位排最后
     const aIsPlaceholder = a.id.startsWith('stream-');
     const bIsPlaceholder = b.id.startsWith('stream-');
-    // Same run: placeholder goes last
-    if (a.runId === b.runId) {
-      if (aIsPlaceholder && !bIsPlaceholder) return 1;
-      if (!aIsPlaceholder && bIsPlaceholder) return -1;
-    }
-    // Otherwise: by timestamp
+    if (aIsPlaceholder && !bIsPlaceholder) return 1;
+    if (!aIsPlaceholder && bIsPlaceholder) return -1;
     return a.timestamp - b.timestamp;
   });
 }

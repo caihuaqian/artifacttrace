@@ -79,7 +79,7 @@ export function syncStreamBufferToState(
             id: placeholderId,
             role: 'assistant',
             content: currentBuffer.content,
-            timestamp: Date.now(),
+            timestamp: run.startedAt || Date.now(),
             runId,
             agentId: run.agentId,
             agentName: run.agentName,
