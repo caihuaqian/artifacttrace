@@ -16,7 +16,7 @@ import { runsStop, runsCancelQueued } from '../services/api';
 import { externalAgentsList, subscribeExternalAgentCreated, subscribeExternalAgentInitialized, subscribeExternalAgentDeleted, subscribeExternalAgentQueueUpdated, type InitializedExternalAgent } from '../services/agentApi';
 import { ExternalAgentMenu } from './ExternalAgentMenu';
 import { ModelSelectorButton } from './ModelSelectorButton';
-import { StopCircle, Clock, X, ChevronDown } from './Icons';
+import { StopCircle, Clock, X, ChevronDown, RefreshCw } from './Icons';
 
 /// Active agent item for status bar
 interface ActiveAgentItem {
@@ -40,6 +40,8 @@ interface AgentStatusBarProps {
   onSelectAgent: (agentName: string) => void;
   /// Callback when agent model is updated
   onAgentModelUpdated?: (agent: Agent) => void;
+  /// 刷新本地 claude/codex session 并挂为 external_agent（「刷新本地智能体」按钮）
+  onScanLocalAgents?: () => void;
 }
 
 /// Default empty task state
@@ -53,7 +55,7 @@ const DEFAULT_TASK_STATE = {
   agentQueues: {} as Record<string, { items: QueueItem[]; updatedAt: number }>,
 };
 
-export function AgentStatusBar({ taskId, agents, modelProviders, globalDefaultModel, onSelectAgent, onAgentModelUpdated }: AgentStatusBarProps) {
+export function AgentStatusBar({ taskId, agents, modelProviders, globalDefaultModel, onSelectAgent, onAgentModelUpdated, onScanLocalAgents }: AgentStatusBarProps) {
   const { t } = useTranslation();
   const taskState = useTaskChannelStore((state) => state.taskStates[taskId] || DEFAULT_TASK_STATE);
   const removeQueueItem = useTaskChannelStore((state) => state.removeQueueItem);
@@ -378,17 +380,41 @@ export function AgentStatusBar({ taskId, agents, modelProviders, globalDefaultMo
       })}
 
       {/* External Agents */}
+      {/* External Agents 标签 + 刷新本地智能体（总是显示：刷新后才产生 external agent） */}
+      <span style={{
+        fontSize: 'var(--text-caption2)',
+        color: 'var(--text-tertiary)',
+        marginLeft: 'var(--space-2)',
+        paddingLeft: 'var(--space-2)',
+        borderLeft: '1px solid var(--separator)',
+      }}>
+        {t('agentStatus.externalAgents')}
+      </span>
+      {onScanLocalAgents && (
+        <button
+          onClick={onScanLocalAgents}
+          className="focus-ring"
+          title={t('taskDetail.scanLocal')}
+          onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--fill-tertiary)'; }}
+          onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+          style={{
+            padding: '2px 4px',
+            border: '1px solid var(--separator)',
+            background: 'transparent',
+            cursor: 'pointer',
+            color: 'var(--text-secondary)',
+            borderRadius: 'var(--radius-sm)',
+            display: 'flex',
+            alignItems: 'center',
+            flexShrink: 0,
+            transition: 'background 0.15s ease',
+          }}
+        >
+          <RefreshCw size={11} />
+        </button>
+      )}
       {externalAgents.length > 0 && (
         <>
-          <span style={{
-            fontSize: 'var(--text-caption2)',
-            color: 'var(--text-tertiary)',
-            marginLeft: 'var(--space-2)',
-            paddingLeft: 'var(--space-2)',
-            borderLeft: '1px solid var(--separator)',
-          }}>
-            {t('agentStatus.externalAgents')}
-          </span>
           {externalAgents.map((extAgent) => {
             // 外部智能体运行状态优先从 taskState.runningRunIds 查找（实时更新）
             // 如果 taskState 中有该 agent 的运行 run，则认为正在运行

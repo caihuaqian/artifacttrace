@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 #[allow(unused_imports)]
 use portable_pty::{PtySize, CommandBuilder, native_pty_system, ExitStatus, ChildKiller};
@@ -13,7 +14,14 @@ use crate::bundled_node::build_env_for_external_agent;
 
 use super::types::OutputCallback;
 
+/// 默认超时延长策略：有活动时每次延长的时间（秒）
+const DEFAULT_EXTENSION_SECS: u64 = 60;
+
 /// Execute shell command with PTY for real-time output streaming
+///
+/// 超时策略：
+/// - 如果进程有持续输出（在 timeout 内有新数据），自动延长超时
+/// - 避免长时间运行的任务被误杀
 pub async fn execute_with_pty(
     shell_cmd: &str,
     working_dir: &PathBuf,
@@ -99,6 +107,11 @@ pub async fn execute_with_pty(
     let child_mutex = Arc::new(std::sync::Mutex::new(child));
     let child_mutex_for_blocking = Arc::clone(&child_mutex);
 
+    // 共享的最后活动时间（用于超时延长）
+    let last_activity_time = Arc::new(Mutex::new(Instant::now()));
+    let last_activity_time_for_blocking = Arc::clone(&last_activity_time);
+    let last_activity_time_for_timeout = Arc::clone(&last_activity_time);
+
     let run_id_clone = run_id.to_string();
     let agent_id_clone = agent_id.to_string();
     let task_id_clone = task_id.to_string();
@@ -125,6 +138,12 @@ pub async fn execute_with_pty(
                     }
                     Ok(n) => {
                         last_read_time = std::time::Instant::now();
+
+                        // 更新共享的最后活动时间
+                        if let Ok(mut t) = last_activity_time_for_blocking.lock() {
+                            *t = Instant::now();
+                        }
+
                         let data = &buf[..n];
 
                         if let Ok(s) = std::str::from_utf8(data) {
@@ -159,6 +178,8 @@ pub async fn execute_with_pty(
 
     let timeout_dur = Duration::from_secs(timeout_secs);
     let start_wait = std::time::Instant::now();
+    let mut extended_timeout_count = 0u32;
+    const MAX_EXTENSIONS: u32 = 10; // 最多延长10次，避免无限延长
 
     loop {
         if cancel_flag.load(Ordering::SeqCst) {
@@ -173,12 +194,39 @@ pub async fn execute_with_pty(
             }
         }
 
-        if start_wait.elapsed() >= timeout_dur {
-            tracing::warn!("execute_with_pty: timeout after {}s", timeout_secs);
+        // 检查最后活动时间，决定是否延长超时
+        let last_activity_ago = if let Ok(t) = last_activity_time_for_timeout.lock() {
+            t.elapsed()
+        } else {
+            Duration::ZERO
+        };
+
+        // 如果最近10秒内有输出活动，且还没超过最大延长次数，则延长超时
+        let should_extend = last_activity_ago < Duration::from_secs(10)
+            && extended_timeout_count < MAX_EXTENSIONS;
+
+        let effective_timeout = if should_extend {
+            extended_timeout_count += 1;
+            tracing::info!(
+                "execute_with_pty: extending timeout due to recent activity ({}s ago, extension #{})",
+                last_activity_ago.as_secs(),
+                extended_timeout_count
+            );
+            timeout_dur + Duration::from_secs(DEFAULT_EXTENSION_SECS)
+        } else {
+            timeout_dur
+        };
+
+        if start_wait.elapsed() >= effective_timeout {
+            tracing::warn!(
+                "execute_with_pty: timeout after {}s (extended: {})",
+                start_wait.elapsed().as_secs(),
+                should_extend
+            );
             if let Ok(mut c) = child_mutex.lock() {
                 let _ = c.kill();
             }
-            return Err(ExecutorError::IoError(format!("Timeout after {}s", timeout_secs)));
+            return Err(ExecutorError::IoError(format!("Timeout after {}s", start_wait.elapsed().as_secs())));
         }
 
         match tokio::time::timeout(Duration::from_millis(100), &mut completion_rx).await {

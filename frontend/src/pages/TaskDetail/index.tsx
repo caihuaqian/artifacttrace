@@ -8,6 +8,7 @@
 //!   - 右列：Task Channel（Activity Feed + 输入框）
 
 import { useState, useEffect } from 'react';
+import { message } from 'antd';
 import { useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Panel, Group, Separator } from 'react-resizable-panels';
@@ -27,7 +28,7 @@ import { ExpandedFileModal } from './components/ExpandedFileModal';
 import { useTaskState } from './hooks/useTaskState';
 import { useTaskEvents } from './hooks/useTaskEvents';
 import type { AgentInfo, InitializedExternalAgent } from '../../services/agentApi';
-import { toAgentInfo, toAgentInfoFromExternal, externalAgentsList, subscribeExternalAgentCreated, subscribeExternalAgentInitialized, subscribeExternalAgentDeleted } from '../../services/agentApi';
+import { toAgentInfo, toAgentInfoFromExternal, externalAgentsList, externalAgentsScanLocal, subscribeExternalAgentCreated, subscribeExternalAgentInitialized, subscribeExternalAgentDeleted } from '../../services/agentApi';
 
 export default function TaskDetailPage() {
   const { taskId } = useParams<{ taskId: string }>();
@@ -149,6 +150,24 @@ export default function TaskDetailPage() {
       unsubDeleted();
     };
   }, [task]);
+
+  // 扫描本地 claude/codex session（按 cwd 归属本任务）并造成 external_agent 实例
+  const handleScanLocalAgents = async () => {
+    if (!task) return;
+    try {
+      const result = await externalAgentsScanLocal(task.id);
+      // 刷新 agent 列表，新实例立即出现在 AgentStatusBar
+      externalAgentsList(task.id).then(setExternalAgents).catch(() => {});
+      if (result.created_count > 0) {
+        message.success(t('taskDetail.scanLocalSuccess', { count: result.created_count }));
+      } else {
+        message.info(t('taskDetail.scanLocalNone', { total: result.scanned_total }));
+      }
+    } catch (e) {
+      console.error('scanLocal failed:', e);
+      message.error(t('taskDetail.scanLocalFailed'));
+    }
+  };
 
   // Handler functions
   function handleRunSelect(runId: string) {
@@ -314,7 +333,6 @@ export default function TaskDetailPage() {
         activeAgentCount={activeAgentCount}
         onBack={handleBack}
         t={t}
-        toolOutputStatusBar={<ToolOutputStatusBar taskId={task.id} />}
         agentStatusBar={
           <AgentStatusBar
             taskId={task.id}
@@ -323,6 +341,7 @@ export default function TaskDetailPage() {
             modelProviders={settings?.modelProviders}
             globalDefaultModel={settings?.defaultModel}
             onAgentModelUpdated={updateAgent}
+            onScanLocalAgents={handleScanLocalAgents}
           />
         }
       />

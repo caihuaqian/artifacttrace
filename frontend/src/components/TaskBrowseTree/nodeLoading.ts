@@ -9,7 +9,8 @@ export async function loadNodeChildren(
   node: TreeNode,
   setNode: React.Dispatch<React.SetStateAction<TreeNode>>,
   taskId: string,
-  isFolderExpanded: (path: string) => boolean
+  isFolderExpanded: (path: string) => boolean,
+  sortMode: 'name' | 'time' = 'name'
 ): Promise<void> {
   if (node.loaded || node.loading) return;
 
@@ -24,6 +25,7 @@ export async function loadNodeChildren(
         path: f.path,
         type: 'folder' as const,
         ext: f.ext,
+        mtime: f.mtime,
         loaded: false,
         expanded: isFolderExpanded(f.path),
         children: [],
@@ -36,6 +38,7 @@ export async function loadNodeChildren(
         ext: f.ext,
         size: f.size,
         is_artifact: f.is_artifact,
+        mtime: f.mtime,
         loaded: true,
         expanded: false,
         children: [],
@@ -43,7 +46,7 @@ export async function loadNodeChildren(
       })),
     ];
 
-    sortTreeChildren(children);
+    sortTreeChildren(children, sortMode);
 
     setNode(prev => ({
       ...prev,
@@ -62,8 +65,9 @@ export async function loadNodeChildren(
 
 /// Build children from browse result
 export function buildChildrenFromResult(
-  result: { folders: { name: string; path: string; ext?: string }[]; files: { name: string; path: string; ext?: string; size?: number; is_artifact?: boolean }[] },
-  isFolderExpanded: (path: string) => boolean
+  result: { folders: { name: string; path: string; ext?: string; mtime?: number }[]; files: { name: string; path: string; ext?: string; size?: number; is_artifact?: boolean; mtime?: number }[] },
+  isFolderExpanded: (path: string) => boolean,
+  sortMode: 'name' | 'time' = 'name'
 ): TreeNode[] {
   const children: TreeNode[] = [
     ...result.folders.map((f): TreeNode => ({
@@ -71,6 +75,7 @@ export function buildChildrenFromResult(
       path: f.path,
       type: 'folder' as const,
       ext: f.ext,
+      mtime: f.mtime,
       loaded: false,
       expanded: isFolderExpanded(f.path),
       children: [],
@@ -83,6 +88,7 @@ export function buildChildrenFromResult(
       ext: f.ext,
       size: f.size,
       is_artifact: f.is_artifact,
+      mtime: f.mtime,
       loaded: true,
       expanded: false,
       children: [],
@@ -90,7 +96,7 @@ export function buildChildrenFromResult(
     })),
   ];
 
-  sortTreeChildren(children);
+  sortTreeChildren(children, sortMode);
   return children;
 }
 

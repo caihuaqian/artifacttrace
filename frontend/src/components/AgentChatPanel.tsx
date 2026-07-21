@@ -10,6 +10,7 @@ import type { Agent, TraceEvent } from '../services/api';
 import type { AgentInfo } from '../services/agentApi';
 import type { WsMessage } from '../services/ws';
 import { MessageList } from './MessageList';
+import { ExternalTerminalPanel } from './ExternalTerminalPanel';
 import type { ChatMessage } from './MessageBubble';
 import { Loader2, Send, Trash2, X } from './Icons';
 import { TargetedInputBox } from './TargetedInputBox';
@@ -465,27 +466,33 @@ export function AgentChatPanel({
         </div>
       </div>
 
-      {/* Messages */}
-      <div style={{
-        flex: 1,
-        overflow: 'auto',
-        padding: 'var(--space-4)',
-        background: 'var(--bg-secondary)',
-      }}>
-        <MessageList
-          messages={messages}
-          agents={mode === 'agent' ? [{ id: agent.id, name: agent.name, avatar: agent.avatar }] : agents?.map(a => ({ id: a.id, name: a.name, avatar: a.avatar }))}
-          taskId={effectiveTaskId}
-          loading={mode === 'task' && !taskState?.historyLoaded}
-          loadingText={t('chat.loadingHistory')}
-          emptyText={mode === 'agent' ? t('chat.startChat', { name: agent.name }) : t('chat.noChatHistory')}
-          emptySubText={mode === 'agent'
-            ? t('chat.agentHint')
-            : t('chat.taskHint', { name: agent.name })
-          }
-          sortPlaceholdersLast={true}
-        />
-      </div>
+      {/* Messages（内置 agent） / 内嵌交互终端（external agent，resume claude/codex） */}
+      {agent.isExternal ? (
+        <div style={{ flex: 1, minHeight: 0, background: 'var(--bg-secondary)' }}>
+          <ExternalTerminalPanel taskId={taskId!} agent={agent} />
+        </div>
+      ) : (
+        <div style={{
+          flex: 1,
+          overflow: 'auto',
+          padding: 'var(--space-4)',
+          background: 'var(--bg-secondary)',
+        }}>
+          <MessageList
+            messages={messages}
+            agents={mode === 'agent' ? [{ id: agent.id, name: agent.name, avatar: agent.avatar }] : agents?.map(a => ({ id: a.id, name: a.name, avatar: a.avatar }))}
+            taskId={effectiveTaskId}
+            loading={mode === 'task' && !taskState?.historyLoaded}
+            loadingText={t('chat.loadingHistory')}
+            emptyText={mode === 'agent' ? t('chat.startChat', { name: agent.name }) : t('chat.noChatHistory')}
+            emptySubText={mode === 'agent'
+              ? t('chat.agentHint')
+              : t('chat.taskHint', { name: agent.name })
+            }
+            sortPlaceholdersLast={true}
+          />
+        </div>
+      )}
 
       {/* Input */}
       {mode === 'agent' && shouldShowInput && (
@@ -549,7 +556,7 @@ export function AgentChatPanel({
       )}
 
       {/* TargetedInputBox for task mode */}
-      {mode === 'task' && showInput && agents && agents.length > 0 && taskId && (
+      {mode === 'task' && !agent.isExternal && showInput && agents && agents.length > 0 && taskId && (
         <TargetedInputBox
           taskId={taskId}
           agents={agents}

@@ -79,7 +79,9 @@ pub fn spawn_trace_watcher(
                                     | TraceEventType::ModelCallFailed
                                     | TraceEventType::ToolCallStarted
                                     | TraceEventType::ToolCallCompleted
-                                    | TraceEventType::ToolCallFailed => {
+                                    | TraceEventType::ToolCallFailed
+                                    | TraceEventType::SessionInitialized
+                                    | TraceEventType::SessionDestroyed => {
                                         tracing::info!("[TraceWatcher] Final: Pushing event {:?}", event.event_type);
                                         event_callback(&event);
                                     }
@@ -151,7 +153,9 @@ pub fn spawn_trace_watcher(
                                 | TraceEventType::ModelCallFailed
                                 | TraceEventType::ToolCallStarted
                                 | TraceEventType::ToolCallCompleted
-                                | TraceEventType::ToolCallFailed => {
+                                | TraceEventType::ToolCallFailed
+                                | TraceEventType::SessionInitialized
+                                | TraceEventType::SessionDestroyed => {
                                     tracing::info!("[TraceWatcher] loop#{} >>> CALLING event_callback for {:?}", loop_count, event.event_type);
                                     event_callback(&event);
                                 }

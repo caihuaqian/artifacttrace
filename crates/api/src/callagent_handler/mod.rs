@@ -11,6 +11,7 @@ mod queue_handler_impl;
 // Re-export handler structs
 pub use callagent_impl::ApiCallAgentHandler;
 pub use event_handler_impl::ApiExternalAgentEventHandler;
+pub use event_handler_impl::build_external_agents_list;
 pub use queue_handler_impl::ApiExternalAgentQueueNextHandler;
 
 /// Initialize the CallAgent handler

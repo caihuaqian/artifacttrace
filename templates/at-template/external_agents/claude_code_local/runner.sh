@@ -262,6 +262,34 @@ cmd_init() {
     # 写入 custom_env_vars.sh
     echo "export SESSION_ID=\"${session_id}\"" > "${CUSTOM_ENV_VARS_FILE}"
 
+    # 写入 session_initialized 事件到 trace.jsonl
+    export _SESSION_ID="${session_id}"
+    export _TEMPLATE_ID="${AGENT_TEMPLATE_ID:-claude_code_local}"
+    python3 << 'PYEOF'
+import json, os, uuid, time
+event = {
+    "event_id": str(uuid.uuid4()),
+    "event_type": "session_initialized",
+    "timestamp": int(time.time() * 1000),
+    "run_id": os.environ.get("RUN_ID", ""),
+    "agent_id": os.environ.get("AGENT_ID", ""),
+    "task_id": os.environ.get("TASK_ID", ""),
+    "content": json.dumps({
+        "session_id": os.environ.get("_SESSION_ID", ""),
+        "template_id": os.environ.get("_TEMPLATE_ID", ""),
+    }),
+    "tail": {
+        "algorithm": {"algo_type": "external_call", "algo_id": os.environ.get("_TEMPLATE_ID", "")},
+        "configuration": {"session_id": os.environ.get("_SESSION_ID", "")}
+    },
+    "head": None
+}
+trace_file = os.environ.get("RUN_DIR", "") + "/trace.jsonl"
+with open(trace_file, "a") as f:
+    f.write(json.dumps(event, ensure_ascii=False) + "\n")
+PYEOF
+    unset _SESSION_ID _TEMPLATE_ID
+
     # 写入 return.json
     export _RETURN_SESSION_ID="${session_id}"
     write_return_json "completed" "会话已初始化" "${duration}"
@@ -378,7 +406,12 @@ PYEOF
   cd "${WORKING_DIR}"
   local exit_code=0
 
-  run_with_timeout "claude --print --resume \"${session_id}\" --permission-mode acceptEdits" < "${temp_prompt_file}" > "${output_file}" 2>&1 || exit_code=$?
+  # claude 输出通过 tee 同时写入文件和流向 PTY
+  # PTY 在 Rust 端捕获 stdout → output_callback → ExternalCallOutputChunk → 前端
+  run_with_timeout "claude --print --resume \"${session_id}\" --permission-mode acceptEdits" < "${temp_prompt_file}" 2>&1 | tee "${output_file}"
+
+  # 管道的退出码是 tee 的，需要用 PIPESTATUS 取 claude（timeout）的退出码
+  exit_code=${PIPESTATUS[0]}
 
   local end_ts=$(get_timestamp_ms)
   local duration=$((end_ts - start_ts))

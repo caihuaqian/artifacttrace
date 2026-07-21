@@ -81,7 +81,13 @@ async fn handle_tools_cancel(msg: &ClientMessage, _event_tx: &mpsc::Sender<TaskM
         Some(reg) => {
             // 先用 tool_context_id 查找，再用 tool_call_id 查找
             let tc_id = if let Some(tc_id) = tool_context_id {
-                Some(tc_id.to_string())
+                // 先验证是合法 tool_context_id；前端可能误传 tool_call_id 值，fallback 按 tool_call_id 查
+                if reg.get(&tc_id).is_some() {
+                    Some(tc_id.to_string())
+                } else {
+                    reg.get_status_info_by_tool_call_id(&tc_id)
+                        .map(|info| info.tool_context_id)
+                }
             } else if let Some(tc_id) = tool_call_id {
                 reg.get_status_info_by_tool_call_id(tc_id)
                     .map(|info| info.tool_context_id)

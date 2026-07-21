@@ -17,6 +17,7 @@ pub mod error;
 pub mod context;
 pub mod external_agent;
 pub mod injection_plan;
+pub mod local_sessions;
 
 pub use config::{Settings, ApiConfig, ModelProvider, ModelDefinition, ModelCost, settings, validate_token, reload_settings};
 pub use agent::{Agent, AgentMetadata, ToolPermissions, ToolPermissionMode};

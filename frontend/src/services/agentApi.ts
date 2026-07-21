@@ -208,6 +208,67 @@ export async function externalAgentsList(taskId: string): Promise<InitializedExt
   return [];
 }
 
+/// Scan-local result（扫描本地 claude/codex session 并造 external_agent 实例）
+export interface ScanLocalResult {
+  created_count: number;
+  scanned_total: number;
+  created: Array<{ agent_id: string; session_id: string; title: string; cwd: string }>;
+  skipped: Array<{ agent_id: string; session_id: string }>;
+}
+
+/// Scan local claude/codex sessions by cwd and create external_agent instances for this task.
+/// 复用 external_agent 体系：实例的 send 自动是 resume（claude --resume <sid>）。
+export async function externalAgentsScanLocal(taskId: string): Promise<ScanLocalResult> {
+  const response: WsMessage = await getWsClient().send('external_agents.scan_local', { task_id: taskId });
+  if (response.payload && typeof response.payload === 'object') {
+    return response.payload as ScanLocalResult;
+  }
+  throw new Error('Invalid response');
+}
+
+/// Open interactive terminal result
+export interface OpenTerminalResult {
+  tool_context_id: string;
+  command: string;
+}
+
+/// 为 external agent 起一个内嵌交互式 PTY 终端（resume claude/codex 会话）。
+export async function externalAgentsOpenTerminal(taskId: string, agentId: string): Promise<OpenTerminalResult> {
+  const response: WsMessage = await getWsClient().send('external_agents.open_terminal', { task_id: taskId, agent_id: agentId });
+  if (response.payload && typeof response.payload === 'object') {
+    return response.payload as OpenTerminalResult;
+  }
+  throw new Error('Invalid response');
+}
+
+/// 关闭 external agent 内嵌终端（kill PTY + 注销 tool_context）。
+export async function externalAgentsCloseTerminal(toolContextId: string): Promise<{ closed: boolean }> {
+  const response: WsMessage = await getWsClient().send('external_agents.close_terminal', { tool_context_id: toolContextId });
+  if (response.payload && typeof response.payload === 'object') {
+    return response.payload as { closed: boolean };
+  }
+  throw new Error('Invalid response');
+}
+
+/// 读取 external agent 的用户自定义环境变量（起终端时注入，如 HTTP_PROXY）。
+export async function externalAgentsGetEnvVars(taskId: string, agentId: string): Promise<Record<string, string>> {
+  const response: WsMessage = await getWsClient().send('external_agents.get_env_vars', { task_id: taskId, agent_id: agentId });
+  if (response.payload && typeof response.payload === 'object') {
+    const p = response.payload as { env_vars?: Record<string, string> };
+    return p.env_vars || {};
+  }
+  return {};
+}
+
+/// 写回 external agent 的用户自定义环境变量（覆盖）。
+export async function externalAgentsSetEnvVars(taskId: string, agentId: string, envVars: Record<string, string>): Promise<{ saved: boolean }> {
+  const response: WsMessage = await getWsClient().send('external_agents.set_env_vars', { task_id: taskId, agent_id: agentId, env_vars: envVars });
+  if (response.payload && typeof response.payload === 'object') {
+    return response.payload as { saved: boolean };
+  }
+  throw new Error('Invalid response');
+}
+
 /// Initialize external agent session for a task
 export async function externalAgentsInit(taskId: string, agentId: string): Promise<{ success: boolean }> {
   const response: WsMessage = await getWsClient().send('external_agents.init', { task_id: taskId, agent_id: agentId });

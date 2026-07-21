@@ -78,7 +78,7 @@ export function TaskHeader({ task, isRunning, activeAgentCount, onBack, agentSta
         </div>
       </div>
 
-      {/* Right: Agent status bar + Tool output status bar */}
+      {/* Right: Tool output status bar + Agent status bar */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
         {toolOutputStatusBar}
         {agentStatusBar}

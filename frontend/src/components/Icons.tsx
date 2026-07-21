@@ -418,3 +418,18 @@ export function Columns({ size = 14, style = {} }: { size?: number; style?: Reac
     </svg>
   );
 }
+
+/// 按名称（A→Z）排序
+export function ArrowDownAZ({ size = 14, style = {} }: { size?: number; style?: React.CSSProperties }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={style}>
+      <path d="M3 7H8a3 3 0 0 1 0 6H3" />
+      <path d="M3 19h5" />
+      <path d="M5.5 10v9" />
+      <path d="M15 5v14" />
+      <path d="m12 16 3 3 3-3" />
+      <path d="M15 5h2a2 2 0 0 1 0 4h-2.5" />
+      <path d="M17 9a2 2 0 0 1 0 4h-2" />
+    </svg>
+  );
+}

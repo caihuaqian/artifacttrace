@@ -47,6 +47,10 @@ export interface ToolCallContext {
 /// Maximum characters before showing expand/collapse for tool result
 const MAX_TOOL_RESULT_LENGTH = 500;
 
+/// Maximum characters before showing expand/collapse for tool arguments
+/// （长参数如 write_file 的 content 也走可收缩滚动框，避免撑爆消息）
+const MAX_TOOL_ARGS_LENGTH = 80;
+
 /// Tool call content renderer
 function ToolCallContent({
   toolCallContext,
@@ -83,6 +87,14 @@ function ToolCallContent({
     ? resultContent
     : resultContent.substring(0, MAX_TOOL_RESULT_LENGTH) + '...';
 
+  // Arguments truncation：长参数（如 write_file 的 content）也走可收缩滚动框
+  const [argsExpanded, setArgsExpanded] = useState(false);
+  const argsStr = args != null ? String(args) : '';
+  const isLongArgs = argsStr.length > MAX_TOOL_ARGS_LENGTH;
+  const displayArgs = argsExpanded || !isLongArgs
+    ? argsStr
+    : argsStr.substring(0, MAX_TOOL_ARGS_LENGTH) + '...';
+
   return (
     <div style={{
       display: 'flex',
@@ -102,8 +114,8 @@ function ToolCallContent({
         {statusIcon}
         {/* Tool name */}
         <strong style={{ fontSize: 'var(--text-footnote)' }}>{name}</strong>
-        {/* Arguments */}
-        {args && (
+        {/* Arguments - 短参数内联；长参数放到下方可收缩块 */}
+        {args && !isLongArgs && (
           <span style={{
             fontSize: 'var(--text-caption1)',
             color: 'var(--text-secondary)',
@@ -169,6 +181,40 @@ function ToolCallContent({
         )}
       </div>
 
+      {/* Long arguments - 可收缩滚动框（与 Result 一致），避免长参数撑爆消息 */}
+      {args && isLongArgs && (
+        <div style={{
+          marginTop: 'var(--space-2)',
+          padding: 'var(--space-2)',
+          background: 'rgba(0,0,0,0.05)',
+          borderRadius: 'var(--radius-sm)',
+          fontSize: 'var(--text-caption1)',
+          color: 'var(--text-secondary)',
+          whiteSpace: 'pre-wrap',
+          wordBreak: 'break-word',
+          maxHeight: argsExpanded ? '300px' : 'none',
+          overflowY: argsExpanded ? 'auto' : 'visible',
+        }}>
+          ({displayArgs})
+          <div>
+            <button
+              onClick={() => setArgsExpanded(!argsExpanded)}
+              style={{
+                marginTop: 'var(--space-1)',
+                padding: '1px 6px',
+                fontSize: 'var(--text-caption2)',
+                color: 'var(--text-secondary)',
+                background: 'transparent',
+                border: 'none',
+                cursor: 'pointer',
+              }}
+            >
+              {argsExpanded ? t('message.collapse') : t('message.expandFull', { count: argsStr.length })}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Result/Error section */}
       {(result || error) && (
         <div style={{
@@ -213,6 +259,13 @@ function ToolCallContent({
   );
 }
 
+/// 外部智能体流式输出的一段（来自 ExternalCallOutputChunk，经 Rust 端解析）
+/// content_type: message | action | result | error | thinking | text
+export interface ExternalChunk {
+  content: string;
+  content_type: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
@@ -242,6 +295,12 @@ export interface ChatMessage {
   isExternalOutput?: boolean;
   /// Whether this message is external agent error output (stderr)
   isExternalError?: boolean;
+  /// 外部智能体流式输出的分段（结构化渲染，按 content_type 区分样式）
+  externalChunks?: ExternalChunk[];
+  /// Whether this is a system message (e.g., agent joined/left)
+  isSystemMessage?: boolean;
+  /// Additional metadata for system messages
+  metadata?: Record<string, any>;
 }
 
 interface MessageBubbleProps {
@@ -366,6 +425,102 @@ function getAvatarBorderColor(message: ChatMessage): string {
     return colors[Math.abs(hash) % colors.length];
   }
   return colors[0];
+}
+
+/// 渲染外部智能体的流式输出分段（按 content_type 区分样式）
+function ExternalChunksContent({ chunks }: { chunks: ExternalChunk[] }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+      {chunks.map((chunk, idx) => {
+        const type = chunk.content_type;
+        const content = chunk.content;
+
+        // action: 命令/搜索等，等宽 + 左边框
+        if (type === 'action') {
+          return (
+            <div key={idx} style={{
+              fontFamily: 'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)',
+              fontSize: 'var(--text-caption)',
+              padding: '4px 8px',
+              background: 'var(--fill-secondary)',
+              borderLeft: '3px solid var(--accent)',
+              borderRadius: 'var(--radius-sm)',
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+              color: 'var(--text-primary)',
+            }}>
+              {content}
+            </div>
+          );
+        }
+
+        // result: 命令输出，代码块
+        if (type === 'result') {
+          return (
+            <pre key={idx} style={{
+              fontFamily: 'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)',
+              fontSize: 'var(--text-caption)',
+              margin: 0,
+              padding: '6px 8px',
+              background: 'rgba(0,0,0,0.06)',
+              borderRadius: 'var(--radius-sm)',
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+              color: 'var(--text-primary)',
+              maxHeight: 240,
+              overflowY: 'auto',
+            }}>
+              {content}
+            </pre>
+          );
+        }
+
+        // error: 红色
+        if (type === 'error') {
+          return (
+            <div key={idx} style={{
+              fontFamily: 'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)',
+              fontSize: 'var(--text-caption)',
+              padding: '4px 8px',
+              background: 'var(--fill-secondary)',
+              borderLeft: '3px solid var(--status-error, #d32029)',
+              borderRadius: 'var(--radius-sm)',
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+              color: 'var(--status-error, #d32029)',
+            }}>
+              {content}
+            </div>
+          );
+        }
+
+        // thinking: 灰色斜体
+        if (type === 'thinking') {
+          return (
+            <div key={idx} style={{
+              fontSize: 'var(--text-caption)',
+              fontStyle: 'italic',
+              color: 'var(--text-tertiary)',
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+            }}>
+              {content}
+            </div>
+          );
+        }
+
+        // message / text / 未知: 正常文本
+        return (
+          <div key={idx} style={{
+            whiteSpace: 'pre-wrap',
+            wordBreak: 'break-word',
+          }}>
+            {content}
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 export function MessageBubble({ message, agents, taskId }: MessageBubbleProps) {
@@ -558,7 +713,9 @@ export function MessageBubble({ message, agents, taskId }: MessageBubbleProps) {
             />
           )}
           {/* Legacy: regular content */}
-          {!isToolCallMessage && displayContent}
+          {!isToolCallMessage && message.externalChunks && message.externalChunks.length > 0
+            ? <ExternalChunksContent chunks={message.externalChunks} />
+            : (!isToolCallMessage && displayContent)}
           {/* Legacy: Tool call control for old-style tool messages */}
           {!isToolCallMessage && isToolMessage && message.runId && taskId && toolCallIdFromMessage && (
             <ToolCallControl

@@ -9,11 +9,11 @@ import {
   MenuFoldOutlined,
   BookOutlined,
   CopyOutlined,
-  DatabaseOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useLayoutStore } from '../store/layoutStore';
 import LanguageSwitch from '../components/LanguageSwitch';
+import { BackgroundProcessesButton } from '../components/BackgroundProcessesButton';
 
 const { Sider, Content } = Layout;
 
@@ -34,11 +34,6 @@ export default function MainLayout() {
       key: '/artifacts',
       icon: <FileSearchOutlined />,
       label: t('nav.artifacts'),
-    },
-    {
-      key: '/memory',
-      icon: <DatabaseOutlined />,
-      label: t('nav.memory'),
     },
     {
       key: '/agents',
@@ -131,6 +126,8 @@ export default function MainLayout() {
               borderTop: '1px solid #f0f0f0',
             }}
           >
+            {/* 全局后台进程入口（跨 task，防泄露） */}
+            <BackgroundProcessesButton />
             {/* Language switch */}
             <div style={{
               padding: '8px',

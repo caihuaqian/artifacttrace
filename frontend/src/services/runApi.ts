@@ -310,6 +310,7 @@ export interface BackgroundToolStatusInfo {
   tool_name: string;
   run_id: string;
   task_id: string;
+  agent_id?: string;
   status: 'running' | 'completed' | 'failed' | 'cancelled';
   start_time_ms: number;
   pid?: number;

@@ -85,6 +85,7 @@ export function RunFeedCardComponent({ card, onClick, onStop, onDelete }: RunFee
   const { t } = useTranslation();
   const { modal, message } = App.useApp();
   const [expanded, setExpanded] = useState(false);
+  const [replyExpanded, setReplyExpanded] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isCancellingTool, setIsCancellingTool] = useState(false);
@@ -203,9 +204,20 @@ export function RunFeedCardComponent({ card, onClick, onStop, onDelete }: RunFee
     message.success(t('editor.copied'));
   };
 
+  // 点击进 RunDetail；但如果用户在卡片里选中了文字（要复制），就不跳转。
+  // 浏览器在真正点击(mousedown)时会先清空选区，所以正常点击不会误判；
+  // 只有拖拽选完文字后的 click 才会带选区 → 拦截。
+  const handleCardClick = () => {
+    const sel = typeof window !== 'undefined' ? window.getSelection() : null;
+    if (sel && sel.toString().trim().length > 0) {
+      return;
+    }
+    onClick?.();
+  };
+
   return (
     <div
-      onClick={onClick}
+      onClick={handleCardClick}
       style={{
         padding: 'var(--space-3) var(--space-4)',
         borderRadius: 'var(--radius-lg)',
@@ -371,7 +383,8 @@ export function RunFeedCardComponent({ card, onClick, onStop, onDelete }: RunFee
             color: 'var(--text-primary)',
             whiteSpace: 'pre-wrap',
             wordBreak: 'break-word',
-          }}>
+            ...(expanded ? { maxHeight: 240, overflowY: 'auto' } : {}),
+          }} onClick={(e) => e.stopPropagation()}>
             {expanded || card.triggerContent.length <= 100
               ? card.triggerContent
               : truncateText(card.triggerContent, 100)}
@@ -534,9 +547,29 @@ export function RunFeedCardComponent({ card, onClick, onStop, onDelete }: RunFee
             color: card.status === 'failed' ? 'var(--system-red)' : 'var(--text-primary)',
             whiteSpace: 'pre-wrap',
             wordBreak: 'break-word',
-          }}>
-            {truncateText(card.finalResponse, 200)}
+            ...(replyExpanded ? { maxHeight: 240, overflowY: 'auto' } : {}),
+          }} onClick={(e) => e.stopPropagation()}>
+            {replyExpanded ? card.finalResponse : truncateText(card.finalResponse, 200)}
           </div>
+          {card.finalResponse.length > 200 && (
+            <button
+              onClick={(e) => { e.stopPropagation(); setReplyExpanded(!replyExpanded); }}
+              style={{
+                padding: '2px 6px',
+                fontSize: 'var(--text-caption2)',
+                color: 'var(--text-secondary)',
+                background: 'transparent',
+                border: 'none',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 'var(--space-1)',
+              }}
+            >
+              {replyExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+              {replyExpanded ? t('runFeed.collapse') : t('runFeed.expand')}
+            </button>
+          )}
         </div>
       )}
 

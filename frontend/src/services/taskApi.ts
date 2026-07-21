@@ -21,6 +21,7 @@ export interface BrowseItem {
   ext?: string;
   size?: number;
   is_artifact?: boolean;
+  mtime?: number;
 }
 
 export interface BrowseResult {

@@ -54,6 +54,12 @@ pub enum TraceEventType {
     ToolContextFailed,
     /// 后台工具取消（不持久化）
     ToolContextCancelled,
+
+    // External Agent Session 事件
+    /// 外部智能体会话初始化（加入群聊）
+    SessionInitialized,
+    /// 外部智能体会话销毁（退出群聊）
+    SessionDestroyed,
 }
 
 impl TraceEventType {

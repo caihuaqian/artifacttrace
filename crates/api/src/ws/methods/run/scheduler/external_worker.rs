@@ -18,12 +18,13 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use artifacttrace_core::{TraceEvent, RunStatus};
 use artifacttrace_executor::{
     get_external_agent_queue,
     OutputCallback, TraceEventCallback, external_agent_loop,
+    external_loop::StreamOutputParser,
     QueuedRequest,
 };
 use artifacttrace_trace::{FileTracer, Tracer};
@@ -176,22 +177,32 @@ pub async fn execute_external_agent_worker(
     // 创建回调（仅 init/send 需要）
     let output_callback = if need_full_event_chain {
         // Output callback - 用于推送实时输出
+        // 用 StreamOutputParser 解析 stdout（codex JSONL / claude 文本）成统一的可读片段
         let registry_for_callback = registry.clone();
         let handle_for_output = tokio::runtime::Handle::current();
+        let parser = Arc::new(Mutex::new(StreamOutputParser::new()));
         Some(Arc::new(
-            move |run_id: &str, agent_id: &str, task_id: &str, call_id: &str, content: &str, content_type: &str| {
-                let chunk_event = TraceEvent::external_call_output_chunk(
-                    run_id, agent_id, task_id, call_id, content, content_type,
-                );
-                let reg = registry_for_callback.clone();
-                let event = chunk_event;
-                let tid = task_id.to_string();
-                let handle = handle_for_output.clone();
-                std::thread::spawn(move || {
-                    handle.block_on(async {
-                        reg.publish_to_task(&tid, &event).await;
+            move |run_id: &str, agent_id: &str, task_id: &str, call_id: &str, content: &str, _content_type: &str| {
+                // 解析原始输出为可读片段
+                let chunks = {
+                    let mut p = parser.lock().unwrap();
+                    p.feed(content)
+                };
+
+                for chunk in chunks {
+                    let chunk_event = TraceEvent::external_call_output_chunk(
+                        run_id, agent_id, task_id, call_id, &chunk.content, &chunk.content_type,
+                    );
+                    let reg = registry_for_callback.clone();
+                    let event = chunk_event;
+                    let tid = task_id.to_string();
+                    let handle = handle_for_output.clone();
+                    std::thread::spawn(move || {
+                        handle.block_on(async {
+                            reg.publish_to_task(&tid, &event).await;
+                        });
                     });
-                });
+                }
             }
         ) as OutputCallback)
     } else {
@@ -220,6 +231,15 @@ pub async fn execute_external_agent_worker(
         None
     };
 
+    // 从排队的 context 提取用户选中的文本（RunStartContext.selection.text），
+    // 注入到 selected_content.md，由 runner 的 <selected_content> 段注入提示词。
+    let selected_content = queued_request.params.get("context")
+        .and_then(|c| c.get("selection"))
+        .and_then(|s| s.get("text"))
+        .and_then(|t| t.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+
     // 执行外部智能体（统一处理五种命令）
     let result = external_agent_loop(
         run_id.clone(),
@@ -231,7 +251,7 @@ pub async fn execute_external_agent_worker(
         context_update,
         history_summary,
         recent_conversation,
-        None,  // selected_content
+        selected_content,
         output_callback,
         event_callback,
         Some(cancel_flag),

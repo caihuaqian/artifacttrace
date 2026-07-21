@@ -1,6 +1,6 @@
 //! Dependencies Settings Tab
 //!
-//! External dependencies management: Chrome, Memory Gateway, OAuth, Model Providers, MCP Servers
+//! External dependencies management: Chrome, OAuth, Model Providers, MCP Servers
 
 import { useEffect, useCallback, useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -30,7 +30,6 @@ import {
 } from '@ant-design/icons';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useChromeStore } from '../../store/chromeStore';
-import { useMemoryGatewayStore } from '../../store/memoryGatewayStore';
 import {
   listPersistentServices,
   addPersistentService,
@@ -285,117 +284,6 @@ function ChromeManagement() {
         title={
           <span>
             {t('settings.userDataDir')}: <Text code>{'{workspace}/browser/chrome-user-data'}</Text>
-          </span>
-        }
-      />
-    </Card>
-  );
-}
-
-// ==================== Memory Gateway Management Component ====================
-
-function MemoryGatewayManagement() {
-  const { message } = App.useApp();
-  const { t } = useTranslation();
-  const { testConnection } = useMemoryGatewayStore();
-  const [gatewayUrl, setGatewayUrl] = useState('http://127.0.0.1:8867');
-  const [isChecking, setIsChecking] = useState(false);
-  const [isConnected, setIsConnected] = useState(false);
-  const [healthInfo, setHealthInfo] = useState<string | null>(null);
-
-  // 检测 Memory Gateway 连接（通过后端代理，避免跨域）
-  const checkConnection = async () => {
-    setIsChecking(true);
-    setHealthInfo(null);
-    try {
-      const result = await testConnection(gatewayUrl);
-      if (result.success) {
-        setIsConnected(true);
-        setHealthInfo(result.healthStatus || 'healthy');
-        message.success(t('settings.memoryGatewayConnected', 'Memory Gateway 连接成功'));
-      } else {
-        setIsConnected(false);
-        message.error(t('settings.memoryGatewayConnectFailed', '连接失败: ') + (result.error || ''));
-      }
-    } catch (e) {
-      setIsConnected(false);
-      message.error(t('settings.memoryGatewayConnectFailed', '连接失败: ') + (e instanceof Error ? e.message : String(e)));
-    } finally {
-      setIsChecking(false);
-    }
-  };
-
-  // url 变化时重置连接状态
-  const handleUrlChange = (url: string) => {
-    setGatewayUrl(url);
-    setIsConnected(false);
-    setHealthInfo(null);
-  };
-
-  return (
-    <Card
-      title={t('settings.memoryGatewayManagement', 'Memory Gateway 管理')}
-      style={{ marginBottom: '16px' }}
-      extra={
-        <Button
-          icon={<ReloadOutlined />}
-          onClick={checkConnection}
-          loading={isChecking}
-        >
-          {t('settings.checkConnection', '检测连接')}
-        </Button>
-      }
-    >
-      {/* URL 配置 */}
-      <div style={{ marginBottom: '16px' }}>
-        <label style={{ display: 'block', marginBottom: '8px', fontWeight: 500 }}>
-          {t('settings.memoryGatewayUrl', 'Memory 服务地址')}
-        </label>
-        <Space.Compact style={{ width: '100%' }}>
-          <Input
-            value={gatewayUrl}
-            placeholder="http://127.0.0.1:8867"
-            onChange={(e) => handleUrlChange(e.target.value)}
-            style={{ width: 'calc(100% - 100px)' }}
-          />
-          <Button
-            type="primary"
-            onClick={checkConnection}
-            loading={isChecking}
-          >
-            {t('settings.test', '测试')}
-          </Button>
-        </Space.Compact>
-        <Text type="secondary" style={{ fontSize: 12, marginTop: 4 }}>
-          {t('settings.memoryGatewayUrlHint', '填写 Memory 服务地址，将通过 /health 接口检测服务可用性')}
-        </Text>
-      </div>
-
-      {/* 连接状态 */}
-      <div style={{ marginBottom: '16px' }}>
-        <Space>
-          {isConnected ? (
-            <>
-              <Tag color="success" icon={<CheckCircleOutlined />}>
-                {t('settings.connected', '已连接')}
-              </Tag>
-              {healthInfo && <Text type="secondary">{t('settings.health')}: {healthInfo}</Text>}
-            </>
-          ) : (
-            <Tag color="default" icon={<ExclamationCircleOutlined />}>
-              {t('settings.notConnected', '未连接')}
-            </Tag>
-          )}
-        </Space>
-      </div>
-
-      {/* API 说明 */}
-      <Alert
-        type="info"
-        showIcon
-        title={
-          <span>
-            {t('settings.memoryGatewayApis', '提供的 API')}: <Text code>/health</Text>, <Text code>/recall</Text>, <Text code>/capture</Text>, <Text code>/seed</Text>
           </span>
         }
       />
@@ -836,7 +724,7 @@ export default function DependenciesSettings() {
         />
       </Card>
 
-      {/* MCP Tools Test - 在 Memory Gateway 上面 */}
+      {/* MCP Tools Test */}
       <Card
         title={t('settings.mcpToolsTest')}
         style={{ marginBottom: '16px' }}
@@ -900,8 +788,6 @@ export default function DependenciesSettings() {
         )}
       </Card>
 
-      {/* Memory Gateway - 最后，因为依赖 Chrome/Playwright */}
-      <MemoryGatewayManagement />
     </div>
   );
 }

@@ -16,11 +16,11 @@ import { message } from 'antd';
 import { fileWrite, fileMove, filePasteFromClipboard } from '../../services/api';
 import { useFolderStatusStore } from '../../store/folderStatusStore';
 import { useEditorStore } from '../../store/editorStore';
-import { FolderIcon, FileIcon, Loader2, Search, X, Copy, ChevronLeft } from '../Icons';
+import { FolderIcon, FileIcon, Loader2, Search, X, Copy, ChevronLeft, ArrowDownAZ, Clock } from '../Icons';
 import { TreeNodeView } from './TreeNodeView';
 import { loadNodeChildren, updateNodeInTree } from './nodeLoading';
-import { filterTree } from './utils';
-import type { TreeNode, TaskBrowseTreeProps, DragItem } from './types';
+import { filterTree, resortTree } from './utils';
+import type { TreeNode, TaskBrowseTreeProps, DragItem, TreeSortMode } from './types';
 import { DRAG_TYPE } from './types';
 
 export function TaskBrowseTree({ taskId, selectedFilePath, onFileSelect, onArtifactChange, refreshKey, onCollapse }: TaskBrowseTreeProps & { onCollapse?: () => void }) {
@@ -57,6 +57,17 @@ export function TaskBrowseTree({ taskId, selectedFilePath, onFileSelect, onArtif
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
+  // 文件树排序模式：'name'(自然排序) | 'time'(按修改时间倒序)，持久化到 localStorage
+  const [sortMode, setSortMode] = useState<TreeSortMode>(() =>
+    (typeof localStorage !== 'undefined' && localStorage.getItem('artifacttrace-filetree-sort')) === 'time' ? 'time' : 'name'
+  );
+  useEffect(() => {
+    try { localStorage.setItem('artifacttrace-filetree-sort', sortMode); } catch { /* ignore */ }
+  }, [sortMode]);
+  // 排序模式变化时，对已加载的整棵树重新排序
+  useEffect(() => {
+    setRootNode(prev => resortTree(prev, sortMode));
+  }, [sortMode]);
   const filteredRoot = useMemo(() => {
     if (!searchQuery.trim()) return rootNode;
     return filterTree(rootNode, searchQuery.trim());
@@ -123,9 +134,9 @@ export function TaskBrowseTree({ taskId, selectedFilePath, onFileSelect, onArtif
   // Load root when not loaded
   useEffect(() => {
     if (!rootNode.loaded && !rootNode.loading) {
-      loadNodeChildren(rootNode, setRootNode, taskId, isFolderExpanded);
+      loadNodeChildren(rootNode, setRootNode, taskId, isFolderExpanded, sortMode);
     }
-  }, [taskId, rootNode.loaded, rootNode.loading]);
+  }, [taskId, rootNode.loaded, rootNode.loading, sortMode]);
 
   // Close root menu when clicking outside
   useEffect(() => {
@@ -241,6 +252,30 @@ export function TaskBrowseTree({ taskId, selectedFilePath, onFileSelect, onArtif
         padding: 'var(--space-2)',
         flexShrink: 0,
       }}>
+        {/* 排序切换：按名称(自然, A→Z) / 按时间，放在搜索框左侧 */}
+        <button
+          onClick={() => setSortMode(m => (m === 'name' ? 'time' : 'name'))}
+          title={sortMode === 'name'
+            ? (t('editor.sortName') || '按名称排序（当前）· 点击切换为时间')
+            : (t('editor.sortTime') || '按时间排序（当前）· 点击切换为名称')}
+          aria-label={t('editor.sortToggle') || '切换排序方式'}
+          style={{
+            width: '28px',
+            height: '28px',
+            padding: 0,
+            border: '1px solid var(--separator)',
+            background: 'var(--bg-secondary)',
+            borderRadius: '6px',
+            cursor: 'pointer',
+            color: 'var(--text-secondary)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexShrink: 0,
+          }}
+        >
+          {sortMode === 'name' ? <ArrowDownAZ size={14} /> : <Clock size={14} />}
+        </button>
         {/* Search input */}
         <div style={{
           display: 'flex',
@@ -355,6 +390,7 @@ export function TaskBrowseTree({ taskId, selectedFilePath, onFileSelect, onArtif
               level={0}
               isLastChild={index === filteredRoot.children.length - 1}
               t={t}
+              sortMode={sortMode}
             />
           ))
         ) : searchQuery ? (

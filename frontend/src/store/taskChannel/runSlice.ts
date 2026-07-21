@@ -663,12 +663,27 @@ export const createRunSlice: StateCreator<TaskChannelStore, [], [], RunSlice> = 
         );
         if (externalOutputIdx >= 0) {
           const newMessages = [...run.messages];
-          newMessages[externalOutputIdx] = {
-            ...newMessages[externalOutputIdx],
-            content: textOutput.content,
-            isExternalOutput: true,
-            isExternalError: false,
-          };
+          const existing = newMessages[externalOutputIdx];
+          if (existing.externalChunks && existing.externalChunks.length > 0) {
+            // 流式已展示完整过程（含命令/搜索/最终回复），保留 externalChunks，只更新状态
+            newMessages[externalOutputIdx] = {
+              ...existing,
+              isExternalError: false,
+            };
+          } else {
+            // 无流式 chunks（旧行为 / parser 未生效），用 textOutput 填充 content
+            newMessages[externalOutputIdx] = {
+              ...existing,
+              content: textOutput.content,
+              isExternalOutput: true,
+              isExternalError: false,
+            };
+          }
+          // 兜底：清理可能残留的 stream-${runId} 占位符（外部 agent 路径下它不会被填充）
+          const placeholderIdx = newMessages.findIndex(m => m.id === `stream-${runId}`);
+          if (placeholderIdx >= 0) {
+            newMessages.splice(placeholderIdx, 1);
+          }
           get().setRunMessages(taskId, runId, newMessages);
           console.log('[runSlice] model_call_completed: replaced external output message');
           break;

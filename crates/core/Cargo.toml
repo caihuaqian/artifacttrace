@@ -10,3 +10,5 @@ serde_yaml.workspace = true
 chrono.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
+walkdir.workspace = true
+rusqlite = { version = "0.32", features = ["bundled"] }

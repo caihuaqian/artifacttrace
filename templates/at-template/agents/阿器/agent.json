@@ -3,7 +3,7 @@
   "name": "阿器",
   "description": "一个可以操作浏览器的智能体",
   "avatar": "🐶",
-  "defaultModel": "",
+  "defaultModel": "sonet/sophnet/qwen3.7-max",
   "tool_permissions": {
     "mode": "whitelist",
     "allowed": [

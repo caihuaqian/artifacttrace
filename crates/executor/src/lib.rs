@@ -13,6 +13,7 @@ pub mod tool_context;
 pub mod tool_context_registry;
 pub mod external_loop;
 pub mod bundled_node;
+pub mod interactive_pty;
 pub mod memory_gateway;
 
 pub use error::ExecutorError;
@@ -21,6 +22,7 @@ pub use registry::ToolRegistry;
 pub use context::{RunnerContext, StepContext, StepEventCallback};
 pub use tool_context::{ToolContext, ToolContextEventType, ToolContextEventCallback, ProcessSourceType, stream_output};
 pub use tool_context_registry::{ToolContextRegistry, init_tool_context_registry, get_tool_context_registry};
+pub use interactive_pty::{spawn_interactive_pty, build_external_terminal_context};
 pub use agentic_loop::{AgenticLoop, LoopConfig, LoopOutcome, LoopExecutionSummary, ToolCallResult, ToolStep, EventCallback};
 pub use external_loop::{
     ExternalAgentRegistry, RunDir, read_trace_result, build_runner_command,

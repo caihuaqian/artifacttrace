@@ -292,10 +292,16 @@ async fn handle_tasks_browse(msg: &ClientMessage) -> ServerMessage {
                     let relative_path = p.path.as_ref().map(|base| format!("{}/{}", base, &name)).unwrap_or_else(|| name.clone());
 
                     if entry_path.is_dir() {
+                        let mtime = entry.metadata().ok()
+                            .and_then(|m| m.modified().ok())
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map(|d| d.as_millis() as u64)
+                            .unwrap_or(0);
                         folders.push(serde_json::json!({
                             "name": name,
                             "type": "folder",
-                            "path": relative_path
+                            "path": relative_path,
+                            "mtime": mtime
                         }));
                     } else {
                         // 获取文件扩展名
@@ -303,8 +309,14 @@ async fn handle_tasks_browse(msg: &ClientMessage) -> ServerMessage {
                             .map(|e| e.to_string_lossy().to_string())
                             .unwrap_or_default();
 
-                        // 获取文件大小
-                        let size = entry.metadata().ok().map(|m| m.len()).unwrap_or(0);
+                        // 获取文件元数据：大小 + 修改时间
+                        let meta = entry.metadata().ok();
+                        let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+                        let mtime = meta.as_ref()
+                            .and_then(|m| m.modified().ok())
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map(|d| d.as_millis() as u64)
+                            .unwrap_or(0);
 
                         // 检查是否是 artifact
                         let is_artifact = is_artifact_file(&p.task_id, &relative_path).await;
@@ -314,6 +326,7 @@ async fn handle_tasks_browse(msg: &ClientMessage) -> ServerMessage {
                             "type": "file",
                             "ext": ext,
                             "size": size,
+                            "mtime": mtime,
                             "path": relative_path,
                             "is_artifact": is_artifact
                         }));

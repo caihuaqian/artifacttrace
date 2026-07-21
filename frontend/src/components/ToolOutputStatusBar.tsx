@@ -13,8 +13,8 @@ import { useTranslation } from 'react-i18next';
 import { useTaskChannelStore } from '../store/taskChannel';
 import type { ToolOutputBuffer } from '../store/taskChannel/types';
 import { useEditorStore } from '../store/editor';
-import { toolsListRunning } from '../services/api';
-import { ChevronDown, ChevronUp } from './Icons';
+import { toolsListRunning, toolsCancel } from '../services/api';
+import { ChevronDown, ChevronUp, X } from './Icons';
 
 // Simple Terminal icon
 function Terminal({ size = 16 }: { size?: number }) {
@@ -327,6 +327,26 @@ export function ToolOutputStatusBar({ taskId }: ToolOutputStatusBarProps) {
                   }}>
                     {status === 'running' ? '●' : status === 'completed' ? '✓' : status === 'failed' ? '✗' : '−'}
                   </span>
+                  {status === 'running' && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toolsCancel(toolContextId, true).catch(() => {});
+                      }}
+                      title={t('toolOutput.cancel')}
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        cursor: 'pointer',
+                        color: 'var(--text-tertiary)',
+                        padding: 0,
+                        display: 'flex',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <X size={11} />
+                    </button>
+                  )}
                   <span style={{ color: 'var(--text-tertiary)' }}>
                     <ExpandIcon size={10} />
                   </span>

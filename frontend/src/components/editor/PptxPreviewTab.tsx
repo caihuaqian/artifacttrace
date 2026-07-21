@@ -30,6 +30,11 @@ export default function PptxPreviewTab({ fileId: _fileId, filePath, fileName: _f
 
   //! Load and render pptx
   useEffect(() => {
+    // cancelled 标志：Strict Mode 会 mount→unmount→mount，
+    // 第一次的 async preview 完成后不能继续写入（否则会和第二次叠加成双倍页数）
+    let cancelled = false;
+    let previewer: ReturnType<typeof init> | null = null;
+
     const loadPptx = async () => {
       if (!containerRef.current) return;
 
@@ -37,39 +42,47 @@ export default function PptxPreviewTab({ fileId: _fileId, filePath, fileName: _f
       setError(null);
 
       try {
-        // Clear any leftover DOM from Strict Mode remount (destroy may not fully clean up)
+        // 清空容器，并为本次渲染创建独立子元素。
+        // cleanup 时移除该子元素即可让旧 previewer 的异步写入脱离 DOM，不影响显示。
         containerRef.current.innerHTML = '';
+        const targetEl = document.createElement('div');
+        containerRef.current.appendChild(targetEl);
 
         // Use parent container's actual dimensions for responsive preview
         const parentEl = containerRef.current.parentElement;
         const previewWidth = parentEl?.clientWidth || 960;
         const previewHeight = parentEl?.clientHeight || 720;
 
-        // Initialize previewer with container size
-        previewerRef.current = init(containerRef.current, {
+        // Initialize previewer with container size（绑定到本次独立子元素）
+        previewer = init(targetEl, {
           width: previewWidth,
           height: previewHeight,
         });
+        previewerRef.current = previewer;
 
         // Fetch the pptx file
         const response = await fetch(fileUrl);
+        if (cancelled) return;
         if (!response.ok) {
           throw new Error(`Failed to fetch file: ${response.status}`);
         }
 
         const arrayBuffer = await response.arrayBuffer();
+        if (cancelled) return;
 
         // Render using pptx-preview
-        await previewerRef.current.preview(arrayBuffer);
+        await previewer.preview(arrayBuffer);
+        if (cancelled) return;
 
         // Override default black background to white
-        const wrapper = containerRef.current.querySelector('.pptx-preview-wrapper') as HTMLElement;
+        const wrapper = targetEl.querySelector('.pptx-preview-wrapper') as HTMLElement;
         if (wrapper) {
           wrapper.style.background = '#fff';
         }
 
         setIsLoading(false);
       } catch (e) {
+        if (cancelled) return;
         console.error('Failed to render pptx:', e);
         setError(e instanceof Error ? e.message : 'Failed to render presentation');
         setIsLoading(false);
@@ -80,9 +93,19 @@ export default function PptxPreviewTab({ fileId: _fileId, filePath, fileName: _f
 
     // Cleanup
     return () => {
-      if (previewerRef.current) {
-        previewerRef.current.destroy();
+      cancelled = true;
+      // 移除本次的子元素，旧 previewer 即使还在异步写入也已脱离 DOM
+      if (containerRef.current) {
+        containerRef.current.innerHTML = '';
       }
+      if (previewer) {
+        try {
+          previewer.destroy();
+        } catch {
+          // destroy 可能因 DOM 已移除而抛错，忽略
+        }
+      }
+      previewerRef.current = null;
     };
   }, [fileUrl]);
 

@@ -2,7 +2,7 @@
 //!
 //! 将 TraceEvent 转换为 ChatMessage，用于统一处理历史消息和实时消息
 
-import type { ChatMessage } from '../components/MessageBubble';
+import type { ChatMessage, ExternalChunk } from '../components/MessageBubble';
 import type { TraceEvent } from '../services/api';
 
 /// Agent info for enriching messages
@@ -839,7 +839,7 @@ export function handleRealtimeTraceEvent(
     }
 
     case 'external_call_output_chunk': {
-      // External agent output streaming - append to placeholder message
+      // External agent output streaming - 累积为结构化 chunks（按 content_type 分段渲染）
       console.log('[handleRealtimeTraceEvent] external_call_output_chunk received');
 
       if (event.content) {
@@ -854,14 +854,16 @@ export function handleRealtimeTraceEvent(
           const existingIdx = messages.findIndex(m => m.id === outputId);
 
           if (existingIdx >= 0) {
-            // Append to existing output message
+            // 追加一段到 externalChunks（结构化），同时同步 content（兜底/复制用）
             const updated = [...messages];
             const existing = updated[existingIdx];
+            const newChunk: ExternalChunk = { content, content_type: contentType };
+            const newChunks = [...(existing.externalChunks || []), newChunk];
             const currentContent = existing.content || '';
             updated[existingIdx] = {
               ...existing,
-              content: currentContent + content,
-              // Update styling for error type
+              externalChunks: newChunks,
+              content: currentContent + (currentContent ? '\n' : '') + content,
               isExternalError: contentType === 'error' || existing.isExternalError,
             };
             return updated;
@@ -878,12 +880,79 @@ export function handleRealtimeTraceEvent(
               agentAvatar: agentInfo?.avatar,
               isExternalOutput: true,
               isExternalError: contentType === 'error',
+              externalChunks: [{ content, content_type: contentType }],
             };
-            return [...messages, outputMessage];
+            // 外部 agent 路径：实际输出已到来，移除 run_started 创建的 stream-${runId} 占位符
+            // （该占位符在外部 agent 场景不会被填充，留着会显示永久的 "..."）
+            const withoutPlaceholder = messages.filter(m => m.id !== `stream-${event.run_id}`);
+            return [...withoutPlaceholder, outputMessage];
           }
         } catch (e) {
           console.error('[handleRealtimeTraceEvent] Failed to parse external_call_output_chunk:', e);
         }
+      }
+      break;
+    }
+
+    case 'session_initialized': {
+      // External agent session initialized - show "agent joined" notification
+      console.log('[handleRealtimeTraceEvent] session_initialized received');
+
+      if (event.agent_id) {
+        // Parse content to get session_id and template_id
+        let sessionId = '';
+        let templateId = '';
+        if (event.content) {
+          try {
+            const contentData = JSON.parse(event.content);
+            sessionId = contentData.session_id || '';
+            templateId = contentData.template_id || '';
+          } catch (e) {
+            // Ignore parse error
+          }
+        }
+
+        // Create system message: "{agent_id} 已加入群聊"
+        const agentName = agentInfo?.name || event.agent_id;
+        const systemMessage: ChatMessage = {
+          id: `session-init-${event.run_id}`,
+          role: 'system' as const,
+          content: `${agentName} 已加入群聊`,
+          timestamp: event.timestamp,
+          runId: event.run_id,
+          agentId: event.agent_id,
+          agentName,
+          agentAvatar: agentInfo?.avatar,
+          isSystemMessage: true,
+          metadata: {
+            sessionId,
+            templateId,
+          },
+        };
+
+        return [...messages, systemMessage];
+      }
+      break;
+    }
+
+    case 'session_destroyed': {
+      // External agent session destroyed - show "agent left" notification
+      console.log('[handleRealtimeTraceEvent] session_destroyed received');
+
+      if (event.agent_id) {
+        const agentName = agentInfo?.name || event.agent_id;
+        const systemMessage: ChatMessage = {
+          id: `session-destroyed-${event.agent_id}-${event.timestamp}`,
+          role: 'system' as const,
+          content: `${agentName} 已离开群聊`,
+          timestamp: event.timestamp,
+          agentId: event.agent_id,
+          agentName,
+          agentAvatar: agentInfo?.avatar,
+          isSystemMessage: true,
+        };
+
+        return [...messages, systemMessage];
       }
       break;
     }

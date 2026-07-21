@@ -376,6 +376,34 @@ cmd_init() {
     # 写入 custom_env_vars.sh
     echo "export SESSION_ID=\"${session_id}\"" > "${CUSTOM_ENV_VARS_FILE}"
 
+    # 写入 session_initialized 事件到 trace.jsonl
+    export _SESSION_ID="${session_id}"
+    export _TEMPLATE_ID="${AGENT_TEMPLATE_ID:-codex_local}"
+    python3 << 'PYEOF'
+import json, os, uuid, time
+event = {
+    "event_id": str(uuid.uuid4()),
+    "event_type": "session_initialized",
+    "timestamp": int(time.time() * 1000),
+    "run_id": os.environ.get("RUN_ID", ""),
+    "agent_id": os.environ.get("AGENT_ID", ""),
+    "task_id": os.environ.get("TASK_ID", ""),
+    "content": json.dumps({
+        "session_id": os.environ.get("_SESSION_ID", ""),
+        "template_id": os.environ.get("_TEMPLATE_ID", ""),
+    }),
+    "tail": {
+        "algorithm": {"algo_type": "external_call", "algo_id": os.environ.get("_TEMPLATE_ID", "")},
+        "configuration": {"session_id": os.environ.get("_SESSION_ID", "")}
+    },
+    "head": None
+}
+trace_file = os.environ.get("RUN_DIR", "") + "/trace.jsonl"
+with open(trace_file, "a") as f:
+    f.write(json.dumps(event, ensure_ascii=False) + "\n")
+PYEOF
+    unset _SESSION_ID _TEMPLATE_ID
+
     # 写入 return.json
     export _RETURN_SESSION_ID="${session_id}"
     write_return_json "completed" "会话已初始化" "${duration}"
@@ -500,12 +528,20 @@ PYEOF
   local exit_code=0
 
   append_codex_resume_args
+
+  # codex 的 JSONL 输出（stdout）通过 tee 同时写入文件和流向 PTY
+  # PTY 在 Rust 端捕获 stdout → output_callback → ExternalCallOutputChunk → 前端
+  # stderr 单独保存，避免污染 JSONL
   run_with_timeout_cmd codex exec resume \
     --json \
     --output-last-message "${output_file}" \
     "${CODEX_RESUME_ARGS[@]}" \
     "${session_id}" \
-    - < "${temp_prompt_file}" > "${events_file}" 2> "${stderr_file}" || exit_code=$?
+    - < "${temp_prompt_file}" 2> "${stderr_file}" | tee "${events_file}"
+
+  # 管道的退出码是 tee 的，需要用 PIPESTATUS 取 codex 的退出码
+  # run_with_timeout_cmd 内部是 timeout，超时返回 124
+  exit_code=${PIPESTATUS[0]}
 
   local end_ts=$(get_timestamp_ms)
   local duration=$((end_ts - start_ts))

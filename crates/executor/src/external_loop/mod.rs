@@ -25,6 +25,8 @@ mod execute;
 mod trace_watcher;
 mod pty_executor;
 pub use pty_executor::execute_with_pty;
+mod output_parser;
+pub use output_parser::StreamOutputParser;
 mod legacy;
 
 pub use registry::ExternalAgentRegistry;

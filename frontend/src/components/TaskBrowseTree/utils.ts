@@ -97,10 +97,52 @@ export function filterTree(node: TreeNode, query: string): TreeNode {
   return result ?? { ...node, children: [] };
 }
 
-/// Sort tree children: folders first, then files, alphabetically
-export function sortTreeChildren(children: { type: 'folder' | 'file'; name: string }[]): void {
+/// 自然排序比较：数字段按数值比较（PPTV9 < PPTV10 < PPTV11），其余按字符。
+function naturalCompare(a: string, b: string): number {
+  const re = /(\d+|\D+)/g;
+  const ax = a.toLowerCase().match(re) || [];
+  const bx = b.toLowerCase().match(re) || [];
+  let i = 0;
+  while (i < ax.length && i < bx.length) {
+    const an = ax[i];
+    const bn = bx[i];
+    const nn = parseInt(an, 10);
+    const mm = parseInt(bn, 10);
+    if (Number.isNaN(nn) || Number.isNaN(mm)) {
+      // 非数字段：按字符
+      if (an < bn) return -1;
+      if (an > bn) return 1;
+    } else {
+      if (nn < mm) return -1;
+      if (nn > mm) return 1;
+    }
+    i++;
+  }
+  return ax.length - bx.length;
+}
+
+/// Sort tree children: 文件夹优先；名字模式=自然排序，时间模式=按 mtime 倒序（新的在前）。
+export function sortTreeChildren(
+  children: { type: 'folder' | 'file'; name: string; mtime?: number }[],
+  mode: 'name' | 'time' = 'name'
+): void {
   children.sort((a, b) => {
     if (a.type !== b.type) return a.type === 'folder' ? -1 : 1;
-    return a.name.localeCompare(b.name);
+    if (mode === 'time') {
+      const at = a.mtime ?? 0;
+      const bt = b.mtime ?? 0;
+      if (at !== bt) return bt - at; // 新的在前
+    }
+    return naturalCompare(a.name, b.name); // 名字模式 / 时间相同时的自然排序兜底
   });
+}
+
+/// 对整棵已加载的树按 mode 重新排序（原地，返回新根节点）。
+export function resortTree<T extends { children: T[]; type: 'folder' | 'file'; name: string; mtime?: number }>(
+  node: T,
+  mode: 'name' | 'time'
+): T {
+  const children = [...node.children];
+  sortTreeChildren(children, mode);
+  return { ...node, children: children.map(c => resortTree(c, mode)) };
 }

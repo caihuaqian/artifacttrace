@@ -18,6 +18,8 @@ export interface TreeNode {
   ext?: string;
   size?: number;
   is_artifact?: boolean;
+  /// 修改时间（ms，用于"按时间排序"）
+  mtime?: number;
   /// For folders: children loaded?
   loaded: boolean;
   /// For folders: is expanded? (local cache, actual state in store)
@@ -27,6 +29,9 @@ export interface TreeNode {
   /// Loading state
   loading: boolean;
 }
+
+/// 文件树排序模式
+export type TreeSortMode = 'name' | 'time';
 
 export interface TaskBrowseTreeProps {
   taskId: string;
@@ -51,4 +56,6 @@ export interface TreeNodeViewProps {
   isLastChild?: boolean;
   /// Translation function
   t: (key: string, options?: any) => string;
+  /// 当前排序模式（透传给子目录加载）
+  sortMode: TreeSortMode;
 }

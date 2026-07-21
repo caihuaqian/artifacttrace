@@ -9,17 +9,19 @@
 
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { message } from 'antd';
+import { message, Modal, Input } from 'antd';
 import {
   externalAgentsStatus,
   externalAgentsUpdateContext,
   externalAgentsTakeover,
   externalAgentsDelete,
+  externalAgentsGetEnvVars,
+  externalAgentsSetEnvVars,
   subscribeTakeoverCompleted,
   type InitializedExternalAgent,
   type TakeoverCompletedEvent,
 } from '../services/agentApi';
-import { InfoCircle, RefreshCw, GameController, MessageSquare, Trash2 } from './Icons';
+import { InfoCircle, RefreshCw, GameController, MessageSquare, Trash2, Settings } from './Icons';
 
 interface ExternalAgentMenuProps {
   /// Agent info
@@ -44,6 +46,8 @@ export function ExternalAgentMenu({
   const { t } = useTranslation();
   const [loading, setLoading] = useState<string | null>(null);
   const [pendingTakeoverAgentId, setPendingTakeoverAgentId] = useState<string | null>(null);
+  const [showEnvModal, setShowEnvModal] = useState(false);
+  const [envRows, setEnvRows] = useState<Array<{ key: string; value: string }>>([]);
 
   // Subscribe to takeover_completed events
   useEffect(() => {
@@ -146,6 +150,39 @@ export function ExternalAgentMenu({
       message.error(t('agentStatus.deleteFailed') || '删除失败');
       setLoading(null);
       onClose();
+    }
+  }
+
+  // 编辑环境变量（起终端时注入，如 codex 的 HTTP_PROXY/HTTPS_PROXY）
+  async function handleEditEnv() {
+    try {
+      const vars = await externalAgentsGetEnvVars(taskId, agent.agent_id);
+      const rows = Object.entries(vars).map(([k, v]) => ({ key: k, value: v }));
+      for (const k of ['HTTP_PROXY', 'HTTPS_PROXY']) {
+        if (!rows.some(r => r.key === k)) rows.push({ key: k, value: '' });
+      }
+      setEnvRows(rows);
+      setShowEnvModal(true);
+    } catch (e) {
+      console.error('getEnvVars failed:', e);
+      message.error('读取环境变量失败');
+    }
+  }
+
+  async function handleSaveEnv() {
+    const vars: Record<string, string> = {};
+    for (const r of envRows) {
+      const k = r.key.trim();
+      if (k) vars[k] = r.value;
+    }
+    try {
+      await externalAgentsSetEnvVars(taskId, agent.agent_id, vars);
+      message.success('环境变量已保存');
+      setShowEnvModal(false);
+      onClose();
+    } catch (e) {
+      console.error('setEnvVars failed:', e);
+      message.error('保存失败');
     }
   }
 
@@ -264,6 +301,31 @@ export function ExternalAgentMenu({
             </button>
           )}
 
+          {/* 环境变量（起终端时注入，如 HTTP_PROXY） */}
+          {!isUninitialized && (
+            <button
+              onClick={handleEditEnv}
+              disabled={loading !== null}
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 'var(--space-2)',
+                padding: 'var(--space-2) var(--space-3)',
+                border: 'none',
+                background: 'transparent',
+                cursor: loading !== null ? 'wait' : 'pointer',
+                borderRadius: 'var(--radius-sm)',
+                fontSize: 'var(--text-footnote)',
+                color: 'var(--text-primary)',
+                opacity: loading !== null ? 0.5 : 1,
+              }}
+            >
+              <Settings size={14} />
+              环境变量
+            </button>
+          )}
+
           {/* Separator */}
           <div style={{
             height: 1,
@@ -293,6 +355,48 @@ export function ExternalAgentMenu({
             <Trash2 size={14} />
             {t('agentStatus.delete')}
           </button>
+
+      {/* 环境变量编辑弹窗 */}
+      <Modal
+        title="环境变量"
+        open={showEnvModal}
+        onOk={handleSaveEnv}
+        onCancel={() => setShowEnvModal(false)}
+        okText="保存"
+        cancelText="取消"
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+          {envRows.map((row, idx) => (
+            <div key={idx} style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}>
+              <Input
+                value={row.key}
+                onChange={(e) => setEnvRows(rs => rs.map((r, i) => i === idx ? { ...r, key: e.target.value } : r))}
+                placeholder="KEY"
+                style={{ flex: 1 }}
+              />
+              <Input
+                value={row.value}
+                onChange={(e) => setEnvRows(rs => rs.map((r, i) => i === idx ? { ...r, value: e.target.value } : r))}
+                placeholder="value"
+                style={{ flex: 2 }}
+              />
+              <button
+                onClick={() => setEnvRows(rs => rs.filter((_, i) => i !== idx))}
+                title="删除"
+                style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--text-tertiary)', padding: 0, display: 'flex' }}
+              >
+                <Trash2 size={12} />
+              </button>
+            </div>
+          ))}
+          <button
+            onClick={() => setEnvRows(rs => [...rs, { key: '', value: '' }])}
+            style={{ border: '1px dashed var(--separator)', background: 'transparent', cursor: 'pointer', padding: '4px 8px', borderRadius: 'var(--radius-sm)', color: 'var(--text-secondary)', fontSize: 'var(--text-caption2)' }}
+          >
+            + 添加
+          </button>
+        </div>
+      </Modal>
     </div>
   );
 }

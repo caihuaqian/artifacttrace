@@ -108,6 +108,59 @@ Starting ArtifactTrace WebSocket API server at 127.0.0.1:8816/ws
 
 ## Changelog
 
+### v0.8.7 (2026-07)
+
+**外部智能体流式输出优化**
+- 新增 `StreamOutputParser`：Rust 端实时解析 codex JSONL / claude 文本输出，转为统一的可读片段（`message` / `action` / `result` / `thinking` / `error`），前端不再看到原始 JSON
+- runner.sh（codex / claude）改用 `tee` 让 stdout 流向 PTY，实现真正的流式进度展示
+- 前端外部智能体输出改为分段样式化渲染：命令用等宽块、结果用代码块、思考用灰色斜体，不再堆成一长串
+- PTY 超时自动延长：外部智能体持续有输出时，超时自动延长（每次 +60s，最多 10 次），避免长任务被误杀
+
+**外部智能体会话事件**
+- 新增 `session_initialized` / `session_destroyed` 事件：外部智能体加入 / 离开群聊时显示系统通知
+- init 操作现在也会写入 `trace.jsonl`，保持 run 目录结构一致
+- TraceWatcher 支持转发会话事件
+
+**消息修复**
+- 修复与外部智能体对话时 `...` 占位符永久残留的问题
+
+**预览修复**
+- 修复 PPT 预览在开发模式（React Strict Mode）下页数翻倍的问题
+
+---
+
+### v0.8.6 (2026-07)
+
+**群聊与消息**
+- 群聊默认智能体改为 per-task，自动取上一条消息的首个 @
+- 修复 MessageList 消息排序与流式终态一致性问题
+
+**文件树增强**
+- 新增从剪贴板粘贴文件到文件树（右键菜单）
+- 右键菜单新增「在文件夹中打开」(Reveal in Finder / Explorer)
+- 三区域折叠交互一致性优化、ContextMenu 智能定位、搜索框样式优化
+
+**其他**
+- external agent runner.sh 统一用 `${VAR}` 规避 macOS bash 3.2 的 UTF-8 bug
+- 新增本地构建脚本，简化模板配置
+
+---
+
+### v0.8.5 (2026-06)
+
+**bundled Node.js & Playwright**
+- 打包 Node.js 与 Playwright 运行时，CLI 部署无需本地安装 Node 环境
+- Web agent 不再因 `playwright-cli` 缺失而静默失败
+
+**TaskChannel 滚动优化**
+- 任务通道滚动行为与性能优化
+
+**OAuth 修复**
+- OAuth redirect URI 改用 `localhost`（替代 `127.0.0.1`）
+- OAuth redirect 端口调整为 8868
+
+---
+
 ### v0.8.0 (2026-05-26)
 
 **MCP 协议修复**

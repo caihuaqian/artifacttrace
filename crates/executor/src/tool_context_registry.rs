@@ -403,7 +403,8 @@ impl ToolContextRegistry {
 
                 let output_tail_raw = ctx.get_output_tail();
                 let output_tail = if output_tail_raw.len() > MAX_OUTPUT_TAIL_LEN {
-                    output_tail_raw[output_tail_raw.len() - MAX_OUTPUT_TAIL_LEN..].to_string()
+                    let start = output_tail_raw.ceil_char_boundary(output_tail_raw.len() - MAX_OUTPUT_TAIL_LEN);
+                    output_tail_raw[start..].to_string()
                 } else {
                     output_tail_raw
                 };

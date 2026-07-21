@@ -265,6 +265,34 @@ Workspace 根目录: ${WORKSPACE_DIR}
     # 写入 custom_env_vars.sh
     echo "export SESSION_ID=\"${session_id}\"" > "${CUSTOM_ENV_VARS_FILE}"
 
+    # 写入 session_initialized 事件到 trace.jsonl
+    export _SESSION_ID="${session_id}"
+    export _TEMPLATE_ID="${AGENT_TEMPLATE_ID:-kimi-chat}"
+    python3 << 'PYEOF'
+import json, os, uuid, time
+event = {
+    "event_id": str(uuid.uuid4()),
+    "event_type": "session_initialized",
+    "timestamp": int(time.time() * 1000),
+    "run_id": os.environ.get("RUN_ID", ""),
+    "agent_id": os.environ.get("AGENT_ID", ""),
+    "task_id": os.environ.get("TASK_ID", ""),
+    "content": json.dumps({
+        "session_id": os.environ.get("_SESSION_ID", ""),
+        "template_id": os.environ.get("_TEMPLATE_ID", ""),
+    }),
+    "tail": {
+        "algorithm": {"algo_type": "external_call", "algo_id": os.environ.get("_TEMPLATE_ID", "")},
+        "configuration": {"session_id": os.environ.get("_SESSION_ID", "")}
+    },
+    "head": None
+}
+trace_file = os.environ.get("RUN_DIR", "") + "/trace.jsonl"
+with open(trace_file, "a") as f:
+    f.write(json.dumps(event, ensure_ascii=False) + "\n")
+PYEOF
+    unset _SESSION_ID _TEMPLATE_ID
+
     # 写入 return.json
     export _RETURN_SESSION_ID="${session_id}"
     write_return_json "completed" "会话已初始化" "${duration}"

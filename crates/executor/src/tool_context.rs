@@ -167,8 +167,6 @@ impl ToolContext {
     }
 
     pub fn emit_output(&self, stream: &str, data: &str) {
-        tracing::debug!("[emit_output] stream={}, data_len={}", stream, data.len());
-
         // 累加总输出字节数
         {
             let mut total = self.total_output_bytes.lock().unwrap_or_else(|e| e.into_inner());
@@ -181,7 +179,8 @@ impl ToolContext {
             if head.len() < OUTPUT_HEAD_SIZE {
                 let remaining = OUTPUT_HEAD_SIZE - head.len();
                 let to_write = data.len().min(remaining);
-                head.push_str(&data[..to_write]);
+                let safe = data.floor_char_boundary(to_write);
+                head.push_str(&data[..safe]);
             }
         }
 
@@ -207,16 +206,12 @@ impl ToolContext {
                 "stream": stream,
                 "data": data,
             }));
-        } else {
-            tracing::warn!("[emit_output] no callback set!");
         }
     }
 
     /// Emit raw bytes output (for PTY ANSI data)
     /// Stores raw ANSI data in output buffers (lossy UTF-8 conversion for ANSI escape codes)
     pub fn emit_output_raw(&self, stream: &str, data: &[u8]) {
-        tracing::debug!("emit_output_raw: stream={}, data_len={}", stream, data.len());
-
         // 累加总输出字节数
         {
             let mut total = self.total_output_bytes.lock().unwrap_or_else(|e| e.into_inner());
@@ -232,7 +227,8 @@ impl ToolContext {
             if head.len() < OUTPUT_HEAD_SIZE {
                 let remaining = OUTPUT_HEAD_SIZE - head.len();
                 let to_write = ansi_string.len().min(remaining);
-                head.push_str(&ansi_string[..to_write]);
+                let safe = ansi_string.floor_char_boundary(to_write);
+                head.push_str(&ansi_string[..safe]);
             }
         }
 
@@ -287,7 +283,8 @@ impl ToolContext {
             // 从 head 取
             let head = lock_unwrap!(self.output_head);
             if offset < head.len() {
-                return Some(head[offset..].to_string());
+                let off = head.ceil_char_boundary(offset);
+                return Some(head[off..].to_string());
             }
             // head 已满，继续从 tail 取剩余部分
         }
@@ -688,16 +685,8 @@ fn append_with_limit(buffer: &mut String, data: &str) {
     if buffer.len() > MAX_OUTPUT_BUFFER_SIZE {
         let head_size = MAX_OUTPUT_BUFFER_SIZE / 2;
 
-        let mut head_end = head_size;
-        while head_end < buffer.len() && !buffer.is_char_boundary(head_end) {
-            head_end += 1;
-        }
-
-        let tail_start = buffer.len() - head_size;
-        let mut tail_boundary = tail_start;
-        while tail_boundary < buffer.len() && !buffer.is_char_boundary(tail_boundary) {
-            tail_boundary += 1;
-        }
+        let head_end = buffer.ceil_char_boundary(head_size);
+        let tail_boundary = buffer.ceil_char_boundary(buffer.len() - head_size);
 
         let truncated_size = buffer.len() - head_end - (buffer.len() - tail_boundary);
         let truncated_note = format!("\n\n... [truncated {} bytes] ...\n\n", truncated_size);

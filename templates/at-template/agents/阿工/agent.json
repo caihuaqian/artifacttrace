@@ -3,7 +3,7 @@
   "name": "阿工",
   "description": "专门输出文件的智能体",
   "avatar": "📄",
-  "defaultModel": "dashscope/qwen3.7-plus",
+  "defaultModel": "sonet/sophnet/qwen3.7-max",
   "tool_permissions": {
     "mode": "whitelist",
     "allowed": [

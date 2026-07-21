@@ -23,6 +23,7 @@ export function TreeNodeView({
   level,
   isLastChild,
   t,
+  sortMode,
 }: TreeNodeViewProps) {
   const [hovered, setHovered] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
@@ -119,7 +120,7 @@ export function TreeNodeView({
       onUpdateNode(node.path, (n) => ({ ...n, loading: true }));
       tasksBrowse(taskId, node.path || undefined)
         .then((result) => {
-          const children = buildChildrenFromResult(result, isFolderExpanded);
+          const children = buildChildrenFromResult(result, isFolderExpanded, sortMode);
           onUpdateNode(node.path, (n) => ({
             ...n,
             children,
@@ -161,7 +162,7 @@ export function TreeNodeView({
         onUpdateNode(node.path, (n) => ({ ...n, loading: true }));
         try {
           const result = await tasksBrowse(taskId, node.path || undefined);
-          const children = buildChildrenFromResult(result, () => false);
+          const children = buildChildrenFromResult(result, () => false, sortMode);
           const newExpanded = true;
           setFolderExpanded(node.path, newExpanded);
           onUpdateNode(node.path, (n) => ({
@@ -395,6 +396,7 @@ export function TreeNodeView({
               level={level + 1}
               isLastChild={index === node.children.length - 1}
               t={t}
+              sortMode={sortMode}
             />
           ))}
         </div>

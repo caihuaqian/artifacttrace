@@ -221,8 +221,6 @@ async fn terminal_ws_handler(
                                                 tracing::error!("Failed to send pty_output");
                                                 break;
                                             }
-                                            tracing::debug!("Sent {} bytes (safe cut at {}), remaining {} bytes for next poll",
-                                                           safe_point, safe_point, delta.len() - safe_point);
                                         }
                                         sent_total_offset += safe_point;
                                     }

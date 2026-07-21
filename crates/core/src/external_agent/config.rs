@@ -67,7 +67,7 @@ pub struct SessionYaml {
     #[serde(default)]
     pub required_env_vars: Vec<String>,
 
-    // 自定义环境变量（用户指定的）
+    // 自定义环境变量（含框架管理的 SESSION_ID + 用户自定义如 HTTP_PROXY/HTTPS_PROXY）
     #[serde(default)]
     pub custom_env_vars: Option<std::collections::HashMap<String, String>>,
 
