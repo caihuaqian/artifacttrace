@@ -1,0 +1,428 @@
+                      Structured Verifier Feedback Teaches LLMs
+                                 Non-Collateral Repair
+                                                          Anonymous
+
+                                                              Abstract
+          When a language model produces output that violates compositional natural-language constraints—length limits,
+      required keywords, formatting, ordering, casing, JSON schemas—a rule verifier can tell it exactly what went wrong:
+      which constraint failed, by how much, and where. Yet the prevailing way to turn such feedback into supervised
+      fine-tuning (SFT) data flattens this structure: execution-feedback repair pipelines render it as prose for a teacher,
+      and instruction-following data pipelines reduce it to a binary pass/fail filter. We ask a controlled question: does
+      the structure of verifier feedback matter, holding the information content fixed? We compare a typed per-constraint
+      constraint-state residual against an information-identical prose rendering of the same facts, with the same repair tar-
+      gets, examples, and supervised-token budget—so the only variable is serialization format. Across Qwen2.5-1.5B and
+      3B we find a dissociation: the structured signal gives no advantage at repairing individual held-out constraints (the
+      per-constraint advantage vanishes as models scale), yet a significant advantage at satisfying all constraints simultane-
+      ously (+3.7 points strict pass@1-after-repair at 3B, 95% CI [+2.5, +5.0]). A mechanism analysis shows why: the
+      structured arm breaks a previously-passing constraint while repairing another only half as often (15.7% vs. 32.8%),
+      and an edit-size control rules out the simple explanation that the structured arm merely edits less—it in fact edits more
+      yet breaks fewer constraints. Structured constraint-state feedback teaches non-collateral, jointly-coordinated repair
+      that information-identical prose does not confer.
+
+1    Introduction
+Large language models increasingly must satisfy compositional constraints: a response that is at most 100 words,
+mentions two required terms, avoids a forbidden token, and is valid JSON. When the model violates such constraints,
+a deterministic rule verifier can produce a precise diagnosis—for each failed constraint, the observed value, the target,
+the signed distance, the offending span, and a minimal edit that would satisfy it. This is a rich, structured signal.
+    How should this signal be turned into training data that teaches a model to repair its outputs? Two dominant
+paradigms discard the structure. Execution-feedback repair methods such as LeDex (Jiang et al., 2024) and Open-
+CodeInterpreter (Zheng et al., 2024) pass the feedback to a teacher as prose and distill the teacher’s correction.
+Instruction-following data methods such as AutoIF (Dong et al., 2024) use the verifier only as a binary filter, keep-
+ing passing samples and discarding the rest. In both cases, the typed per-constraint decomposition that the verifier
+naturally emits is collapsed—into natural language, or into a single bit.
+    We ask a deliberately controlled question: does the structure of verifier feedback matter, independent of its
+information content? To answer it we hold everything constant except serialization format. We compare a structured
+arm (C), whose feedback is a typed per-constraint residual, against a faithful-prose arm (B+), whose feedback is
+the verbatim same facts—the same operators, observed values, targets, signed distances, and spans—rendered as
+natural language. Both arms receive identical repair targets, identical training examples, an identical token budget,
+and identical binary feedback at test time. The only thing that varies is whether the per-constraint facts are presented
+as a typed decomposition or as prose. A third arm (A0) reproduces AutoIF-style binary filtering.
+    Our central finding is a dissociation between two ways of measuring repair, which we trace to a concrete mecha-
+nism:
+    • (C1) Structured feedback wins on deployment, at matched budget. At 3B, the structured arm beats the
+      information-identical prose arm by +3.7 points on strict all-constraints pass@1-after-one-repair (95% CI [+2.5, +5.0],
+      5 seeds). Both C and B+ beat AutoIF-style filtering by 6–7 points.
+    • (C2) The advantage is not better individual repair. The structured and prose arms resolve essentially the
+      same number of individual failed constraints; the prose arm even resolves slightly more.
+
+                                                                 1
+      • (C3) The mechanism is non-collateral coordination. Among prompts where the model resolved all of its
+        initially-failed constraints, the prose arm broke a previously-passing constraint 2.1× as often (32.8% vs. 15.7%).
+        The structured arm’s deployment win comes entirely from not breaking what already worked while fixing what
+        did not.
+      • (C4) A scale-dependent dissociation. As we move from a small-model/small-data regime toward 3B, the per-
+        constraint advantage of structure shrinks (from +8 to +4 to −1.4 points) while the joint-satisfaction advantage
+        grows (from flat to +3.7 points). Per-item benefit gives way to joint-coordination benefit.
+   The estimand throughout is the effect of feedback representation structure—not verifier quality, not extra infor-
+mation, not richer test-time input, all of which we hold fixed. Section 3 makes this identification explicit. Our results
+show that for multi-constraint repair, how a verifier’s diagnosis is serialized into training data is a first-class design
+decision, separate from what the diagnosis contains.
+
+2      Related Work
+Execution-feedback repair. LeDex (Jiang et al., 2024) and OpenCodeInterpreter (Zheng et al., 2024) synthesize
+SFT data by feeding a failing program together with its execution feedback (error message or failed test) to a teacher,
+which produces an explanation and a corrected solution. This is the closest prior paradigm to ours: a verifier sig-
+nal drives teacher-generated repair data. The difference is representational—these methods render the feedback as
+prose. Our faithful-prose baseline (B+) is precisely an instance of this paradigm, given the verbatim same facts as our
+structured arm; our contribution is to show that the typed decomposition, holding facts fixed, changes what the model
+learns.
+
+Instruction-following data. AutoIF (Dong et al., 2024) generates instruction-following data by verifying candidate
+responses with execution and keeping the passing ones—a binary filter that never uses the structure of why a response
+failed. IFEval (Zhou et al., 2023) established rule-verifiable instruction following as an evaluation; subsequent work
+notes that its small template set is prone to overfitting. We build our own programmatic constraint DSL with held-out
+operators to evaluate generalization, rather than reusing a saturated template set.
+
+Self-correction. SCoRe (Kumar et al., 2024) and S2 R (Ma et al., 2025) teach self-correction primarily through
+reinforcement learning, and SCoRe documents that naive SFT on correction traces can collapse. Our setting differs:
+we study which feedback representation best teaches repair under SFT, and we evaluate repair given external binary
+feedback rather than unprompted self-correction, sidestepping the collapse failure mode.
+
+Process supervision. Process reward models (Wang et al., 2023) supervise intermediate reasoning steps, typically
+for math and typically for reranking or RL. Our structured residual is also a decomposed signal, but it decomposes
+a constraint-satisfaction state rather than a reasoning trajectory, and it is used directly as SFT input rather than as a
+reward.
+    Across these lines, the verifier’s structured output is consistently flattened—to prose, to a bit, or to a scalar reward.
+We isolate the value of preserving its structure.
+
+3      Constraint-State Distillation
+3.1     Constraint DSL and the structured residual
+We define a programmatic constraint DSL with 16 operators (e.g. word/character/sentence/bullet counts, required and
+forbidden keywords, required sections, casing, ordering, JSON-schema, regular-expression match, exact template). A
+prompt carries a constraint set of 2–5 operators. A single frozen, deterministic verifier judges any response and, for
+each failed constraint, emits a typed structured residual:
+
+(constraint id, op, observed, target, signed distance, offending span, edit kind+magnitude).
+
+                                                             2
+The last field summarizes a closure-correct minimal edit by its kind and magnitude (e.g. “delete 42 words”); the literal
+replacement text is not exposed to the model. Internally the verifier can produce the full minimal edit, and applying it
+makes the constraint pass (a property we test over all operators); but the model-facing residual carries only edit kind
+and count. The verifier is the sole source of truth—no model judges correctness—which removes the circularity of
+training against a learned judge.
+
+3.2     Three arms
+We synthesize SFT data on-policy. The base student samples an answer y0 to each prompt; the verifier judges it. For
+prompts that fail at least one constraint, a teacher produces a minimal repair y1 that the verifier confirms passes all
+constraints. We then train three arms:
+      • A0 (filtering): an AutoIF-style filter-only baseline—train on the student’s passing answers, with no repair
+        channel. It is not a full reproduction of AutoIF and is included to show that a repair channel matters; the
+        load-bearing causal comparison is B+ vs. C.
+      • B+ (faithful prose): train on (y0 , prose feedback) → y1 , where the prose states the verbatim same facts
+        as the structured residual (operator, observed, target, signed distance, span) in natural language.
+      • C (structured): train on (y0 , structured residual) → y1 , the typed per-constraint decomposition.
+B+ and C share the same y0 and the same teacher target y1 ; only the feedback rendering in the (loss-masked) input
+differs. Loss is computed only on y1 , so the gradient-bearing tokens are identical across arms.
+
+3.3     Identification: what differs between B+ and C?
+The paper’s claim rests entirely on the fairness of the B+ baseline, so we state the design explicitly. Table 1 audits,
+field by field, that B+ and C convey identical information; only the serialization differs.
+
+Table 1: Field-level audit of the B+ (prose) vs. C (structured) feedback. Every fact present to C is present to B+; only
+the rendering differs. Neither arm receives the literal replacement text of the minimal edit—both receive its kind and
+magnitude.
+                         Feedback content                 In B+ (prose)                In C (structured)
+                         operator                             yes                           yes
+                         observed value                       yes                           yes
+                         target                               yes                           yes
+                         signed distance                      yes                           yes
+                         offending span                       yes                           yes
+                         edit kind + magnitude      yes (“remove that many”)        yes (edit=del 42)
+                         literal replacement text              no                           no
+                         serialization                natural-language prose      typed per-constraint block
+
+      A concrete example for a length violation (177 words, limit 135):
+      • C: c0 word count FAIL obs=177 tgt<=135 dir=REDUCE dist=+42 unit=word edit=del
+        42
+      • B+: “The word count is 177, but it must be ≤ 135; you are off by 42 words and should remove that many.”
+      Held identical between B+ and C: (i) the on-policy wrong answer y0 ; (ii) the teacher repair target y1 ; (iii) the facts in
+      the feedback—operators, observed values, targets, signed distances, offending spans, and edit kind+magnitude (Table 1);
+      (iv) the number of training examples; (v) the token budget (B+ prose is padded to C’s residual length with content-free
+      filler); (vi) the binary per-constraint feedback given at test time.
+      The only difference: whether the per-constraint facts are serialized as a typed decomposition (C) or as prose (B+).
+      Estimand: the effect of feedback representation structure. We do not claim an effect of verifier quality, additional
+      information, or richer test-time input—these are held fixed. A residual confound is that format changes tokenization
+      and salience; we therefore treat the result as the controlled effect of representation, and probe its mechanism directly
+      (Section 5).
+
+                                                                  3
+3.4    Matched budget
+A 16-quantity ledger audits the comparison in code: teacher calls, teacher tokens, training examples, unique prompts,
+constraint-coverage histogram, student sampling compute (a single shared, hashed rollout pool), supervised (loss-
+bearing) tokens, optimizer steps, tokens seen, evaluation set, evaluation budget, repair turns, target pass-rate (all targets
+verified to pass), and seeds. The B+↔C pair is the strict load-bearing comparison; the supervised (loss-bearing) token
+count is identical across arms (loss is on the shared target y1 ), training examples / unique prompts / teacher calls match
+exactly, and the input-context token count is matched closely (B+ prose is 3.2% longer than C’s residual; Appendix B).
+This residual imbalance favors B+—it sees slightly more input—so it cannot explain C’s advantage.
+
+4     Experimental Setup
+Models and data. We use Qwen2.5-1.5B and Qwen2.5-3B (Team, 2024) as students, trained from base. We report
+a pilot scale (ntrain =1591) and a main scale (ntrain =5000). The teacher is a cheap instruction model used only for data
+synthesis.
+
+Splits and generalization. We build train / dev / test splits over the constraint DSL with a composition-holdout
+hash and disjoint lexical pools, so test prompts never share an operator-composition or vocabulary item with training.
+The test set (TEST-C) requires at least one held-out operator, split into near-OOD (held-out operators sharing residual
+geometry with a trained sibling) and far-OOD (novel residual geometry). Every constraint bundle passes a satisfiability
+and oracle-reachability audit, so it is in principle jointly repairable.
+
+Evaluation. We evaluate repair under binary test-time feedback (H1): the first answer is produced by the frozen base
+student (shared across arms), and one repair turn is given only per-constraint pass/fail—no spans, deltas, or strings.
+This denies the structured arm any test-time format advantage and removes answer leakage; if anything it handicaps C
+(trained on structure, tested on binary). The binary test-time feedback (per-constraint pass/fail) is rendered identically
+for all arms and is syntactically closer to neither prose nor the typed residual; both B+ and C are evaluated on this
+same lowest-common-denominator format. Training-time padding that length-matches B+ to C lives entirely in the
+loss-masked input and is content-free, contributing no gradient. We report two metrics: (i) per-constraint resolution,
+the paired rate at which an initially-failed, oracle-reachable, non-content-generation constraint becomes satisfied (the
+mechanistic metric); and (ii) strict pass@1-after-one-repair, the rate at which all constraints are satisfied after the
+repair turn (the deployment metric). Paired differences are taken within seed over a byte-identical shared rollout pool,
+pooled across 5 seeds, with a hierarchical bootstrap for confidence intervals.
+
+5     Results
+5.1    Main results: structured feedback wins on deployment
+Table 2 reports the 3B comparison on held-out operators. The structured arm (C) achieves a strict pass@1-after-
+repair of 0.221 versus the information-identical prose arm (B+) at 0.184, a paired difference of +3.7 points (95%
+CI [+2.5, +5.0], 5 seeds, per-seed standard deviation ≈ 0.013). Both structured and prose feedback decisively beat
+AutoIF-style filtering (A0, strict 0.145) by 6–7 points, confirming that a repair channel—of either representation—is
+far better than filtering alone. Crucially, on the per-constraint metric the structured arm does not lead: C does not
+outperform B+ (the difference is −1.4 pp, CI [−2.8, +0.0]), and B+ is nominally higher. The deployment win does
+not come from repairing individual constraints better.
+
+5.2    A scale-dependent dissociation
+Figure 1 traces the two metrics across a fully crossed grid of model size {1.5B, 3B} and data scale {n=1591, n=5000}.
+The per-constraint advantage of structure (panel a) is large in the small-model/small-data pilot (+8.0 pp), shrinks
+with more data at 1.5B (+3.9 pp), and disappears at 3B/n=5000 (−1.4 pp, CI [−2.8, +0.0]). The strict deployment
+advantage (panel b) moves the opposite way and is driven by model scale: holding data fixed at n=5000, growing the
+
+                                                             4
+Table 2: Main results at 3B (Qwen2.5-3B, 5 seeds, held-out operators, matched budget). C = structured residual, B+
+= information-identical prose, A0 = AutoIF-style filtering. Strict = all-constraints pass@1-after-one-repair.
+                                 Arm               Per-constraint repair        Strict (deployment)
+                                 A0 (filtering)            0.020                         0.145
+                                 B+ (prose)            0.257 ± 0.015                 0.184 ± 0.021
+                                 C (structured)        0.243 ± 0.016                 0.221 ± 0.013
+                                 ∆ (C − B+)        −1.4pp [−2.8, −0.0]          +3.7pp [+2.5, +5.0]
+
+            Dissociation: per-constraint advantage vanishes at scale, joint-satisfaction advantage emerges with model scale
+                     (a) Per-constraint repair                             (b) Strict all-constraints (deployment)
+                                                                           5
+            8
+                                               vanishes                    4
+            6                                  at scale                           emerges
+                                                                           3      with model scale
+
+C B+ (pp)                                                      C B+ (pp)
+            4
+                                                                           2
+            2
+                                                                           1
+            0
+                                                                           0
+            2
+                                                                           1
+             1.5B           1.5B            3B              3B               1.5B                 3B                   3B
+            n=1591         n=5000         n=1591          n=5000            n=5000              n=1591               n=5000
+
+Figure 1: The dissociation, over a fully crossed model×data grid. (a) Per-constraint repair advantage of structured
+over prose feedback shrinks and vanishes with scale; (b) strict all-constraints (deployment) advantage emerges with
+model scale (green = 3B): at fixed data n=5000 it grows +0.3 → +3.7 pp from 1.5B to 3B, and is already +2.7 pp at
+3B/n=1591. Bars are 95% bootstrap CIs over 5 seeds (3 for the n=1591 cells).
+
+model from 1.5B to 3B moves the strict advantage from +0.3 pp (CI crossing zero) to +3.7 pp—a +3.4 pp model-
+scale effect. By contrast, at 3B the strict advantage is already +2.7 pp at n=1591 and grows only +1.0 pp more with
+the larger data scale. The joint-satisfaction benefit of structure is thus a model-capacity effect, present even with little
+data, whereas the per-item benefit erases with capacity.
+    We read this as an empirical dissociation between two effects of feedback structure—a per-item effect that di-
+minishes with capacity and a joint-coordination effect that strengthens with capacity—rather than a single monotone
+scaling law. The mechanism analysis below explains the joint-coordination effect.
+
+5.3         Mechanism: non-collateral repair
+Why would structure help joint satisfaction without helping individual repair? Figure 2 illustrates the mechanism on a
+real two-constraint example, and Figure 3 quantifies it.
+    Among prompts where the model successfully resolved all of its initially-failed constraints, we ask how often it
+nonetheless failed the strict all-constraints check—which can only happen if the repair broke a constraint that was
+already passing. The structured and prose arms resolve essentially the same number of individual failures (917 vs.
+957; Figure 3a). But the prose arm breaks a previously-passing constraint in 32.8% of these cases, versus 15.7%
+for the structured arm—2.1× as often (Figure 3b). The structured arm’s deployment win is, mechanistically, lower
+collateral damage: it fixes one constraint without breaking another. The typed per-constraint decomposition makes the
+
+                                                                    5
+                                     prose: 'add the word, more or less'
+                                                B+ (prose) repair                    Broke a
+                                        adds 'robust' (2x) but rewrites a            passing
+                                       phrase using a non-ASCII dash ' '            constraint
+                                 [ok] keyword [x] ASCII-only -> STRICT FAIL
+             Base answer
+                                                                                                   The typed residual
+                                                                                                   makes the JOINT
+         [x] keyword 'robust'                                                                      constraint state
+         appears once (need 2)                                                                     legible: fix one
+            [ok] ASCII-only          residual: keyword_freq FAIL dist=-1; allowed_charset PASS     without breaking
+                                                                                                   the other.
+                                               C (structured) repair
+                                        inserts 'robust' (2x), touches only        No collateral
+                                        the flagged span, ASCII preserved            damage
+                                 [ok] keyword [ok] ASCII-only -> STRICT PASS
+
+Figure 2: Non-collateral repair, on a real TEST-C example (keyword frequency + allowed charset). The base answer
+violates the keyword constraint while satisfying the charset constraint. The prose arm fixes the keyword but rewrites a
+phrase with a non-ASCII character, breaking the previously-satisfied charset constraint; the structured arm makes the
+same keyword fix within the flagged span and preserves the charset, passing all constraints. The typed residual makes
+the joint constraint state legible.
+
+joint constraint state legible in a way prose does not, enabling non-collateral coordination.
+
+5.4   Control: coordination, not conservatism
+A natural alternative explanation is that the structured arm simply edits less—a conservative model breaks fewer
+constraints trivially. Figure 4 rules this out. The structured arm in fact edits more (mean 97 changed tokens vs. 37
+for prose), yet breaks fewer constraints within every edit-size bin. A logistic regression of collateral breakage on arm
+and edit size gives an arm coefficient of −0.86 (structured breaks less) that survives controlling for edit size, while
+the edit-size coefficient is negligible. The structured arm makes larger, better-coordinated edits—this is genuine joint
+coordination—it rules out the simple explanation that C breaks less merely because it edits less.
+
+6     Limitations
+Novel residual geometry. The structured advantage transfers to held-out operators that share residual geometry with
+trained ones, and to unseen compositions, but is weak on far-OOD operators with genuinely novel geometry (regular-
+expression and exact-template constraints), where both arms repair only ∼1–3% of cases at one turn. Structure helps
+the model coordinate over a learned repertoire of constraint types; it does not confer zero-shot repair of constraint
+geometries never seen in training.
+
+Scale range. Our crossed grid spans 1.5B and 3B and two data scales, isolating the strict-deployment advantage as a
+model-capacity effect at fixed data. We make no claim above 3B; whether the joint-coordination advantage continues
+to grow, saturates, or reverses at larger scale is open.
+
+Scale and scope. We study 1.5B and 3B students under a single-turn binary-feedback repair protocol; we make
+no claim above 3B or for multi-turn repair. One operator class (JSON-schema) requires content generation that the
+mechanical oracle cannot produce, and is reported as a separate subgroup excluded from the oracle-gated per-constraint
+metric.
+
+                                                                    6
+                                                Same individual repair, half the collateral breakage
+                                    (a) Individual repair ( equal)(b) Broke a passing constraint           (2.1×)
+                                 1000                      957                                       32.8%
+                                            917
+
+# prompts: all failed resolved
+                                                                                             30
+                                  800
+
+                                                                   collateral breakage (%)
+                                                                                             25
+                                  600                                                        20
+                                                                                                     15.7%
+                                  400                                                        15
+                                                                                             10
+                                  200
+                                                                                              5
+                                    0                                                         0
+                                              C            B+                                           C          B+
+                                        (structured)     (prose)                                  (structured)   (prose)
+ Figure 3: Mechanism. (a) Both arms resolve about the same number of individual failed constraints (prose slightly
+ more). (b) But the prose arm breaks a previously-passing constraint 2.1× as often. The deployment win is lower
+ collateral breakage, not better individual repair. 3B, pooled over 5 seeds.
+
+ 7                               Conclusion
+ We asked whether the structure of verifier feedback matters for teaching language models to repair multi-constraint-
+ violating outputs, holding the information content fixed. By comparing a typed per-constraint constraint-state resid-
+ ual against an information-identical prose rendering—same facts, same targets, same budget, same binary test-time
+ feedback—we isolated the effect of representation. The answer is that structure matters, but not where one might
+ expect: it does not improve repair of individual constraints (that advantage vanishes as models scale), but it improves
+ end-to-end multi-constraint satisfaction by teaching non-collateral repair—fixing one constraint without breaking an-
+ other. A bigger model can read prose facts well enough to repair items one at a time; what the typed decomposition
+ adds is a legible joint constraint state that supports coordinated, non-destructive edits. For practitioners synthesizing
+ repair data from rule verifiers, this says: preserve the verifier’s structure rather than flattening it to prose or a bit. More
+ broadly, it shows that for compositional tasks, how feedback is serialized into training data is a design axis distinct
+ from what the feedback contains.
+
+ A                               Additional Results
+ Table 3 reports the full 3B results with bootstrap confidence intervals for all three arms on both metrics. Table 4 breaks
+ the 3B comparison into near-OOD (held-out operators sharing residual geometry with a trained sibling) and far-OOD
+ (novel residual geometry). The strict deployment gain is concentrated entirely in near-OOD (+4.5 pp); far-OOD strict
+ pass is zero for all arms, because a single repair turn cannot satisfy a multi-constraint bundle that contains a genuinely
+ novel-geometry operator. This is the honest scope of the result: structure helps the model coordinate repairs over a
+ learned repertoire of constraint types, not zero-shot on unseen geometries.
+
+ B                               Matched-Budget Ledger
+ Table 5 reports the conserved quantities for the load-bearing B+ vs. C comparison at the 3B/n=5000 main scale, audited
+ in code. The supervised (loss-bearing) token count is identical across arms (the loss is computed only on the shared
+ target y1 ), as are the number of training examples, unique prompts, and teacher calls. Context tokens differ by 3.2%
+
+                                                                                  7
+                                                                  C breaks less in EVERY edit-size bin
+                                                         (C edits MORE: 97 vs 37 tok; regr. armC coef -0.86)
+                                                        C (structured)
+                                                 20     B+ (prose)
+
+                       collateral breakage (%)
+                                                 15
+
+                                                 10
+
+                                                  5
+
+                                                  0
+                                                        [0,5)          [5,15)        [15,30)                 [30,inf)
+                                                                    edit size (tokens changed)
+
+Figure 4: Edit-size control. Collateral breakage by edit size; the structured arm (C) is lower in every bin despite editing
+more on average. A logistic regression confirms the arm effect survives controlling for edit size.
+
+Table 3: Full 3B results with 95% bootstrap CIs (held-out operators, TEST-C). Per-constraint = paired resolution of
+initially-failed, oracle-reachable, non-content-generation constraints; strict = all-constraints pass@1-after-repair.
+                    Arm                               Per-constraint resolution           Strict pass        n (constr./prompt)
+                    A0 (filtering)                      0.023 [0.015, 0.030]          0.146 [0.131, 0.160]      1680/2100
+                    B+ (prose)                          0.258 [0.242, 0.274]          0.184 [0.171, 0.197]      2800/3500
+                    C (structured)                      0.244 [0.228, 0.259]          0.221 [0.208, 0.235]      2800/3500
+
+(B+ prose runs slightly longer than its residual-length pad target); all other quantities are matched to within the 2%
+tolerance or exactly. The 3.2% context-token imbalance favors B+ (it sees slightly more input), so it cannot account
+for C’s advantage.
+
+C     Data Synthesis Details
+On-policy wrong answers y0 are sampled once from the frozen base student into a content-hashed rollout pool, con-
+sumed byte-identically by every arm. A teacher repairs each failing answer; we keep repairs verified to pass all
+constraints, via a yield ladder (sample, then a minimality-tightening retry, then a deterministic verifier fallback for
+operators whose minimal edit is mechanical). The same shared y1 target is used for B+ and C. We report yields and
+the share contributed by each ladder rung in the released code; targets are “verified passing” repairs, and where the
+minimal edit is mechanical the verifier guarantees minimality.
+
+References
+Guanting Dong et al. Self-play with execution feedback: Improving instruction-following capabilities of large lan-
+  guage models. arXiv preprint arXiv:2406.13542, 2024.
+
+Nan Jiang et al. LeDex: Training LLMs to better self-debug and explain code. Advances in Neural Information
+  Processing Systems (NeurIPS), 2024. arXiv:2405.18649.
+Aviral Kumar et al. Training language models to self-correct via reinforcement learning.                                          arXiv preprint
+  arXiv:2409.12917, 2024.
+
+                                                                                  8
+Table 4: Near-OOD vs. far-OOD breakdown at 3B (C − B+). The strict deployment gain lives entirely in near-OOD
+(held-out operators with learned residual geometry); far-OOD strict is zero for all arms (one repair turn cannot satisfy
+a bundle containing a novel-geometry operator).
+                          Split               C per-constr.     B+ per-constr.   C strict   B+ strict
+                          Near-OOD                0.295             0.319         0.270      0.225
+                          Far-OOD                 0.113             0.103         0.000      0.000
+                          ∆ strict (C−B+)                 near +4.5 pp      far +0.0 pp
+
+                                  Table 5: Matched-budget ledger, B+ vs. C at 3B/n=5000.
+                             Quantity                                B+           C         match
+                             Training examples                      5008         5008       exact
+                             Unique prompts                         5008         5008       exact
+                             Teacher calls                          5008         5008       exact
+                             Supervised (loss-bearing) tokens      557,490     557,490      exact
+                             Context (input) tokens                897,919     870,308      3.2%
+                             Optimizer steps / seeds                identical schedule      exact
+                             Test-time feedback                    binary per-constraint    exact
+
+Ruotian Ma et al. S2 R: Teaching LLMs to self-verify and self-correct via reinforcement learning. arXiv preprint
+  arXiv:2502.12853, 2025.
+Qwen Team. Qwen2.5 technical report. arXiv preprint arXiv:2412.15115, 2024.
+Peiyi Wang et al. Math-shepherd: Verify and reinforce LLMs step-by-step without human annotations. arXiv preprint
+  arXiv:2312.08935, 2023.
+
+Tianyu Zheng et al. OpenCodeInterpreter: Integrating code generation with execution and refinement. In Findings of
+  the Association for Computational Linguistics (ACL), 2024. arXiv:2402.14658.
+Jeffrey Zhou et al. Instruction-following evaluation for large language models. arXiv preprint arXiv:2311.07911,
+   2023.
+
+                                                              9

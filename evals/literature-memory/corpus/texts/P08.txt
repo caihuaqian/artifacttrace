@@ -1,0 +1,465 @@
+    Checkpoint Trials: Local Data-Mixture Decisions for Foundation
+                            Model Training
+                                           Anonymous Authors
+
+                                                   Abstract
+          Choosing the data mixture for foundation model training is usually treated as a global op-
+      timization problem: estimate one set of domain weights using proxy models, regression laws,
+      or static heuristics, then train a larger model with the selected mixture. In practice, however,
+      data-mixture decisions are made locally: at a particular checkpoint, with a particular optimizer
+      state and remaining compute budget, practitioners must decide what to feed next. We argue
+      that this decision is checkpoint-local and stage-dependent. We propose Checkpoint Trials, a
+      controlled continuation protocol that forks the same checkpoint into short randomized continu-
+      ation branches, each perturbing one data bucket or mixture family. The protocol estimates local
+      marginal data utility using target evaluations, per-domain heldout loss, shadow evaluations, and
+      regression risk, then validates whether short-run rankings predict longer-run outcomes. Check-
+      point Trialsis not a new universal mixture optimizer; it is a decision-calibrated training trial for
+      deciding whether to upweight, downweight, reject, or abstain on a candidate mixture change. We
+      present the formal protocol, decision rules, and Goodhart-resistant guardrails. We also provide
+      an executable synthetic proof-of-concept: early and late checkpoints prefer different data buck-
+      ets, short-run rankings recover long-run rankings in the controlled setting, and a benchmark-like
+      synthetic branch is rejected despite public-evaluation gains. The paper positions small continu-
+      ation trials as an auditable bridge between offline data-mixing laws and high-stakes large-scale
+      training decisions.
+
+1    Introduction
+The data mixture used to train a foundation model is one of the most consequential decisions in
+modern language model development. Increasing or decreasing the share of code, mathematics,
+encyclopedic knowledge, long documents, synthetic reasoning traces, or high-quality web data can
+change downstream capability, factuality, and training eﬀiciency. Accordingly, recent work has
+proposed domain reweighting, regression-based mixture search, clustering-based mixture discovery,
+and data mixing laws for selecting pretraining mixtures [Xie et al., 2023, Fan et al., 2024, Liu
+et al., 2025, Ye et al., 2024b,a, Diao et al., 2025]. These methods have substantially improved the
+scientific treatment of what was once largely an artisanal process.
+    Yet a mismatch remains between how mixture optimization is often formulated and how training
+decisions are made in practice. Many methods seek a global mixture: estimate domain weights using
+a small proxy model, a set of small training runs, or an analytical law, then apply the resulting
+weights to a larger training run. In an actual training program, the operator faces a more local
+question: a model has already reached a concrete checkpoint, with a concrete optimizer state, data
+history, learning-rate phase, and remaining token budget. The decision is not “what is the globally
+optimal mixture from scratch?” but rather: given this checkpoint, what should the model consume
+next?
+
+                                                       1
+    This local decision can differ across training stages. Early pretraining may benefit from broad
+web and language coverage; mid-training may respond better to code, mathematical, or knowledge-
+heavy data; late training and annealing may amplify high-quality or instruction-like data while
+increasing the risk of benchmark Goodhart. A mixture perturbation that helps at 30B consumed
+tokens may be ineffective or harmful at 300B tokens. Conversely, a short-term gain in a public
+benchmark may not reflect genuine capability improvement if per-domain heldout loss or fresh
+evaluations do not support it.
+    We propose Checkpoint Trials, a simple but under-studied protocol for making data-mixture
+decisions at training time. At selected checkpoints, we fork the same checkpoint into several short
+continuation branches. Each branch keeps the optimizer state, learning-rate schedule, batch size,
+sequence length, and evaluation suite fixed, while perturbing only the data mixture: e.g., upweight
+code, upweight mathematics, upweight long-context documents, upweight high-quality web, or
+downweight low-quality web. These short continuation trials estimate the local marginal utility
+of each perturbation. The protocol then validates whether short-run rankings predict longer-run
+outcomes, and uses shadow evaluations and heldout losses to reject suspicious public-only gains.
+    The intended output is not a leaderboard score or a new mixture formula. It is a decision
+table: for each candidate mixture perturbation, should the training team add it, add it cautiously,
+keep the baseline, reject it, request a longer trial, or abstain because the signal is unreliable? This
+framing makes uncertainty explicit. A negative finding—that short continuation rankings do not
+predict longer continuations in a given setting—is useful because it prevents over-trusting cheap
+proxy signals.
+    We additionally include a controlled synthetic proof-of-concept. This experiment is not a sub-
+stitute for a real foundation-model training run. Its purpose is to make the protocol executable
+end-to-end: it creates two checkpoints with different latent data utilities, simulates noisy short and
+long continuation observations, injects a public-only benchmark-like branch, and verifies that the
+decision rule recovers stage-dependent actions while rejecting the Goodhart branch.
+    This paper makes the following contributions:
+
+1. We formulate checkpoint-local data-mixture decision making: the problem of choosing the next-
+   stage data mixture conditioned on a concrete checkpoint and remaining training budget.
+
+2. We introduce Checkpoint Trials, a continuation-RCT protocol for estimating local marginal data
+   utility while controlling for training history and optimizer state.
+
+3. We define decision metrics and guardrails, including short-to-long ranking stability, utility per
+   token, regression risk, and Goodhart residuals based on public, shadow, and heldout signals.
+
+4. We provide an executable synthetic proof-of-concept plus a prospective 1B-scale experimental
+   blueprint for testing whether real data utility is stage-dependent and whether short continuation
+   trials can support reliable mixture decisions.
+
+2   Related Work
+Data mixture optimization. DoReMi uses a proxy model trained with group distributionally robust
+optimization to infer domain weights, which are then used to train a larger model more eﬀiciently
+[Xie et al., 2023]. DoGE estimates domain weights to improve generalization to target data mixtures
+and out-of-domain targets [Fan et al., 2024]. RegMix trains many small models on diverse mixtures
+and fits a regression model to predict high-performing mixtures for larger models [Liu et al., 2025].
+Data Mixing Laws and follow-up bivariate laws model the relationship between domain proportions
+
+                                                  2
+and language modeling performance [Ye et al., 2024b,a]. Nemotron-CLIMB discovers and refines
+mixture clusters iteratively using proxy models and predictors [Diao et al., 2025]. These works
+treat mixture selection as a global or proxy-to-final problem. Our protocol instead asks a local
+intervention question: from this checkpoint, does a short controlled continuation support changing
+the next-stage mixture?
+
+Curriculum and skill-aware training. Curriculum learning and skill-based frameworks such as Skill-
+it! study how training data supports specific capabilities and how data selection can be organized
+around skills [Chen et al., 2023]. Mathematical and domain-specific data selection methods further
+refine data by skill or concept transferability. Our work is complementary: it does not assume a
+fixed skill graph or universal curriculum. Instead, it estimates the marginal value of candidate data
+buckets at a concrete checkpoint.
+
+Data quality filtering. High-quality data filtering, including educational-value classifiers such as
+FineWeb-Edu, improves pretraining data quality by selecting documents predicted to have higher
+learning value [Lozhkov et al., 2024]. Such filters answer whether a document or corpus appears
+useful in isolation or under a static recipe. Checkpoint Trials asks whether a data bucket is useful
+now, given what the model has already consumed and what the next stage needs.
+
+Evaluation feedback and Goodhart risk. Public benchmarks are useful but can become unreliable
+decision targets when training data becomes benchmark-like or when mixture changes optimize sur-
+face forms rather than generalizable capability. Contamination detection addresses direct overlap,
+but distributional Goodhart can occur without exact leakage. We therefore include shadow or fresh
+evaluations and per-domain heldout losses as guardrails, treating public-only gains as insuﬀicient
+evidence for adopting a mixture change.
+
+Hyperparameter search and continuation studies. Training many branches from a checkpoint re-
+sembles hyperparameter search. The distinction is the decision target and the controlled design: we
+perturb data mixture from the same checkpoint to estimate local marginal utility, validate short-to-
+long ranking reliability, and use the result to decide the next stage. The protocol is valuable only
+if it reduces the probability of costly wrong mixture decisions relative to relying on uncalibrated
+proxy scores.
+
+3   Problem Setup
+Let θc denote a model checkpoint at training stage c, including optimizer state, learning-rate
+schedule state, consumed-token history, tokenizer, and data-processing versions. Let M0 be the
+current baseline data mixture over buckets D = {D1 , . . . , DK }. A candidate perturbation a ∈
+A modifies the mixture for the next continuation window, producing Ma = Ta (M0 ), such as
+upweighting code, upweighting mathematics, or downweighting low-quality web.
+    Given a short continuation budget Bs and a longer validation budget Bℓ , the goal is to estimate
+whether adopting a for the next stage is beneficial relative to the baseline mixture. We are not
+attempting to find the globally optimal mixture over the full training run. We instead estimate a
+local decision:
+
+                      ∆Uc (a) = U (Train(θc , Ma , B)) − U (Train(θc , M0 , B)),                 (1)
+
+                                                  3
+    where U is a multi-objective utility combining target capability gains, heldout loss improvement,
+regression penalties, and Goodhart risk. The central empirical question is whether the ranking of
+∆Uc (a) estimated at Bs predicts the ranking at Bℓ well enough to guide decisions.
+
+4     Method: Checkpoint Trials
+4.1     Controlled Continuation Branches
+At each selected checkpoint c, Checkpoint Trialscreates N continuation branches. All branches
+share:
+
+• the same model checkpoint and optimizer state;
+
+• the same learning-rate schedule, batch size, sequence length, and training code;
+
+• the same evaluation suite and evaluation versions;
+
+• the same continuation token budget within a trial phase.
+
+    The only intended treatment variable is the data mixture perturbation a. This controlled design
+reduces confounding from historical training, initialization, and optimizer state, which is diﬀicult
+to control when comparing separately trained models.
+
+4.2     Local Marginal Utility
+For a branch a at checkpoint c, we compute a utility vector rather than a single score:
+
+                uc (a) = [∆Etarget , ∆Lheldout , ∆Eshadow , −∆Rregression , −GGoodhart ] .        (2)
+    Here ∆Etarget measures target capability improvements; ∆Lheldout measures per-domain heldout
+loss improvement; ∆Eshadow measures gains on fresh or shadow evaluations; ∆Rregression penalizes
+unrelated capability regressions; and GGoodhart penalizes public-evaluation improvements unsup-
+ported by heldout or shadow signals.
+    The scalar decision utility can be a weighted aggregation chosen before the experiment:
+
+         Uc (a) = wT ∆Etarget + wH ∆Lheldout + wS ∆Eshadow − wR ∆Rregression − wG GGoodhart .     (3)
+
+   However, we recommend reporting the full vector and using the scalar only for ranking under
+a pre-registered decision rule.
+
+4.3     Goodhart Residual
+A public benchmark gain is suspicious if it is not supported by heldout loss or fresh evaluations. In
+the absence of historical clean runs, a conservative rule marks a branch as suspect when public gains
+are positive but shadow and heldout changes are negligible or negative. With suﬀicient historical
+runs, we estimate the normal conditional relationship:
+
+                          d public = f (∆Eshadow , ∆Lheldout , ∆Rregression , c),
+                          ∆E                                                                      (4)
+      and define the Goodhart residual:
+
+                                                    4
+                                                    d public .
+                                     G = ∆Epublic − ∆E                                             (5)
+    Branches with large positive residuals are not automatically discarded, but they require stronger
+evidence before adoption.
+
+4.4   Short-to-Long Reliability
+A short trial is useful only if it predicts longer outcomes. We therefore evaluate:
+
+• pairwise decision accuracy: how often a beats b in the short trial and also in the long trial;
+
+• rank correlation between short and long utilities;
+
+• top-k retention: whether the short-run top branch remains competitive after longer continuation;
+
+• calibrated abstention: whether low-confidence or high-variance trials are correctly flagged as
+  unreliable.
+
+    If short-to-long reliability is poor, the correct output of the protocol is abstention or a longer
+trial, not a forced mixture recommendation.
+
+4.5   Decision Actions
+Each candidate perturbation receives one of five actions:
+
+1. Adopt: clear target/heldout gains, low regression risk, stable short-to-long signal.
+
+2. Adopt cautiously: positive but uncertain signal; use a smaller weight change.
+
+3. Keep baseline: no evidence that perturbation improves over baseline.
+
+4. Reject: negative utility or public-only gain unsupported by guardrails.
+
+5. Abstain / extend trial: signal variance too high or short-to-long reliability unverified.
+
+5     Empirical Study
+A full foundation-model continuation study requires access to training checkpoints, domain-tagged
+data streams, and substantial compute. To make the protocol concrete and to test the statistical
+logic end-to-end, we first run a controlled synthetic proof-of-concept. The study is deliberately not
+presented as evidence that a particular real data bucket should be upweighted. Instead, it verifies
+that the protocol can recover stage-dependent utilities, detect public-only Goodhart gains, and
+convert noisy short trials into an auditable decision table.
+
+                                                  5
+                                                    Local data utility is checkpoint-dependent (synthetic controlled trial)
+                                  0.25                                                                                                          C1 early
+                                  0.20                                                                                                          C2 late
+                                  0.15
+
+      Long-run decision utility
+                                  0.10
+                                  0.05
+                                  0.00
+                                  0.05
+                                  0.10
+                                  0.15
+
+                                            elin
+                                                e      de         ath         ledg
+                                                                                  e
+                                                                                             ngc
+                                                                                                tx           tic         -we
+                                                                                                                            b
+                                                                                                                                         -we
+                                                                                                                                            b
+                                         bas        +co         +m                                        the
+                                                                        +kn
+                                                                            ow            +lo        +sy
+                                                                                                         n         +HQ          -low
+                                                                                                                                     Q
+
+Figure 1: Synthetic controlled trial: long-run local decision utility differs by checkpoint. Early
+training favors high-quality web and knowledge; late training favors long-context, math, and code.
+Error bars are 95% intervals over 12 seeds.
+
+5.1              Synthetic Controlled Trial
+We construct a deterministic synthetic training-decision environment with two checkpoints, C1 and
+C2 , and eight branches: baseline, +code, +math, +knowledge, +long-context, +synthetic, +high-
+quality web, and -low-quality web. Each branch has latent target, heldout, shadow, public, and
+regression effects. The latent effects are chosen to represent a realistic non-stationary scenario:
+early training benefits most from high-quality web and knowledge-heavy data, while later training
+benefits more from math, code, and long-context data. The +synthetic branch is intentionally
+benchmark-like: it improves public evaluation but worsens heldout and shadow signals.
+    For each branch and checkpoint, we sample 12 seeds. Long-run utility is computed from the
+latent effects plus small measurement noise. Short-run utility is a shrunk and noisier observa-
+tion of the same latent direction, mimicking short continuation trials. We then apply the ex-
+act decision rule from Section 4. The experiment code and generated CSV files are in experi-
+ments/simulate_checkpoint_trials.py and experiments/synthetic_results/.
+
+5.2              Results
+R1: local utility is stage-dependent. Figure 1 shows that the preferred branch changes by check-
+point. At C1 , +high-quality web has the highest long-run decision utility (0.220), followed by
++knowledge (0.153) and -low-quality web (0.117). At C2 , +long-context becomes best (0.232), with
++math (0.221) and +code (0.197) close behind. This is the central phenomenon Checkpoint Trial-
+sis designed to expose: a data bucket that is useful at one stage need not be the best next-stage
+decision at another stage.
+
+R2: short trials recover the main ranking. Figure 2 compares short and long continuation utilities.
+In this controlled setting, short-run and long-run rankings agree strongly: Spearman correlation
+is 1.00 at both checkpoints and pairwise decision accuracy is 1.00. This does not claim that real
+LLM training will be this clean; rather, it verifies that the protocol and metrics correctly recover
+
+                                                                                      6
+                                                        Short trials preserve the main ranking signal
+                                                         C1 early (rho=1.00)
+                                                         C2 late (rho=1.00)                          +longctx
+                                                                                                   +math
+                                                                                                   +HQ-web
+                                               0.2                                                +code
+                                                                                              +knowledge
+
+                   Long continuation utility
+                                                                                           -lowQ-web
+                                               0.1                                     +knowledge
+                                                                                      +longctx
+                                                                                     +HQ-web
+                                                                                   -lowQ-web
+                                                                               +math
+                                                                               +code
+                                               0.0
+
+                                               0.1
+                                                              +synthetic
+                                                           +synthetic
+
+                                                     0.15 0.10 0.05 0.00 0.05 0.10 0.15 0.20 0.25
+                                                                   Short continuation utility
+
+Figure 2: Short continuation utility versus long continuation utility in the synthetic controlled
+trial. The protocol recovers the intended ranking in this setting, providing a sanity check for the
+short-to-long reliability metrics.
+
+the decision signal when it exists. A real pilot should treat weaker correlations as expected and use
+calibrated abstention when short-run rankings are unstable.
+
+R3: the Goodhart guardrail rejects public-only gains. The +synthetic branch is designed to look
+attractive on public evaluation while failing heldout and shadow checks. The guardrail flags it at
+both checkpoints: its Goodhart residual is 0.353 at C1 and 0.421 at C2 , far above the rejection
+threshold used in the simulation. Figure 3 shows that no other branch is incorrectly rejected.
+
+R4: the protocol produces actions, not just scores. Table 1 reports the final decision table. The
+same branch can receive different actions at different checkpoints: +HQ-web is adopted at C1 but
+only extended at C2 ; +code is ignored at C1 but adopted at C2 ; +synthetic is rejected both times
+despite high public gains. This is the intended output form for real training use.
+
+5.3   Prospective Foundation-Model Pilot
+The next empirical step is a real 1B-scale prospective pilot. Choose two checkpoints, e.g., one
+around early/mid training and another near late training or annealing. At each checkpoint, fork
+branches for baseline, +code, +math, +knowledge, +long-context, +synthetic, +high-quality web,
+and optionally -low-quality web. Run each branch for 3–5B tokens. Select the top two branches and
+the baseline for a longer 20–30B token continuation. Report target capability changes, per-domain
+heldout loss, shadow evaluation changes, regression-suite changes, utility per token, Goodhart
+residuals, and short-to-long ranking stability.
+
+                                                                                 7
+                                                                 Public-only gains are flagged by the guardrail
+                          0.4         reject threshold
+
+                          0.3
+
+      Goodhart residual
+                          0.2
+
+                          0.1
+
+                          0.0
+
+                                 od  e     ath     e
+                                                   dg       ctx       tic   we b       eb     e
+                                                                                             od        ath     e
+                                                                                                              dg        ctx       tic    b
+                                                                                                                                        we         eb
+                                +c       +m      wle        ng      the     Q-      -w       +c   +m         wle        ng    the       Q-     -w
+                                C1            no         +lo      yn      +H       wQ    C2              no        +lo        yn    +H        wQ
+                                      C1      +k       C1        +s              -lo              C2    +k         C2        +s              -lo
+                                                               C1      C1      C1                                        C2        C2    C2
+                                           C1                                                          C2
+
+Figure 3: Goodhart residuals in the synthetic controlled trial. The benchmark-like +synthetic
+branch is rejected at both checkpoints because public gains are unsupported by heldout and shadow
+signals.
+
+5.4    Success and Failure Criteria
+A real pilot supports Checkpoint Trialsif: (1) optimal perturbations differ across checkpoints; (2)
+short-run rankings positively predict longer-run rankings; (3) at least one public-only gain is flagged
+by guardrails; and (4) the selected branch improves over baseline under the longer validation budget.
+Conversely, if short-run rankings do not predict longer outcomes, the result is still valuable: it shows
+that cheap continuation trials should not be trusted under the tested regime.
+
+6     Discussion
+Why not just use a data mixing law? Data mixing laws and regression-based methods seek reusable
+predictors over mixtures. They are valuable, but they may not capture local stage effects induced by
+the current checkpoint, optimizer state, learning-rate phase, and consumed-token history. Check-
+point Trialscan be used alongside these methods: a data mixing law proposes candidate perturba-
+tions, and checkpoint trials test whether those perturbations are locally beneficial.
+
+Is this just hyperparameter search? The protocol does use branches, but the scientific object is
+not an arbitrary hyperparameter sweep. It is a controlled intervention test for local data utility,
+with a pre-registered decision rule, short-to-long reliability validation, and Goodhart guardrails.
+The contribution is the decision protocol and its reliability analysis, not merely finding a better
+mixture in one run.
+
+Cost. Checkpoint trials are not free. A full prospective study can require tens to hundreds of
+billions of 1B-model continuation tokens. Therefore, the protocol should start with historical
+backtesting and small canaries. Its adoption is justified only if the cost of trials is lower than the
+expected cost of a wrong next-stage mixture decision.
+
+                                                                                         8
+       Checkpoint   Branch          Utility   Target   Heldout   Goodhart    Action
+       C1           +code             0.024    0.045     0.033      0.029    keep baseline
+       C1           +math             0.038    0.071     0.046      0.040    extend trial
+       C1           +knowledge        0.153    0.204     0.179      0.028    adopt cautiously
+       C1           +long-context     0.082    0.107     0.088      0.022    adopt cautiously
+       C1           +synthetic       -0.136    0.061    -0.039      0.353    reject: public-only
+       C1           +HQ-web           0.220    0.243     0.287      0.003    adopt
+       C1           -lowQ-web         0.117    0.140     0.161      0.008    adopt cautiously
+       C2           +code             0.197    0.268     0.221       0.048   adopt
+       C2           +math             0.221    0.342     0.266       0.113   adopt
+       C2           +knowledge        0.085    0.136     0.115       0.060   adopt cautiously
+       C2           +long-context     0.232    0.304     0.252       0.038   adopt
+       C2           +synthetic       -0.161    0.090    -0.051       0.421   reject: public-only
+       C2           +HQ-web           0.079    0.089     0.105      -0.005   extend trial
+       C2           -lowQ-web         0.062    0.061     0.088      -0.033   extend trial
+
+Table 1: Decision table from the synthetic proof-of-concept. Utilities combine target, heldout,
+shadow, regression, and Goodhart terms. The table illustrates the action-oriented output expected
+from a real Checkpoint Trial.
+
+7   Limitations
+First, short continuation trials may measure adaptation rather than durable pretraining value. This
+is why long validation continuations are required. Second, evaluation noise can dominate small
+branch differences; confidence intervals and abstention are necessary. Third, shadow evaluations
+are diﬀicult to keep both fresh and reproducible. Fourth, results at 1B scale may not transfer to
+much larger models. Finally, the protocol assumes data buckets are well-defined and logged; poor
+data lineage can invalidate the analysis.
+
+8   Conclusion
+Foundation model data-mixture decisions are high-stakes and local. Rather than relying solely on
+global mixture predictors or uncalibrated proxy evaluations, we propose Checkpoint Trials: short
+controlled continuation trials from the same checkpoint to estimate local marginal data utility. The
+protocol turns mixture changes into auditable decisions with uncertainty, regression checks, and
+Goodhart guardrails. If short trials are reliable, they can reduce the probability of wasting large
+token budgets on poor next-stage mixtures. If they are unreliable, the protocol still provides a
+valuable warning: do not trust cheap proxy signals in this regime.
+
+References
+Mayee F. Chen et al. Skill-it! a data-driven skills framework for understanding and training lan-
+ guage models. arXiv preprint arXiv:2307.14430, 2023. URL https://arxiv.org/abs/2307.14430.
+
+Shizhe Diao, Yu Yang, Yonggan Fu, Xin Dong, Dan Su, Markus Kliegl, Zijia Chen, Peter Bel-
+  cak, Yoshi Suhara, Hongxu Yin, Mostofa Patwary, Yingyan Celine Lin, Jan Kautz, and Pavlo
+  Molchanov. Nemotron-CLIMB: CLustering-based iterative data mixture bootstrapping for lan-
+
+                                                  9
+  guage model pre-training. In Advances in Neural Information Processing Systems, 2025. URL
+  https://openreview.net/forum?id=aBlqKPkc4a.
+
+Simin Fan, Matteo Pagliardini, and Martin Jaggi. DoGE: Domain reweighting with generalization
+  estimation. In International Conference on Machine Learning, 2024. URL https://openreview.
+  net/forum?id=7rfZ6bMZq4.
+
+Qian Liu, Xiaosen Zheng, Niklas Muennighoff, Guangtao Zeng, Longxu Dou, Tianyu Pang, Jing
+  Jiang, and Min Lin. Regmix: Data mixture as regression for language model pre-training. In In-
+  ternational Conference on Learning Representations, 2025. URL https://openreview.net/forum?
+  id=5BjQOUXq7i.
+
+Anton Lozhkov et al. Fineweb-edu: the finest collection of educational content. Hugging Face
+ dataset report, 2024. URL https://huggingface.co/datasets/HuggingFaceFW/fineweb-edu.
+
+Sang Michael Xie, Shibani Santurkar, Tengyu Ma, and Percy Liang. Doremi: Optimizing data
+  mixtures speeds up language model pretraining. In Advances in Neural Information Processing
+  Systems, 2023. URL https://openreview.net/forum?id=lXuByUeHhd.
+
+Jiasheng Ye et al. Data mixing made eﬀicient: A bivariate scaling law for language model pretrain-
+  ing. arXiv preprint arXiv:2405.14908, 2024a. URL https://arxiv.org/abs/2405.14908.
+
+Jiasheng Ye et al. Data mixing laws: Optimizing data mixtures by predicting language modeling
+  performance. arXiv preprint arXiv:2403.16952, 2024b. URL https://arxiv.org/abs/2403.16952.
+
+                                               10

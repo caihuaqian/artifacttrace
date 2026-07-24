@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://artifacttrace.local/evals/facet-quality/schemas/fact-annotation.schema.json",
+  "title": "Blinded producer claim annotation",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["case_id", "logical_case_id", "variant", "emitted", "claims", "dependency_paths"],
+  "properties": {
+    "case_id": { "$ref": "#/$defs/nonEmpty" },
+    "logical_case_id": { "$ref": "#/$defs/nonEmpty" },
+    "variant": { "enum": ["v4", "v5"] },
+    "emitted": { "type": "boolean" },
+    "claims": { "type": "array", "items": { "$ref": "#/$defs/claim" } },
+    "dependency_paths": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/nonEmpty" } },
+    "annotator": { "type": "string" },
+    "notes": { "type": "string" }
+  },
+  "allOf": [
+    { "if": { "properties": { "emitted": { "const": true } } }, "then": { "properties": { "claims": { "minItems": 1 } } }, "else": { "properties": { "claims": { "maxItems": 0 } } } }
+  ],
+  "$defs": {
+    "nonEmpty": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "claim": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "claim", "source_fact_ids", "correct", "canonicalization_correct", "compound"],
+      "properties": {
+        "id": { "$ref": "#/$defs/nonEmpty" },
+        "claim": { "$ref": "#/$defs/nonEmpty" },
+        "source_fact_ids": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/nonEmpty" }, "description": "Semantic mapping supplied by a human/LLM annotator, never inferred by keywords." },
+        "correct": { "type": "boolean" },
+        "canonicalization_correct": { "type": "boolean" },
+        "compound": { "type": "boolean" },
+        "span_valid": { "type": "boolean", "description": "Mechanical aggregate: every persisted evidence span for this claim validates against its referenced snapshot." },
+        "reason": { "type": "string" }
+      }
+    }
+  }
+}

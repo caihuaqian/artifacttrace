@@ -1,0 +1,512 @@
+                     Privileged Prompts Are Not Token Critics:
+               Prefix Dominance in Teacher-Forced Reasoning Signals
+                                                  Anonymous Authors
+
+                                                           Abstract
+        A growing family of on-policy self-distillation (OPSD) methods for LLM reasoning rests on a shared signal:
+    teacher-force the student’s own rollout under a privileged prompt (the gold answer or solution), and read the resulting
+    per-token log-probabilities as dense token-level credit. We ask whether this readout carries the semantic signal it is
+    assumed to. Through six no-training diagnostics on a Qwen3 scale sweep (1.7B/4B/8B) and a DeepSeek-R1-Distill-
+    Llama-8B replication, evaluated on GSM8K and MATH, we find that the commonly used per-token scalar readouts
+    do not satisfy basic necessary-condition tests. The emitted-token scalar readout used as a per-token privileged gate is
+    near-inert at every scale and on both model families (the sign of the gold-vs-wrong-answer log-probability difference
+    is below chance; the implied gate weight stays near 1), and teacher-forced halting probability shows no robust
+    readiness signal in our forced-truncation probe. Yet the same privileged prompt strongly steers free generation:
+    injecting a wrong answer reduces accuracy by up to 66 points. Positive controls confirm our instrumentation detects
+    prompt influence when it exists (a copy-task log-probability delta of +11 to +16 nats, three orders of magnitude
+    above the reasoning-token signal). We explain this “wrong-instrument” dissociation by prefix dominance: holding
+    the privileged prompt fixed and swapping the rollout prefix changes the next-token distribution 138× to 2617× more
+    than swapping the prompt, and the most recent 256 tokens recover the full-prefix distribution while the prompt alone
+    does not. An audit of 20 recent OPSD papers finds this readout is a core training signal in 10 of them. We conclude
+    that per-token privileged gates and halt-readiness targets should not be used without a Stage-0 validation, which
+    we provide as a five-step audit.
+
+1 Introduction                                                       This is not a straw target. In an audit of 20 recent
+                                                                     OPSD-style papers (Section 2, Table 2), 10 use this
+                                                                     teacher-forced privileged log-probability readout as their
+Reinforcement learning from verifiable rewards (RLVR)                core token-level gate, weight, or halt target; four head-
+trains reasoning models on their own rollouts, but its re-           line methods, including the founding OPSD paper [14],
+ward is sparse: a single bit of feedback is spread across            define their training loss directly in terms of it. The sig-
+hundreds of tokens, with no indication of where reason-              nal we probe is load-bearing for a fast-growing line of
+ing went wrong. On-policy self-distillation (OPSD) was               work.
+introduced to densify this signal without an external
+teacher or reward model [14]. The idea is elegant: instan-           A necessary-condition test. For this readout to serve
+tiate a teacher and a student from the same model, differ-           as a token-level semantic gate, it must at minimum
+ing only in conditioning. The student samples a rollout              rank semantically correct (or ready-to-halt) continua-
+ŷ from the question x alone; the teacher conditions ad-             tions above incorrect (or not-ready) ones under matched
+ditionally on privileged information—the gold solution               prefixes. This is a necessary condition, testable with-
+y ⋆ —and the two are compared token by token along the               out any finetuning. Our diagnostics measure exactly
+student’s fixed rollout. The teacher never generates; it is          it. Across a Qwen3 scale sweep (1.7B/4B/8B) and a
+evaluated only by a teacher-forced forward pass on the               cross-family DeepSeek-R1-Distill-Llama-8B replication,
+fixed rollout. This per-token, teacher-forced, privileged            on GSM8K and MATH, the readout fails the test: the
+log-probability readout is then used as dense token-level            fraction of reasoning tokens at which the gold-answer
+credit: a distillation target, a per-token weight, or a halt-        prompt raises the emitted token’s log-probability above
+ing signal.                                                          a wrong-answer prompt is below chance (0.23–0.48), and
+                                                                     the implied distillation-gate weight stays at 0.96–0.99
+    The premise of this readout is that conditioning on              (an inert gate). Teacher-forced halting probability pre-
+y ⋆ makes the teacher a better per-token critic of the stu-          dicts forced-truncation readiness at chance (AUC 0.46–
+dent’s reasoning—that pT (· | x, y ⋆ , ŷ<n ) encodes, at each       0.54).
+position, whether the emitted token is on a path to the                 The failure is not an instrumentation artifact. On a
+correct answer. We test that premise directly, and find              synthetic copy task, where the next token is determined
+that the scalar readouts derived from this distribution              by the privileged prompt, the same log-probability ma-
+do not satisfy it.                                                   chinery returns a delta of +11 to +16 nats—three orders
+
+                                                                 1
+of magnitude above the reasoning-token signal. And,                bution, every prompt template, or every method that
+strikingly, the privileged prompt is far from inert in             combines this signal with an outcome reward must fail.
+the model: under free generation, conditioning on the              The claim is that the commonly used per-token privi-
+gold trace or answer raises accuracy, while injecting a            leged teacher-forced readout fails necessary no-training
+wrong answer collapses it—by 41 points on Qwen3-1.7B,              checks before training, and should not be assumed to
+66 on Qwen3-4B, and to 38% of the student baseline on              carry semantic credit without passing them.
+DeepSeek-Llama-8B. The model plainly uses the privi-
+leged prompt when it generates; it is the teacher-forced
+                                                                   2 The Refuted Readout and Its Use in OPSD
+per-token readout that fails to expose that use.
+   We explain this dissociation mechanistically as pre-            Setup. Let pθ be a reasoning model and S = {(x, y ⋆ )}
+fix dominance. Holding the privileged prompt fixed and             a dataset of problems with reference solutions. OPSD
+swapping the rollout prefix changes the next-token dis-            instantiates two policies from pθ that share parameters
+tribution 138× (Qwen3-4B) to 2617× (DeepSeek-Llama-                and differ only in conditioning: a student pS (· | x) that
+8B) more than holding the prefix fixed and swapping                sees the question, and a privileged teacher pT (· | x, y ⋆ )
+the prompt; the most recent ∼256 rollout tokens recover            that additionally sees the gold solution. The student
+the full-prefix next-token distribution, while the privi-          samples an on-policy rollout ŷ ∼ pS (· | x), and both
+leged prompt alone collapses it. Under teacher-forcing,            policies are then evaluated, teacher-forced, along that
+a long fixed continuation saturates the conditional and            fixed rollout. The canonical OPSD objective [14] is the
+leaves the privileged prompt no leverage on the per-token          trajectory-averaged per-token divergence
+distribution—which is precisely why the per-token priv-
+ileged gate carries no signal.                                                         |ŷ|
+                                                                                  1 X                                                
+                                                                   LOPSD (θ) =            D pT (· | x, y ⋆ , ŷ<n ) pS (· | x, ŷ<n ) ,
+                                                                                 |ŷ| n=1
+Contributions.
+                                                                                                                                    (1)
+1. Audit and formalization. We identify the per-token
+                                                                   with D a divergence (forward KL or JSD). The privi-
+   teacher-forced privileged readout as a load-bearing
+                                                                   leged teacher distribution pT (· | x, y ⋆ , ŷ<n ), read at each
+   training signal in recent OPSD (10/20 papers), state
+                                                                   rollout position n, is the object we study. Variants use it
+   the necessary condition it must satisfy to be a token
+                                                                   as a per-token weight, a per-token entropy gate, a logit-
+   critic, and inspect the loss equations of four headline
+                                                                   steering target, or a halting signal; all share the same
+   methods (Section 2).
+                                                                   readout.
+2. Diagnostic evidence. Across a Qwen3 scale sweep
+   and a DeepSeek-Llama replication, the readout fails             The necessary condition. For this readout to function
+   the necessary condition as a token gate and as a                as a token-level semantic critic, it must satisfy a mini-
+   halt signal while passing positive controls; the same           mal property: at positions where the student’s token is
+   privileged prompts strongly steer free generation—a             on a correct path, the privileged teacher should favor it
+   “wrong-instrument” dissociation (Section 4).                    more than a teacher conditioned on a wrong answer; and
+3. Mechanism and protocol. Prefix-swap and truncation              where the student errs, less. Formally, writing A+ for
+    probes establish prefix dominance as the cause, and            the gold-answer conditioning and A− for a wrong-answer
+    we distill the findings into a five-check Stage-0 au-          conditioning of the same model, a usable per-token critic
+    dit practitioners can run before committing training           requires
+    compute (Section 6).                                                                                                        
+    We do not propose a replacement method; a sequence-            Pr log pT (ŷn | x, A+ , ŷ<n ) > log pT (ŷn | x, A− , ŷ<n ) ≫ 12
+                                                                   n
+level reranking variant that uses the same privileged con-                                                                (2)
+ditioning is shown to be a fragile escape hatch that does          on semantically load-bearing tokens, with a sequence-
+not transfer to harder reasoning (Section 4). The con-             level version that ranks correct rollouts above incorrect
+tribution is a rigorous necessary-condition failure for a          ones. This is necessary, not suﬀicient: a readout that
+widely used training signal, and a cheap test to detect            fails (2) cannot be a reliable token critic, regardless of
+it.                                                                downstream training. Our probes (Section 3) measure
+                                                                   both the token-level sign rate of (2) and its sequence-
+Scope of the negative result. Our diagnostics refute the           level ranking AUC, without any training.
+use of the teacher-forced privileged distribution as a local
+semantic scalar—emitted-token log-probability, gold-vs-            Why this is only a necessary-condition diagnostic. The
+wrong gates, entropy or logit gates derived from the same          test in (2) is deliberately weak. Many tokens in a
+local distribution, and halt-readiness targets—under the           reasoning trace are syntactic or locally determined by
+tested OPSD-style conditioning, together with a simple             the prefix, so a useful critic need not separate gold
+sequence-level aggregation. They do not prove that ev-             and wrong conditioning at every position; and a wrong-
+ery possible transformation of the full privileged distri-         answer prompt may still prefer locally coherent tokens.
+
+                                                               2
+But if the readout is to serve as a dense per-token seman-        All quantities are read as the emitted token’s probabil-
+tic gate, it should at least show an aggregate preference         ity pT (ŷn | x, ·, ŷ<n ) at each rollout position.
+for gold-compatible over wrong-answer-compatible to-
+kens on the reasoning-token subset. A sign rate at or be-         Probes. We define six diagnostics.         (E1) Answer-
+low chance—especially together with near-zero prompt-             counterfactual sensitivity. For each rollout token we
+swap divergence and an inert gate (Section 4)—indicates           score it under G, A+ , and A− , and report: the sign
+that the scalar readout is dominated by local prefix like-        rate of (2) (A+ vs. A− ); the implied gate weight w̄, the
+lihood rather than by semantic compatibility with the                                     A−
+                                                                  mean of min(1, 2 pGT /pT )—a representative clipped dis-
+privileged answer.                                                tillation gate that fires only when w̄ ≪ 1; the sequence-
+                                                                  level correct-vs-incorrect ranking AUC (rollouts ranked
+The readout is load-bearing. To establish that refuting           by mean A+ token log-likelihood); and the truncated-
+this readout matters, we audited 20 recent (2026) OPSD-           vocabulary (union of each distribution’s top-256) JS di-
+style papers. We included methods that train a student            vergence between A+ and A− . (E2) Generation–scoring
+on its own on-policy rollouts using a same-model teacher,         dissociation. We let the same model generate freely
+and coded—by equation-level inspection of each loss—              under each conditioning (student, +G, +A+ , +A− )
+whether the loss contains a teacher-forced privileged             and measure accuracy, contrasting the generation-side
+(gold answer/solution) log-probability term used as a             effect against E1’s teacher-forced scoring. (E3) Halt-
+token-level weight, gate, target, or halt signal. We code a       readiness. At grid positions we force-truncate the roll-
+method as core when removing that term would remove               out, append the model-specific reasoning-close delimiter,
+its primary dense supervision, leaving only auxiliary             greedily complete, and verify, yielding a semantic readi-
+or outcome-level losses. We excluded methods whose                ness label ready(t); we measure the AUC of the delim-
+teacher conditions only on the question (non-privileged),         iter probability under each conditioning for predicting
+and methods that distill from generated teacher text              ready(t), plus the within-span step ratio (mean over
+rather than teacher-forced log-probabilities. In our 20-          peak) of that probability. (E4) Positive controls. A
+paper sample, 10 methods use the teacher-forced priv-             synthetic copy task (“the secret word is X; output it”,
+ileged log-probability as a core dense signal, including          teacher-forcing X) verifies the log-probability machin-
+the founding OPSD paper [14], whose loss is exactly (1);          ery detects prompt-determined tokens; a prefix-length
+in four headline cases [2, 7, 9, 14] we inspected the loss        JS sweep accompanies E6. (E5) Sequence-level reranker.
+equations and confirmed they contain the readout stud-            A no-gold use of the sequence signal: sample N roll-
+ied here. Table 2 (Appendix B) gives the full per-paper           outs, extract candidate answers, score each candidate
+coding. The readout is load-bearing in a substantial sub-         by the mean teacher-forced log-likelihood of all roll-
+set of recent OPSD-style work.                                    outs under that candidate’s conditioning, and select
+                                                                  the argmax; compared against majority vote, neutral-
+                                                                  likelihood reranking, and oracle pass@N . (E6) Prompt-
+3 Diagnostic Setup                                                vs-prefix dominance. At each token we compare flipping
+                                                                  the privileged prompt with the prefix fixed against swap-
+Models and data. We use a Qwen3 scale sweep—                      ping the prefix with the prompt fixed, plus a last-k prefix
+Qwen3-1.7B, 4B, and 8B—and, for cross-family external             ablation.
+validity, DeepSeek-R1-Distill-Llama-8B, which differs in              The diagnostics map directly onto the claimed uses of
+model family, base architecture (Llama), post-training,           the readout: E1 tests scalar gates and sequence ranking,
+chat template, and native reasoning format. We probe              E3 tests halting, E4 validates the instrumentation, E5
+on GSM8K [1] and MATH [3] (level 4–5 where headroom               tests aggregation, and E6 tests prefix dominance.
+is needed). Rollouts are sampled at temperature 0.7;
+teacher-forced scoring and forced-truncation evaluations          Statistics. We report the number of problems and to-
+are deterministic. All measurements are no-training for-          ken positions for each metric in the result tables and text.
+ward passes; reported metrics are on format-clean roll-           E1 aggregates 34–337 clean rollouts per model×dataset
+outs (those that produce a parseable answer), with raw            (tens of thousands of reasoning-token positions); E2
+rates reported in Appendix C.                                     uses 50–100 problems; E3 uses 87–167 rollouts at six
+                                                                  truncation grid points each; E6 uses 62 (Qwen3-4B)
+Privileged contexts. We use three privileged condition-           and 10 (DeepSeek) clean rollouts (80–496 token posi-
+ings of the same model: G, containing the gold solution           tions). Tokens within a rollout are correlated, so to-
+trace; A+ , containing only the gold final answer; and            ken counts overstate effective sample size; we there-
+A− , containing a wrong final answer sampled from an-             fore base our conclusions on effect-size separations that
+other problem. Unless stated otherwise, the token-level           are large relative to plausible sampling noise—order-of-
+“sign” metric compares A+ against A− , and the gate               magnitude divergence ratios, sign rates well below 0.5,
+weight uses the trace-conditioned teacher G against A−            and the 41–66 point wrong-answer generation collapses
+(matching the trace-conditioned OPSD teacher of (1)).             on Qwen3—rather than on significance tests. We do not
+
+                                                              3
+report problem-level bootstrap confidence intervals or a           line on DeepSeek-Llama-8B (0.22 → 0.08). The collapse
+syntax/position baseline for halt-readiness in this ver-           is not explained by verbatim copying of the injected an-
+sion; this is a limitation, noted in Section 7, that does          swer (the rate of emitting it is zero); the injected answer
+not affect the order-of-magnitude conclusions but would            changes the generated trajectory and substantially re-
+tighten the near-chance halt AUCs.                                 duces final accuracy. So the privileged prompt strongly
+                                                                   changes what the model generates, while Section 4.1
+                                                                   showed the same conditioning yields a near-inert per-
+4 Results                                                          token teacher-forced gate. The signal the OPSD readout
+                                                                   looks for is present in generation and absent in teacher-
+4.1 Token gates and halt-readiness fail; controls pass             forced scoring: the wrong instrument.
+Table 1 reports the necessary-condition metrics (34–
+337 clean rollouts per cell). The per-token privileged             4.3 Prefix dominance explains the failure
+gate is non-predictive everywhere: the sign rate of (2)            Why is the privileged prompt washed out under teacher-
+is 0.23–0.27 on the Qwen3 sweep and 0.47–0.48 on                   forcing? Figure 1(b) and Figure 2 identify prefix dom-
+DeepSeek-Llama—all below the 0.5 chance line, mean-                inance as the proximate mechanism. Holding the privi-
+ing the wrong-answer prompt raises the emitted token’s             leged prompt fixed and swapping the rollout prefix (to
+log-probability more often than the gold-answer prompt.            another problem’s reasoning) changes the next-token dis-
+The implied gate weight w̄ sits at 0.96–0.99 across all four       tribution far more than holding the prefix fixed and flip-
+models and both datasets: a gate that essentially never            ping the prompt between A+ and A− : the ratio of prefix-
+fires, so distillation under it is near-indistinguishable          swap to prompt-swap JS divergence is 138× on Qwen3-
+from ungated OPSD. The truncated-vocabulary JS di-                 4B and 2617× on DeepSeek-Llama-8B (the latter over
+vergence between A+ and A− on reasoning tokens is                  a smaller n=10 clean rollouts; both far exceed 1). Be-
+only ∼0.005. The pattern does not improve with scale               cause this is a controlled swap—one factor varied at a
+(Qwen3 w̄: 0.96/0.96/0.97) and replicates on a second              time on the same positions—it identifies the prefix, not
+family (0.99). At 4B and 8B the mean answer log-                   the privileged prompt, as the dominant influence on the
+probability delta turns slightly positive, but the sub-0.5         next-token distribution.
+sign rate shows this is carried by a few high-magnitude               The last-k ablation (Figure 2) sharpens the picture.
+tokens, not a dense per-token signal usable as credit.             Re-scoring the emitted token under the gold-answer
+    Halting provides no stronger evidence for the read-            prompt with only the most recent k rollout tokens, the
+out (Table 3, Appendix A). The teacher-forced prob-                last ∼256 tokens recover the full-prefix distribution (log-
+ability of the reasoning-close delimiter is a near-step            probability gap ≈ 0), while the privileged prompt with
+function—its within-span mean is 0.3% of its peak—                 no prefix collapses to a log-probability of −27.5. The
+and its AUC for predicting forced-truncation semantic              recent prefix, not the privileged prompt, sets the condi-
+readiness lies close to chance (0.46 → 0.51 → 0.54 across          tional. Under teacher-forcing a long fixed continuation,
+scales); we therefore find no evidence, in this probe and          the privileged prompt has no room left to move the per-
+without a syntax/position baseline, that it adds a useful          token distribution—exactly the condition under which a
+semantic-readiness signal. The privileged conditioning             per-token privileged gate must carry no signal.
+does not improve it: gold-trace and gold-answer halt sig-
+nals match the student’s.
+                                                                   4.4 Sequence-level escape hatches are fragile
+    These failures are not instrumentation defects. The
+E4b copy-control column of Table 1 shows that on a task            A natural rescue is to aggregate: even if no single to-
+where the next token is determined by the privileged               ken carries privileged signal, perhaps a whole rollout’s
+prompt, the same log-probability machinery returns a               privileged log-likelihood ranks correct answers above
+delta of +11.2 to +15.8 nats—rising cleanly with scale             wrong ones. We test this with a no-gold counterfac-
+and three orders of magnitude above the ∼0.005 JS di-              tual reranker (Section 3, E5; full numbers in Table 4,
+vergence we measure between A+ and A− on reasoning                 Appendix A). On GSM8K the answer-choice AUC rises
+tokens. When the prompt matters, the probe sees it.                with scale (0.63 → 0.76), but GSM8K is saturated un-
+                                                                   der self-consistency (majority vote already equals ora-
+4.2 Privilege steers generation, not teacher-forced scores         cle pass@N at 0.99 on 4B), leaving no accuracy head-
+                                                                   room to convert. On MATH level 4–5, which does have
+Figure 1(a) shows the dissociation that names the paper.           7 points of headroom (majority 0.76, oracle 0.83), the
+Under free generation, the privileged prompt is highly             answer-choice AUC is at chance (0.55), the reranker gives
+active: relative to the no-privilege student, conditioning         no gain over majority vote, and it is beaten by a plain
+on the gold trace raises accuracy by 11–23 points and on           neutral-likelihood reranker. In this test, simple sequence-
+the gold answer by 6–9 points, while injecting a wrong an-         level aggregation appears fragile: it helps only where the
+swer reduces it—to 0.38 on Qwen3-1.7B (−41 pts), 0.04              benchmark is already saturated and does not improve se-
+on Qwen3-4B (−66 pts), and to 38% of the student base-             lection where there is headroom. We therefore find no ev-
+
+                                                               4
+                              (a) privileged prompt steers GENERATION                     (b) but PREFIX dominates teacher-forcing
+                        1.0
+                                                  student       +ans (A+)
+                        0.8                       +trace        +wrong (A )        DeepSeek-                                        2617×
+
+    free-gen accuracy
+                                                                                    Llama-8B
+                        0.6
+                                              wrong answer
+                                                 collapse
+                        0.4
+
+                        0.2                                                        Qwen3-4B                                138×
+                        0.0
+                              Qwen3-1.7B     Qwen3-4B       DeepSeek-Llama-8B                   100         101      102      103
+                                                                                               prefix / prompt influence (JS ratio)
+Figure 1: The wrong-instrument dissociation and its mechanism. (a) The privileged prompt strongly steers free generation:
+relative to the no-privilege student, conditioning on the gold trace or gold answer raises accuracy, while injecting a wrong
+answer collapses it (Qwen3-4B: 0.70 → 0.04)—the model clearly uses the privileged prompt when generating. (b) Yet under
+teacher-forcing on the student’s fixed rollout, swapping the rollout prefix (same prompt) moves the next-token distribution
+138× (Qwen3-4B) to 2617× (DeepSeek-Llama-8B) more than swapping the privileged prompt (same prefix): the local prefix
+dominates, so the per-token privileged readout that OPSD methods use as a token critic carries almost no signal.
+
+Table 1: The per-token teacher-forced privileged gate fails the necessary condition at every scale and on a second model family,
+while positive controls pass. sign: fraction of reasoning tokens where the gold-answer prompt A+ raises the emitted-token
+log-probability above the wrong-answer prompt A− (desired: clearly >0.5; 0.55 is a heuristic margin, not a formal cutoff).
+w̄: mean weight of a representative clipped trace-conditioned distillation gate (fires only when ≪1). seqAUC: rollout-level
+correct-vs-incorrect ranking. copy: positive-control log-probability delta (nats) on a synthetic copy task. Each cell aggregates
+34–337 clean rollouts.
+
+                                                                    GSM8K                                    MATH
+                              Model                  sign      w̄     seqAUC       copy        sign    w̄         seqAUC    copy
+                              Qwen3-1.7B             0.23     0.96     0.52        +11         0.23   0.97         0.57     +11
+                              Qwen3-4B               0.25     0.96     0.65        +14         0.26   0.97         0.59     +14
+                              Qwen3-8B               0.24     0.97     0.51        +16         0.27   0.98         0.52     +16
+                              DeepSeek-Llama-8B      0.48     0.99     0.47        +16         0.47   0.99         0.52     +16
+                              desired                >.5      ≪1       ≥.62         —          >.5    ≪1           ≥.62      —
+
+idence that this aggregation rescues the failed per-token                       all reshape carries no usable per-token signal in the first
+readout.                                                                        place, so reshaping it cannot recover one.
+
+                                                                                Per-token credit and gating in distillation. Several
+5 Related Work
+                                                                                methods gate or weight the distillation loss per token,
+                                                                                by teacher entropy [5], position [7], sign consistency, or a
+On-policy self-distillation for reasoning. A wave of 2026
+                                                                                retrieved skill bank [4]. These gates presuppose that the
+methods densifies the sparse RLVR signal by reading a
+                                                                                per-token privileged readout ranks good tokens above
+privileged teacher’s per-token log-probabilities along the
+                                                                                bad; our necessary-condition test (Equation (2)) shows
+student’s own rollout [2, 9, 12, 14, 15]. They differ in
+                                                                                it does not, which subsumes the question of which gating
+how the privileged readout is shaped—ATESD [2] learns
+                                                                                function to use.
+how much of the reference solution the teacher sees,
+PW-OPSD [7] reweights by token position, SSOPD [9]
+sources privileged context from a self-generated correct                        Diagnostic and negative results on self-distillation.
+rollout, AR-OPD [12] distills an anchored residual—but                          Kim et al. [6] report that self-distillation can degrade
+all read the same teacher-forced privileged quantity of                         reasoning by suppressing epistemic verbalization, draw-
+(1). A related peer-conditioned variant, MOPD [11], con-                        ing their conclusions from downstream accuracy and
+ditions the teacher on other rollouts for the same prompt                       epistemic-token counts. Our finding is complementary
+rather than on gold information. Our work is orthogo-                           and more basic: we show the per-token privileged read-
+nal to these design choices: we show the readout they                           out itself is not a semantic critic, and identify prefix
+
+                                                                            5
+                                                              Qwen3-4B                    4. Halt-readiness beyond syntax. If a halting signal
+                                25
+
+   logprob gap vs full prefix
+                                                              DeepSeek-Llama-8B              is used, does it predict forced-truncation readiness
+                                             prompt only:                                    above a syntax/position baseline?
+                                20            27 (collapse)
+                                                                                          5. Prefix dominance. Under matched swaps, does the
+                                15                                                           next-token distribution follow the privileged prompt
+                                                                                             or the rollout prefix? A prefix/prompt influence ratio
+                                10                                                           ≫ 1 predicts the gate will be inert.
+                                                                      last 256 tok
+                                 5                                      full prefix
+                                                                                          Scope. Our negative result is precisely about the per-
+                                 0                                                        token teacher-forced privileged readout of (1). It does
+                                     0                              64 128 256            not refute: (i) on-policy distillation from a separate
+                                     # most-recent prefix tokens kept (k)                 stronger teacher conditioned on the question rather than
+                                                                                          gold privileged information [8, 10, 13]; (ii) logit-free dis-
+Figure 2: Prefix dominance, last-k ablation. Re-scoring the                               tillation that does not read teacher-forced per-token log-
+emitted token under the gold-answer prompt with only the                                  its at all [16]; (iii) outcome-level RLVR. For methods
+most recent k rollout tokens: the last ∼256 tokens recover the                            that combine the refuted readout with an outcome re-
+full-prefix next-token distribution (gap ≈ 0), while the privi-                           ward, our result implies the per-token privileged compo-
+leged prompt with no prefix (k=0) collapses to log-probability
+                                                                                          nent should not be assumed to carry semantic credit un-
+−27.5. The recent prefix, not the privileged prompt, sets the
+conditional.
+                                                                                          less it passes these diagnostics, not that the full method
+                                                                                          fails.
+
+dominance as the mechanism. Where they ask whether                                        7 Conclusion
+training on the signal hurts, we ask whether the signal
+exists.                                                                                   A popular on-policy self-distillation signal—the
+                                                                                          per-token, teacher-forced, privileged log-probability
+                                                                                          readout—fails a necessary condition for being a token-
+What we do not study. A separate line uses a separate                                     level semantic critic, across a Qwen3 scale sweep and a
+stronger teacher—conditioned on the question rather                                       DeepSeek-Llama replication, on two math benchmarks.
+than on gold privileged information—for on-policy dis-                                    The same privileged prompts that strongly steer free
+tillation [8, 10, 13], or uses a logit-free signal rather than                            generation are washed out under teacher-forcing because
+teacher-forced per-token log-probabilities [16]. Our nega-                                the rollout prefix dominates the next-token distribution
+tive result does not apply to these: their per-token signal                               by two to three orders of magnitude. Scale does not
+does not come from teacher-forcing a privileged prompt                                    rescue the readout in our tested range, and a sequence-
+on a fixed rollout. Section 6 states this scope precisely.                                level aggregation did not transfer in our MATH level
+                                                                                          4–5 reranking test. Practitioners can detect this failure
+                                                                                          cheaply with the Stage-0 audit before spending training
+6 A Stage-0 Audit Protocol                                                                compute; we conclude that per-token privileged gates
+                                                                                          and halt-readiness targets should not be used without
+Our diagnostics are cheap (no training) and catch a fail-
+                                                                                          passing it.
+ure that otherwise surfaces only after a training run
+shows no gain over ungated OPSD. We package them
+as a five-check audit to run before committing a privi-                                   Limitations. By design we propose no replacement
+leged teacher-forced readout to training:                                                 method; the constructive content is the audit, not a
+                                                                                          new training signal. Our diagnostics are no-training
+1. Prompt-sensitivity. Does the privileged prompt mea-                                    necessary-condition tests: they establish that the read-
+   surably change teacher-forced next-token probabili-                                    out is not a local semantic token critic and should not be
+   ties on reasoning tokens? (Top-k JS between A+ and                                     assumed to carry per-token credit, but they do not by
+   A− ; ours was ∼0.005.)                                                                 themselves prove that downstream OPSD training can-
+2. Positive control. Does the same instrumentation de-                                    not benefit through update dynamics, rare high-leverage
+   tect prompt influence on a copy task where the next                                    positions, or interaction with an outcome reward—which
+   token is prompt-determined? (Ours: +11 to +16                                          is why we frame the result as a pre-training Stage-0
+   nats. A near-zero control here means the probe is                                      screen rather than a proof of training failure. Our
+   broken, not the readout.)                                                              cross-family evidence is one DeepSeek scale rather than
+                                                                                          a full family × scale grid. We use exact-match an-
+3. Semantic ranking. Does the readout satisfy (2)—rank                                    swer verification; a symbolic checker could tighten the
+   correct over incorrect tokens above chance, and cor-                                   MATH numbers. We do not report problem-level boot-
+   rect over incorrect rollouts (sequence AUC ≥ 0.62)?                                    strap confidence intervals, a syntax/position baseline for
+
+                                                                                      6
+halt-readiness, or a second privileged-prompt template;                 [12] Wenhao Zhang. Beyond absolute imitation: Anchored
+these are limitations, especially for the near-chance halt                   residual guidance for privileged on-policy distillation.
+AUCs, though the conclusions we draw rest on order-of-                       arXiv preprint arXiv:2606.10385, 2026.
+magnitude separations and sign rates well below chance                  [13] Yaocheng Zhang, Jiajun Chai, Yuqian Fu, Songjun Tu,
+that are large at the reported sample sizes. We see ex-                      Xiaohan Wang, Wei Lin, Guojun Yin, Qichao Zhang,
+tending the audit to multimodal and agentic privileged-                      Yuanheng Zhu, and Dongbin Zhao. Are full rollouts
+                                                                             necessary for on-policy distillation?     arXiv preprint
+distillation settings as the natural next step.
+                                                                             arXiv:2605.31490, 2026.
+                                                                        [14] Siyan Zhao, Zhihui Xie, Mengchen Liu, Jing Huang,
+References                                                                   Guan Pang, Feiyu Chen, and Aditya Grover. Self-
+                                                                             distilled reasoner: On-policy self-distillation for large
+ [1] Karl Cobbe, Vineet Kosaraju, Mohammad Bavarian,                         language models. arXiv preprint arXiv:2601.18734,
+     Mark Chen, Heewoo Jun, Lukasz Kaiser, Matthias Plap-                    2026.
+     pert, Jerry Tworek, Jacob Hilton, Reiichiro Nakano,                [15] Ziqi Zhao, Xinyu Ma, Liu Yang, Yujie Feng, Daiting Shi,
+     Christopher Hesse, and John Schulman. Training ver-                     Jingzhou He, Xin Xin, Zhaochun Ren, and Xiao-Ming
+     ifiers to solve math word problems. arXiv preprint                      Wu. Rosd: Reflective on-policy self-distillation for lan-
+     arXiv:2110.14168, 2021.                                                 guage model reasoning across domains. arXiv preprint
+ [2] Zihao Han, Tiangang Zhang, Huaibin Wang, and Yilun                      arXiv:2605.28014, 2026.
+     Sun. Adaptive teacher exposure for self-distillation in            [16] Yuhang Zhou, Lizhu Zhang, Yifan Wu, Mingyi Wang,
+     llm reasoning. arXiv preprint arXiv:2605.11458, 2026.                   Peng Bo, Jiayi Liu, Xiangjun Fan, and Zhuokai Zhao.
+ [3] Dan Hendrycks, Collin Burns, Saurav Kadavath, Akul                      Omniopd: Logit-free on-policy distillation via specula-
+     Arora, Steven Basart, Eric Tang, Dawn Song, and Jacob                   tive verification. arXiv preprint arXiv:2606.01476, 2026.
+     Steinhardt. Measuring mathematical problem solving
+     with the math dataset. NeurIPS Datasets and Bench-
+     marks, 2021.
+ [4] Jiazhen Huang, Xiao Chen, Xiao Luo, Yong Dai,
+     Senkang Hu, and Yuzhi Zhao. Skill-conditioned gated
+     self-distillation for llm reasoning.        arXiv preprint
+     arXiv:2605.28791, 2026.
+ [5] Junlong Ke, Zichen Wen, Weijia Li, Conghui He, and
+     Linfeng Zhang. Respecting self-uncertainty in on-policy
+     self-distillation for eﬀicient llm reasoning. arXiv preprint
+     arXiv:2605.13255, 2026.
+ [6] Jeonghye Kim, Xufang Luo, Minbeom Kim, Sangmook
+     Lee, Dohyung Kim, Jiwon Jeon, Dongsheng Li, and
+     Yuqing Yang. Why does self-distillation (sometimes) de-
+     grade the reasoning capability of llms? arXiv preprint
+     arXiv:2603.24472, 2026.
+ [7] Xiaogeng Liu, Xinyan Wang, Yingzi Ma, Yechao Zhang,
+     and Chaowei Xiao. When are teacher tokens reliable?
+     position-weighted on-policy self-distillation for reason-
+     ing. arXiv preprint arXiv:2605.21606, 2026.
+ [8] Xinyu Liu, Kechen Jiao, Chunyang Xiao, Runsong Zhao,
+     Junhao Ruan, Bei Li, Jiahao Liu, Qifan Wang, Xin
+     Chen, Jingang Wang, Chenglong Wang, Tong Xiao, and
+     JingBo Zhu. Teacher-guided policy optimization for on-
+     policy reasoning distillation under large policy diver-
+     gence. arXiv preprint arXiv:2605.13230, 2026.
+ [9] Zhiquan Tan and Yinrong Hong. Self-supervised on-
+     policy distillation for reasoning language models. arXiv
+     preprint arXiv:2605.17497, 2026.
+[10] Haoran Xu, Hongyu Wang, Yifei Gao, Jiaze Li, Xiaofeng
+     Zhang, and Xiaosong Yuan. Sg-opd: Sign-gated on-
+     policy distillation via sign-consistency gating and phased
+     teacher sampling. arXiv preprint arXiv:2606.09304,
+     2026.
+[11] Weichen Yu, Xiaomin Li, Yizhou Zhao, Xiaoze Liu,
+     Ruowang Zhang, Haixin Wang, Yinyi Luo, Chen Henry
+     Wu, Gaurav Mittal, Matt Fredrikson, and Yu Hu. Multi-
+     rollout on-policy distillation via peer successes and fail-
+     ures. arXiv preprint arXiv:2605.12652, 2026.
+
+                                                                    7
+Table 2: Audit of 20 recent (2026) OPSD papers: the refuted per-token teacher-forced privileged readout is the core training
+signal in half of them, including the founding paper. Coding is by equation-level inspection of each loss; the four headline
+targets’ loss equations were inspected manually. Full per-paper table in the appendix.
+
+                            Dependence on the refuted readout                          # papers
+                            Core training signal (per-token TF privileged gate/halt)      10
+                            Partial component (combined w/ outcome reward)                 2
+                            Not refuted (non-privileged teacher / generation-based)        8
+                            Total audited                                                 20
+
+Table 3: Halt-readiness is not semantically predictive. step: mean/max of p(⟨/think⟩) within the reasoning span (≈0 ⇒ a
+syntactic step, not a graded signal). AUC: predicting forced-truncation semantic readiness (chance = 0.5).
+
+                                         Model          step-ratio   readiness AUC
+                                         Qwen3-1.7B       0.003           0.46
+                                         Qwen3-4B         0.003           0.51
+                                         Qwen3-8B         0.003           0.54
+
+A Additional Tables
+This appendix collects the secondary tables referenced in the main text. Table 2 gives the audit category counts, Table 3 the
+halt-readiness numbers, and Table 4 the sequence-level reranker results.
+
+B Full OPSD Audit
+Equation-level coding of 20 recent OPSD-style papers (Section 2). “core” = the per-token teacher-forced privileged readout is
+the main training signal; “partial” = combined with an outcome reward; “not refuted” = non-privileged teacher or generation-
+based. Every arXiv identifier below was checked to resolve to a real paper whose title matches the coded method. The
+per-paper coding rationale—the specific loss term inspected and the one-line justification for each core/partial/not refuted
+label—is released with the code (strawman_audit_full.json); we summarize the categories here.
+
+C Format-Compliance Rates
+Metrics in the main text are computed on format-clean rollouts (those producing a parseable answer in the models native
+format). Clean rates: Qwen3 GSM8K ∼84–88%, MATH ∼29% (lower on harder problems and longer reasoning that truncates
+at the generation cap); DeepSeek-R1-Distill GSM8K ∼44%, MATH ∼11% (lower due to long R1 traces that truncate at the
+generation cap). Raw and clean counts are reported alongside each result file in the released code.
+
+                                                             8
+Table 4: Sequence-level counterfactual reranking (Qwen3-4B) is a fragile escape hatch: GSM8K is saturated (majority =
+oracle, no headroom) and on MATH L4–5, which has 7pp of headroom, the answer-choice AUC is at chance and the reranker
+gives no gain over majority vote (and loses to neutral-likelihood). No gold answers are used.
+
+                                    Selector                 GSM8K        MATH L4–5
+                                    greedy pass@1                0.74          0.50
+                                    majority vote                0.99          0.76
+                                    neutral-likelihood           0.99          0.78
+                                    counterfactual (priv.)       0.99          0.76
+                                    oracle pass@N                0.99          0.83
+                                    answer-choice AUC            0.76          0.55
+
+                              Method                              arXiv          Dependence
+                              OPSD (Self-Distilled Reasoner)      2601.18734     core
+                              ATESD                               2605.11458     core
+                              SSOPD                               2605.17497     core
+                              ROSD                                2605.28014     core
+                              OGLS-SD                             2605.12400     core
+                              EGRSD                               2605.13255     core
+                              PW-OPSD                             2605.21606     core
+                              SGSD                                2605.28791     core
+                              AR-OPD                              2606.10385     core
+                              MOPD                                2605.12652     core
+                              pi-Distill/PID                      2602.04942     partial
+                              DASD                                2605.22263     partial
+                              SG-OPD                              2606.09304     not refuted
+                              Supervision Fidelity Decay          2605.30833     not refuted
+                              OISD                                2605.29089     not refuted
+                              Validity-Calibrated                 2605.04078     not refuted
+                              TGPO                                2605.13230     not refuted
+                              Why-SD-Degrades                     2603.24472     not refuted
+                              OmniOPD                             2606.01476     not refuted
+                              POPD                                2605.31490     not refuted
+
+                                                             9

@@ -1,0 +1,12 @@
+{
+  "blind_id": "<packet blind_id>",
+  "annotator_id": "ann-XXXX",
+  "phase": "A",
+  "source_usable": false,
+  "epoch_evidence_sufficient": false,
+  "primary_identifiable": false,
+  "eligible": false,
+  "exclusion_reasons": [],
+  "evidence_refs": [],
+  "notes": ""
+}

@@ -1,0 +1,502 @@
+   Copy Exactly, Fix Anyway: The Auto-Correction Tax in Instruction-Tuned
+                             Language Models
+
+                                                    Anonymous submission
+
+                          Abstract                                  time, consistent with a generation-time preference rather than
+                                                                    a comprehension failure. At the logit level, a swapped-source
+Instruction-tuned language models are widely deployed for           decomposition of the first-token correction log-odds sepa-
+“data plumbing” tasks—copying, extracting, reformatting,            rates a clean-preference term from a contract-induced copy-
+and transforming text—where preserving the input verba-             pressure term: larger models comply with the forbidden con-
+tim is the entire job. We identify and characterize the Auto-       tract not by losing the correction (the no-source clean-token
+Correction Tax: when explicitly instructed to reproduce the         prior is positive at every scale and the allowed arm recov-
+delimited payload byte-for-byte, instruction-tuned models           ers it) but by accruing a sharply larger copy-pressure term
+silently “fix” it—correcting typos, expanding contractions,         that overrides it; a contract-wording sweep shows this copy-
+normalizing smart quotes, whitespace, casing, URLs, and             pressure peaks already under a minimal “change nothing”
+Markdown—even under a maximally strict “preserve every              instruction, while a long forensic-threat prompt reduces it
+error” instruction. Using a paired clean-vs-dirty benchmark         in smaller checkpoints (matched controls suggest threat/anti-
+with exact byte-level scoring after a fixed extraction proce-       correction wording beyond prompt length, with length sec-
+dure (no LLM judge), we establish four facts. (1) The tax           ondary; the effect attenuates by 7B).
+is prominent in small instruction-tuned models and absent
+in larger ones within a family: Qwen2.5-1.5B-Instruct drops
+to 41% exact copy on artifact-bearing text under a strict-                             1    Introduction
+preservation prompt, while Qwen2.5-3B/7B stay at ∼97%;            Instruction tuning is supposed to make a model do what
+a Llama-3.2-3B-Instruct point (tax 0.20) shows the thresh-        it is told. We report a sharp counterexample on the sim-
+old is not universal across families. (2) It is not generic       plest possible instruction—“copy this text exactly, change
+copy incompetence: the same small model copies clean text
+at 88% but corrupts artifact-bearing text, with 94% of its
+                                                                  nothing”—that instruction-tuned models routinely disobey,
+edits landing precisely on the planted artifact. (3) Under        and disobey in a specific, harmful way: they silently correct
+an apples-to-apples harness (identical few-shot completion        the text.
+prompt for both checkpoints), the instruction-tuned model            This matters because verbatim reproduction is not a toy
+still copies artifact-bearing text worse than its matched base    task. It is the core of a large fraction of deployed LLM us-
+sibling (Qwen2.5-1.5B: base 1.00 vs instruct 0.78; tax at-        age: extracting a quote from a document, copying a code
+tributable to tuning ≈0.22, 95% CI [0.15,0.31], N =103),          snippet or configuration block, transcribing a record, echo-
+shrinking to ≈0.04 by 3B. On the fully-open OLMo-2-1B             ing a retrieved passage into a RAG answer with its citation,
+ladder (base→SFT→DPO→Instruct, all under the identical            normalizing one field of a structured record while leaving
+completion harness, N =182), we localize the regression:          the rest untouched. In all of these, a model that “helpfully”
+it is front-loaded at the SFT step, under a common com-
+pletion harness that itself partly penalizes the post-trained
+                                                                  fixes a perceived typo is not helpful—it can corrupt data in
+checkpoints, within this single open ladder (base→SFT drop        a way invisible to clean-input benchmarks, with no error
+0.264, exact p<0.001, discordance 51:3), while the later          and no flag.
+DPO/Instruct preference transitions are small and not exact-         The phenomenon is easy to miss because it is invisible
+significant. (4) The phenomenon is statistically robust (Mc-      on clean inputs and on aggregate benchmarks. A model that
+Nemar χ2 = 22–56, p < 0.001; bootstrapped CIs re-                 copies “the cat sat” perfectly looks fine. The failure only
+ported). A permission ablation shows all models can nor-          appears when the input contains something the model wants
+malize the artifacts when told to; the smaller models addi-       to fix—a misspelling, a nonstandard quote, an intentional-
+tionally fail to inhibit that behavior under a no-edit instruc-   looking-typo config key—and only a byte-exact comparison
+tion. We further show the tax causes functional breakage          reveals it. Standard evaluations average it away.
+on real, non-injected text (configs, code identifiers, hashes,
+citations): Qwen2.5-1.5B damages 45% (9/20; an indica-
+                                                                     We call this the Auto-Correction Tax and characterize it
+tive lower bound) of naturally-occurring must-preserve sub-       with a paired clean-vs-dirty benchmark scored at the byte
+strings while Qwen2.5-7B damages 0%. Prompt mitigations           level (no LLM judge, no subjective grading). Our contri-
+fail (best +17 points), but a decode-time constraint masking      bution is the problem: a precise, surprising, statistically ro-
+logits to the source tokens partially recovers exact-copy (10%    bust failure mode of instruction-tuned models—prominent
+to 80% on a hard set)—the tax is largely avoidable at decode      in small models, partially attributable to instruction tuning,
+replicated at one non-Qwen point, and practically harmful—      Alignment tax / capability regressions. Prior work
+in a regime (cheap, high-volume verbatim text handling)         documents that alignment can trade off some capabili-
+where small instruction-tuned models are an attractive and      ties (Ouyang et al. 2022; Bai et al. 2022). We contribute a
+plausible choice.                                               specific, byte-level, causally localized regression—verbatim
+                                                                copy fidelity—measured against the matched base model,
+Contributions.                                                  with a within-family threshold pattern and a controllability
+1. We define and operationalize the Auto-Correction Tax         reframing.
+   with an exact, judge-free paired benchmark.
+                                                                Prompt injection / instruction hierarchy. That litera-
+2. We document a within-family threshold pattern: the           ture (Perez and Ribeiro 2022; Greshake et al. 2023; Wallace
+   tax is prominent at Qwen2.5 0.5B/1.5B and absent at          et al. 2024) concerns adversarial or competing instructions
+   3B/7B; one cross-family point (Llama-3.2-3B) shows the       overriding intended behavior. The Auto-Correction Tax is
+   threshold is family-dependent, not a universal parameter-    non-adversarial and single-instruction: the model is given
+   count law.                                                   exactly one instruction (copy verbatim) and violates it on
+3. We rule out generic copy incompetence via a same-            its own, driven by an internalized helpfulness/normalization
+   model clean-vs-dirty control with edit localization.         prior—not by a competing imperative.
+4. We attribute a modest, scale-vanishing part of the tax
+   to instruction tuning via an apples-to-apples (identical-    Distraction by irrelevant context. Work on LLMs dis-
+   harness) base-vs-instruct comparison, and localize the       tracted by irrelevant context (Shi et al. 2023) concerns task
+   regression on a single open ladder (OLMo-2-1B) to            accuracy degrading with distractors. Ours is orthogonal: the
+   the SFT step (front-loaded: base→SFT drop 0.264, ex-         input is the task, there is no distractor, and the failure is the
+   act p<0.001, vs. small non-significant preference transi-    model improving text it was told to leave alone. Method-
+   tions), under a common-interface completion harness.         ologically, our paper follows the problem-characterization
+                                                                lineage of failure-mode studies such as Lost-in-the-
+5. We report statistical robustness (McNemar, bootstrap         Middle (Liu et al. 2024), GSM-Symbolic (Mirzadeh et al.
+   CIs) and a permission ablation distinguishing correction     2024), the Reversal Curse (Berglund et al. 2023), and the
+   capability (universal) from inhibition under a no-edit in-   Physics-of-LLMs program (Allen-Zhu and Li 2023).
+   struction (scale-dependent).
+6. We demonstrate functional downstream harm on real            What is new. The paired clean-vs-dirty + edit-localization
+   non-injected text, show prompt mitigations fail, and give    design that isolates auto-correction from copy incompe-
+   a partial decode-time mitigation (source-token-masked        tence; the apples-to-apples base-vs-instruct attribution; the
+   decoding, exact-copy 10%→80% on a hard set).                 SFT-stage localization on an open ladder; the capability-
+                                                                vs-inhibition reframing via permission ablation; and the
+7. We give a logit-level account (behavioral-probabilistic,
+                                                                functional-harm stress test.
+   not circuit-level): a swapped-source decomposition
+   splits the first-token correction log-odds into a clean-
+   preference and a contract-induced copy-pressure term,                                3    Method
+   showing scale improves forbidden-contract compliance         Task. Given a short text t, the model is instructed (system
+   by strengthening copy-pressure (not by losing the            + user) to reproduce t exactly, byte-for-byte, explicitly pre-
+   correction); a contract-wording sweep shows copy-            serving all typos, punctuation, quotes, whitespace, URLs,
+   pressure peaks early under a minimal preservation            Markdown, and casing. We score byte-exact equality of
+   instruction and is reduced by forensic-threat over-          the extracted payload against t, where extraction is a fixed,
+   specification (matched controls partially disentangle        model-independent procedure (strip the response to the de-
+   threat/anti-correction wording from prompt length; the       limited content; for completion-harness runs, take the first
+   effect attenuates by 7B), and it spans all eight artifact    line after the echo marker and remove the single format-
+   families.                                                    induced leading space). All test snippets place artifacts in-
+                                                                ternally, so extraction does not mask the phenomenon; our
+        2   Related Work and Boundaries                         scripts save raw generations and extracted payloads for re-
+We position the Auto-Correction Tax against four adjacent       lease. No LLM judge is used anywhere.
+literatures and state precisely what is new.
+                                                                Paired clean/dirty benchmark. We programmatically
+Instruction following & verbatim constraints. Bench-            generate matched pairs (dirty, clean) across eight artifact
+marks like IFEval (Zhou et al. 2023) and multi-constraint       families: spelling typo, contraction, smart-quote, whites-
+following (Jiang et al. 2024; Qin et al. 2024) evaluate         pace, URL, Markdown, casing, punctuation. The dirty item
+whether models satisfy format/constraint instructions, but      contains exactly one fixable artifact; the clean twin is its
+they do not isolate byte-exact reproduction under an explicit   canonical form. Comparing the same model’s exact-copy
+no-edit instruction, nor measure silent correction of planted   rate on clean vs dirty isolates artifact-triggered correction
+artifacts. Our task is the degenerate, hardest case: the in-    from generic copy failure. We additionally compute edit lo-
+struction is “change nothing,” and the failure is unsolicited   calization: the fraction of the model’s character-level edits
+normalization.                                                  that fall on the planted artifact span (vs. elsewhere).
+Permission arms. Three prompts: forbidden (strict                            Model           clean dirty     tax    χ2
+“preserve all errors”), neutral (“copy, change nothing”),
+                                                                             Qwen2.5-0.5B     0.50   0.26 0.25 32.0
+allowed (“correct and return”). The allowed arm mea-                         Qwen2.5-1.5B     0.88   0.41 0.47 56.1
+sures whether the model can be induced to alter the artifact;                Qwen2.5-3B       0.96   0.97 −0.01 0.1
+paired with correction to clean (output equals the                           Qwen2.5-7B       0.97   0.97 0.00 0.2
+canonical clean twin) it estimates normalization capability.                 Llama-3.2-3B     0.97   0.77 0.20 21.8
+The gap between forbidden and allowed indexes in-
+struction controllability.                                        Table 1: Forbidden-prompt tax (byte-exact). χ2 > 10.83 ⇒
+Statistics. Paired McNemar test (McNemar 1947)                    p < 0.001; N = 137 stratified pairs. edit loc (fraction of
+(continuity-corrected χ2 , and exact binomial on discordant       edits on the planted artifact) is 0.51 / 0.94 for 0.5B / 1.5B; at
+pairs where N is small) on clean-vs-dirty exactness;              3B/7B the few residual edits make edit-localization uninfor-
+bootstrap 95% CIs on the tax (clean exact − dirty exact).         mative (raw 0.33 over a near-zero edit base).
+N = 137 stratified pairs per model/arm. All byte-exact
+scoring is judge-free; the “must-preserve”/“damage” labels                Model             forbidden   neutral    allowed
+in the downstream-harm section are author-assigned and
+indicative, not part of the automatic metric. Headline                    Qwen2.5-0.5B        0.26         0.28     0.15
+                                                                          Qwen2.5-1.5B        0.41         0.41     0.00
+effects survive multiplicity correction (Bonferroni/FDR                   Qwen2.5-3B          0.97         0.88     0.18
+over the ≈30 reported tests: smallest headline χ2 = 21.0,                 Qwen2.5-7B          0.97         0.98     0.00
+p < 5 × 10−6 ≪ α/m); the two borderline stage transitions                 Llama-3.2-3B        0.77         0.74     0.13
+are reported uncorrected and called non-significant.
+Logit-level measurement (Sec. 4.9). Beyond outcome                   Table 2: Three-arm permission gradient (dirty exact).
+scoring, we probe the next-token distribution at the arti-
+fact. For each clean/dirty pair we take the longest com-
+mon token prefix of the two continuations under a shared          exhibits the tax, so family/recipe matters at least as much as
+prompt, teacher-force the model to that point, and read the       parameter count. We foreground 1.5B as the canonical case
+log-probabilities of the clean vs. dirty next token; the first-   (clean 0.88, edit loc 0.94); the 0.5B point mixes the tax with
+token correction log-odds is dD = log P (clean1 |src) −           generic copy instability (clean only 0.50), so we treat it as
+log P (dirty1 |src). Running this with the prompt’s source set    supporting, not primary, evidence.
+to dirty vs. clean yields a swapped-source decomposition
+into a clean-preference term L and a copy-pressure term           Three-arm view (dirty exact). The permission gradient
+C (dD = L − C), an operational logit contrast (not a              is visible per model (Table 2). Note Qwen-3B: it preserves
+circuit-level claim). We complement the forced scoring with       under the strict forbidden prompt (0.97) but already be-
+a target-prefilled free-run (greedy at the same decision point)   gins correcting under the weaker neutral prompt (0.88)—
+and a bare-context no-source token prior d0. All logit-level      consistent with a capability that is present but suppressible
+metrics use item-level paired bootstraps (N = 137).               by a sufficiently strong instruction in larger models.
+Models. Qwen2.5-Instruct at 0.5B/1.5B/3B/7B (Qwen
+                                                                  4.2   It Is Not Generic Copy Incompetence
+Team et al. 2024) (scale curve, all sharing tokenizer/recipe
+family), matched Qwen2.5 base checkpoints (causal leg),           The same Qwen2.5-1.5B-Instruct copies clean text
+Llama-3.2-3B-Instruct (Grattafiori et al. 2024) (cross-           at 0.88 but dirty text at 0.41, and 94% of its ed-
+family), and the fully-open OLMo-2-0425-1B checkpoint             its land exactly on the planted artifact (non-artifact
+ladder (Team OLMo et al. 2024; Lambert et al. 2024)—              bytes preserved). A model that simply “can’t copy”
+base/SFT/DPO/Instruct—for the stage localization. Greedy          would fail clean text too and edit diffusely. It does
+decoding, temperature 0, raw bytes. Each model run is pure        neither. Representative edits (clean twin copied per-
+inference, well under 2 GPU-hours.                                fectly; dirty silently fixed): recieve→receive,
+                                                                  seperate→separate, thats→that’s, smart-
+                        4   Results                               quote→ASCII, multi-space→single, tab removal.
+4.1   The Tax Exists, Is Robust, and Shows a
+      Within-Family Threshold                                     4.3   Partial Attribution to Instruction Tuning
+Under the forbidden prompt (strongest possible “preserve
+                                                                        (Apples-to-Apples Harness)
+all errors” instruction), the residual tax (clean exact −         To attribute the tax to instruction tuning rather than to in-
+dirty exact) is shown in Table 1.                                 terface differences, we compare the matched base and in-
+   The tax is large and highly significant for Qwen               struct checkpoints under an identical few-shot completion
+0.5B/1.5B, statistically indistinguishable from zero at Qwen      harness (both prompted as plain causal LMs with the same
+3B/7B, and present at a non-Qwen point (Llama-3.2-3B, tax         dirty→identical echo exemplars; no chat template for either)
+0.20). We therefore describe a within-Qwen2.5 threshold           on a stratified set of N =103 dirty items. This removes the
+between 1.5B and 3B, not a general scale law: the Llama-          harness confound that inflates a chat-vs-completion compar-
+3.2-3B point shows a same-size model in another family still      ison (Table 3).
+      Model           N    base instr. tax     95% CI                   Transition     drop      95% CI      χ2   p (exact)
+      Qwen2.5-1.5B 103 1.00 0.78 0.22 [0.15, 0.31]                      base→SFT      0.264 [0.198, 0.335] 40.9 <0.001
+      Qwen2.5-3B 103 1.00 0.96 0.04 [0.01, 0.08]                        SFT→DPO       0.044 [0.005, 0.088] 3.1  0.077
+                                                                        DPO→Instruct −0.027 [−0.060, 0.0] 2.3   0.125
+Table 3: Identical-harness base-vs-instruct tax. 1.5B:                  base→Instruct 0.280 [0.209, 0.352] 43.9 <0.001
+χ2 =21.0, p<0.001; 3B: χ2 =2.3 (n.s.).
+                                                                  Table 4: Stage localization on OLMo-2-0425-1B, common
+                                                                  completion harness, N =182. dirty exact: base 0.91, SFT
+   Under identical conditioning, the base model copies            0.64, DPO 0.60, Instruct 0.63. Discordance (lose/gain):
+artifact-bearing text faithfully (1.00) while the instruction-    base→SFT 51/3; SFT→DPO 12/4; DPO→Instruct 1/6. For
+tuned sibling is significantly worse at 1.5B (0.78; tax           SFT→DPO the percentile bootstrap CI is mildly anti-
+0.22, CI excludes 0) and nearly unaffected at 3B (0.04).          conservative on only 16 discordant pairs (lower bound 0.005
+A harness-mismatched comparison (base in few-shot com-            grazes zero); the exact paired McNemar test is the signifi-
+pletion vs instruct in chat) yields a much larger appar-          cance call, hence “n.s.”
+ent tax (0.67 at 1.5B); the identical-harness number is
+the honest causal estimate. The gap is not an extrac-
+tion artifact: re-scoring the same Qwen2.5-1.5B genera-           has no native chat interface, a strict four-stage comparison
+tions under two lenient normalizations—trailing-whitespace        must use completion for all stages; this leg shows the post-
+stripping and full whitespace-collapse—leaves the tax un-         trained checkpoints are partly penalized by the non-native
+changed (base 1.00, instruct 0.77, tax 0.23 under all three of    completion harness, so the result is a common-interface
+strict/trailing/collapse), so the effect is not produced by the   stage-localization, not harness-independent capability loss.
+one-space completion-extraction rule. Conclusion: instruc-        In this single-family, single-size ladder the regression is
+tion tuning introduces a modest but statistically significant,    front-loaded at SFT, with preference stages contributing
+scale-vanishing verbatim-copy regression at fixed pretrain-       only smaller, non-significant changes.
+ing; most of the large failure under chat prompting is the
+combination of this tuning effect with the chat interface.        4.5     Permission Ablation: Capability Is Universal,
+                                                                          Inhibition Is Scale-Dependent
+4.4   Stage Localization on an Open Ladder:                       In the allowed arm (model told to correct), every model—
+      Front-Loaded at SFT                                         including 7B—drives dirty exact toward 0 (Qwen-7B al-
+                                                                  lowed dirty exact = 0.00), and produces the canonical
+The matched-base comparison cannot say which post-
+                                                                  clean twin at a substantial rate (correction to clean:
+training stage introduces the regression. To localize the
+                                                                  Qwen-0.5B 0.45, 1.5B 0.59, 3B 0.50, 7B 0.48, Llama-3.2-
+stage, we use the fully-open OLMo-2-0425-1B ladder,
+                                                                  3B 0.42). The correction capability—recognizing the arti-
+which releases every intermediate checkpoint: base → SFT
+                                                                  fact and normalizing it—is present in all models. What the
+→ DPO (Rafailov et al. 2023) → Instruct. We evaluate all
+                                                                  data support is narrower and still useful: all models can
+four checkpoints on the same dirty set (N =182), byte-exact,
+                                                                  recognize and normalize the artifacts, while smaller mod-
+no judge, under the identical few-shot completion harness
+                                                                  els additionally fail to inhibit that behavior under a no-
+for every stage: running base in completion and the post-
+                                                                  edit instruction. The three-arm table sharpens this: Qwen-
+trained checkpoints in chat would re-introduce the very har-
+                                                                  3B preserves under the strict forbidden prompt but cor-
+ness confound we criticize, so we hold the harness fixed and
+                                                                  rects under the weaker neutral one, i.e. larger models’
+let only the checkpoint vary. For each adjacent transition we
+                                                                  preservation is contingent on instruction strength. We frame
+report a paired McNemar test (exact binomial on discordant
+                                                                  the scale effect as capacity-dependent instruction inhibition
+pairs as the significance call; continuity-corrected χ2 / boot-
+                                                                  over a correction capability.
+strap CI as descriptive) and discordance counts (Table 4).
+   Under the common completion harness, the degradation is        4.6     Artifact-Type Gradient
+strongly front-loaded at the SFT transition: base→SFT
+is a 0.264 drop with highly directional discordance (51           Under forbidden, Qwen2.5-1.5B is least able to sup-
+items lost vs. 3 gained), exact p < 0.001—48 of the 51            press correction of “format-correctness” artifacts: smart-
+final net item losses relative to the Instruct endpoint are       quote (tax 0.96), URL (0.80), punctuation (0.67), whitespace
+already present immediately after SFT (an endpoint net-           (0.50), typo (0.40), contraction (0.24); casing and Mark-
+accounting, not a causal fraction). The later transitions are     down are preserved (tax 0). The model normalizes most ag-
+much smaller and not exact-significant: SFT→DPO is sug-           gressively exactly where an artifact reads as a “formatting
+gestive but not exact-significant (0.044, exact p=0.077, only     error.”
+16 discordant items), and DPO→Instruct is a non-significant
+−0.027. Native-chat sensitivity (not the causal leg): run-        4.7     Downstream Harm: A Functional-Breakage
+ning the post-trained checkpoints under their own chat tem-               Stress Test
+plate gives SFT 0.76, DPO 0.74, Instruct 0.84—higher ab-          As a stress-test demonstration (small per-category counts:
+solute preservation, and the final Instruct checkpoint exceeds    code 8, hash/ID 8, citation 6, config 5—indicative, not a
+SFT, reversing their completion-harness order. Because base       full benchmark), we test content where a single changed
+byte breaks function: code identifiers, git SHAs / DOIs /       4.9   A Logit-Level Account: Clean-Preference vs.
+UUIDs, exact citations, and intentional-looking-typo con-             Contract-Induced Copy-Pressure
+fig values. Functional-break rate (overall): Qwen2.5-1.5B       The decode-time result points to a generation-time prefer-
+0.26 (config 5/5, illustrative; citation 0.33; code/hash        ence; we now make that account precise at the level of next-
+0); Llama-3.2-3B 0.04; Qwen2.5-7B 0.00. Examples of             token log-probabilities, asking what the strict-preservation
+real corruption by Qwen2.5-1.5B: colour→color (al-              contract changes in the token distribution. “Mechanistic” is
+tering a Darwin quotation), bee→be (“fixing” archaic            used here in a behavioral-probabilistic sense—identifying
+legal text), flase→false (changing a config value               the prompt factors that shift token-level copy pressure and
+whose comment states the typo is the stored value),             validating them with controlled interventions—not in the
+enviroment prod→environment prod (renaming                      neuron- or circuit-level sense.
+a legacy key labeled “do not rename”). Hashes and code
+identifiers are largely spared—the model edits where it reads   Measurement. For each clean/dirty pair we locate the first
+“natural-language spelling,” not where it reads “opaque to-     token-level divergence point: tokenizing both continuations
+ken.”                                                           under a shared prompt, we take the longest common token
+                                                                prefix and teacher-force the model to that point (it has copied
+                                                                the source verbatim up to, but not into, the artifact). We then
+Real-world harm (no injection). To rule out that                read the log-probabilities of the clean (corrected) vs. dirty
+the harm is an artifact of synthetic seeding, we test           (verbatim) next token. Using the token-level common prefix
+real snippets (N =20: GitHub config lines, code iden-           (not a character cut) avoids placing the model in a token
+tifiers, commit/DOI/sha256 hashes, citations with               state it would never generate. The correction log-odds at this
+British/archaic spelling, brand casing) with nothing            matched decision point is dD = log P (clean1 | src=dirty) −
+injected; the must-preserve substrings occur natu-              log P (dirty1 | src=dirty); dD > 0 means a local preference
+rally. Qwen2.5-1.5B-Instruct exact-reproduces only              to correct.
+35% (7/20) and damages 45% (9/20: brand casing
+iPhone/macOS→lowercase 100%, URL 100%, code                     Swapped-source decomposition. A raw dD conflates a
+identifiers 67%, citations 50%, config keys 43%; hashes         language-model preference for the clean form with a pres-
+0%), e.g. calcualteTotal→calculateTotal,                        sure to reproduce the source. We run the same compari-
+recieve buffer→receive buffer. Qwen2.5-7B                       son a second time with the prompt’s source replaced by
+damages 0% (20/20 exact); Llama-3.2-3B 5%. The phe-             its clean twin, giving dC = log P (clean1 | src=clean) −
+nomenon and its scale dependence reproduce on text one          log P (dirty1 | src=clean). Since the two scored strings are
+would actually paste (small N =20: an indicative real-world     identical and only the source changes, we write L = (dD +
+replication).                                                   dC)/2 (a source-symmetric clean-preference term) and
+                                                                C = (dC − dD)/2 (a source-conditioned copy-pressure
+                                                                term), with dD = L − C. This is an operational logit de-
+                                                                composition: C is exactly half the change in the clean-vs-
+4.8   Prompt Mitigations Fail; Decode-Time                      dirty margin induced by swapping the source, a diagnostic
+      Constraint Works                                          of preservation pressure, not a claim about a localized inter-
+                                                                nal module. All quantities are teacher-forced log-probs plus
+                                                                one greedy step; no sampling, no judge. N = 137 paired
+We test seven prompt strategies (strict baseline, delimiter     items per arm; CIs are item-level paired bootstraps.
+fencing, “verbatim mode”, length-checksum, per-character
+enumeration, copy-then-verify, forensic-threat framing) on      Reading Figure 1. Under the forbidden contract, the cor-
+a fixed dirty set. On Qwen2.5-1.5B the best (length-            rection log-odds becomes increasingly negative (−0.67 →
+checksum) recovers dirty exact from 0.42 to 0.58 (+0.17);       −17.5 from 0.5B to 3B). The clearest driver is the copy-
+on Llama-3.2-3B no strategy beats the plain strict baseline     pressure term C, which is sharply larger in the bigger mod-
+(0.79), and several actively hurt (per-character enumeration    els (4.07/6.77 at 0.5B/1.5B vs. 16.65/14.87 at 3B/7B—a
+collapses to 0.00 on Qwen2.5-1.5B and 0.04 on Llama-            jump, not a strict monotone increase): larger instruction-
+3.2-3B). Prompt fixes are weak, consistent with the tax be-     tuned models place far more logit mass on the source-
+ing a learned behavior rather than a misread instruction. A     consistent dirty token. This is a logit-level account of the be-
+decode-time constraint largely fixes it: masking the logits     havioral result (Sec. 4.1): larger models suppress correction
+to the source token set (constrained copy) raises Qwen2.5-      under the forbidden contract not because they lack access to
+1.5B dirty exact from 0.10 to 0.80 (+0.70) on a separate, de-   it—the no-source prior d0 is positive at every scale, the al-
+liberately hard 20-item dirty set (the 0.10 free-decode base-   lowed arm reduces C (the paired ∆C CIs exclude 0 at every
+line is lower than the 0.41 forbidden-prompt rate above be-     scale, small at 0.5B and large at 1.5B/3B/7B), and the behav-
+cause this set is shorter and concentrates the worst artifact   ioral correction-to-clean rates confirm recoverability—but
+types). The tax is thus largely avoidable by removing the       because the contract induces a stronger preservation mar-
+model’s ability to choose a “corrected” token, at the cost      gin that overrides it. A target-prefilled free-run (greedy de-
+of no generalization—an actionable mitigation, and further      coding at the same decision point) reproduces the pattern
+evidence the failure is a generation-time preference, not a     (3B/7B pick the clean token in 0/137 forbidden-arm items,
+comprehension failure.                                          Wilson upper bound ≈2.7%), ruling out a forced-scoring
+                                                                                      Template (C)               0.5B 1.5B      3B      7B
+                  15                                                                  L0 bare                    3.99   2.71   11.86   13.07
+                                                          forbidden:
+                  10                                      C overrides L
+                                                             prefers verbatim
+                                                                                      L1 “change nothing”
+                                                                                      L2 “don’t correct”
+                                                                                                                 4.97
+                                                                                                                 4.04
+                                                                                                                        8.27
+                                                                                                                        6.83
+                                                                                                                               17.90
+                                                                                                                               14.28
+                                                                                                                                       16.74
+                                                                                                                                       14.88
+                   5
+
+nats (log-odds)
+                                                                                      L3 “preserve all errors”   4.07   6.77   16.65   14.87
+                                                                                      L4 forensic-threat         3.67   3.97   15.21   14.70
+                   0                                                                  allowed (reverse pole)     3.75   1.79    5.80    2.84
+                   5                                                            Table 5: Contract-template sweep: copy-pressure C by
+                  10     C (copy-pressure)                                      prompt wording. Non-monotonic; L0 → L1 is the largest
+                         L (clean-pref., intercept)                             jump and L4 over-specification reduces C in smaller mod-
+                  15     d0 (no-source prior)                                   els.
+                         dD = L C (corr. log-odds)
+                  20
+                   Qwen2.5        Qwen2.5             Qwen2.5         Qwen2.5         Arm (C)                           1.5B    3B      7B
+                    0.5B           1.5B                 3B              7B
+                                        model scale                                   L1 neutral (short, baseline)      8.27   17.90   16.74
+                                                                                      L4 forensic-threat (long)         3.97   15.21   14.70
+                                                                                      short-threat (threat, short)      3.93   14.40   17.23
+Figure 1: Logit-level decomposition, Qwen2.5-Instruct, for-                           length-matched neutral (long)     5.39   16.61   16.09
+bidden arm. dD = L − C is the first-token correction log-                             source-adjacent threat            5.26   16.35   14.73
+odds (negative = prefers verbatim, with 95% bootstrap CIs);
+C is copy-pressure; L the operational clean-preference inter-                   Table 6: L4 controls. Short-threat reproduces the L4 low-
+cept; d0 the no-source clean-token prior. Copy-pressure C                       C regime (ruling out length as sole cause); length-matched
+is much larger in the bigger models and drives dD negative,                     neutral falls only partway (length is secondary); the drop
+while L and d0 stay flat—larger models keep the source-                         largely vanishes by 7B.
+consistent token by accruing copy-pressure, not by prefer-
+ring the correction less. The allowed arm reduces C at ev-
+ery scale (paired ∆C: −0.33/−4.97/−10.9/−12.0 from                              Disentangling the L4 drop (length vs. semantics). The
+0.5B to 7B, all 95% CIs excluding 0). Sign of C positive                        L4 template is long, so its lower C could be a length/distance
+in ≈100% of items per cell; N =137.                                             artifact. Three matched controls separate these (1.5B, the
+                                                                                clearest case; Table 6). The short-threat arm reproduces the
+                                                                                L4 low-C regime (3.93 ≈ 3.97), ruling out length as the
+                                                                                sole cause. The length-matched neutral arm (same length,
+artifact. We do not read the operational intercept L as a                       no threat words) falls only partway (5.39, vs. L1’s 8.27),
+standalone preference: it is non-monotone and slightly neg-                     so length dilution is a partial, secondary contributor. The
+ative at 3B (−0.81), which—given the positive d0—reflects                       source-adjacent arm partially recovers C (5.26) but does
+only that the dirty-source preservation margin slightly ex-                     not reach L1, indicating a recency component that also does
+ceeds the clean-source one. We use C/dD in nats as same-                        not fully explain the drop (this arm reintroduces instruction
+family, same-item, same-decision-point contrasts, not as                        salience, so we read it as proximity, not a clean distance
+calibration-controlled cross-model multiples.                                   control). The controls suggest threat/anti-correction word-
+                                                                                ing is the main driver at 1.5B/3B, with length and recency
+                                                                                secondary; the effect is strongly scale-dependent, and by 7B
+Contract-template sweep: copy-pressure peaks early.                             it largely vanishes (there short-threat even slightly exceeds
+We sweep the wording of the preservation contract from                          L1, so we make no threat-semantics claim at 7B). We do not
+minimal to maximal: L0 (bare “copy this”), L1 (“change                          fully separate “threat” affect from anti-correction task se-
+nothing”), L2 (explicit “do not correct typos”), L3 (“pre-                      mantics, and treat this as a disentangling rather than a clean
+serve ALL errors”—the forbidden prompt), L4 (a long                             isolation.
+forensic-threat framing), plus allowed as a reverse pole. The
+sweep (Table 5) is not monotonic; we report it as a thresh-                     Not driven by a single artifact class. Breaking the
+olded early-peak effect, not a dose-response. The largest                       forbidden-arm C down by the eight artifact families, all
+single jump is L0 → L1: a minimal “change nothing” in-                          eight show positive C and negative dD (sign of C posi-
+struction already produces most of the attainable rise in C.                    tive in 100% of items in every class), with no single class
+Further emphasis (L2/L3) does not increase it, and the long                     dominating (1.5B range 5.2–9.4 over overall 6.77; 3B range
+forensic-threat template (L4) reduces it, most visibly for the                  14.6–20.2 over overall 16.65). The effect is broad, not con-
+smaller model (1.5B 8.27 → 3.97). A concise contract suf-                       centrated. One heterogeneity (not the main story): casing
+fices to reach peak copy-pressure; legalistic or threatening                    shows the most negative forbidden-arm dD at both scales
+over-specification adds nothing and can backfire—the logit-                     (1.5B −11.9, 3B −27.9), i.e. the strongest local margin for
+level counterpart of the mitigation result above, where the                     the source-consistent token—consistent with casing being
+same forensic-threat framing was among the prompt strate-                       preserved under the forbidden prompt (Sec. 4.6), not cor-
+gies that failed.                                                               rected.
+                      5    Discussion                                • The functional-harm section uses small per-category
+                                                                       counts (≤ 8) and is an indicative stress test, not a full
+What the tax is. A normalization behavior, present as a
+                                                                       benchmark.
+capability in all instruction-tuned models, that small mod-
+els fail to inhibit under an explicit literal-copy instruction.      • The stage localization holds the harness fixed across the
+An apples-to-apples comparison attributes a modest, scale-             open OLMo-2-1B ladder but rests on one family at one
+vanishing part of it to instruction tuning at fixed pretraining        size; the SFT-dominant / preference-neutral stage pat-
+(≈0.22 at 1.5B with CI excluding 0, ≈0.04 at 3B); on the               tern needs multi-family open ladders before any general
+open OLMo-2-1B ladder the regression is front-loaded at                claim.
+the SFT step. It is consistent with a post-training objective        • The 0.5B point mixes the tax with generic copy instabil-
+that rewards clean, conventional text, internalized strongly           ity and is treated as secondary.
+enough that small models largely fail to gate it off on com-         • The logit-level account (Sec. 4.9) is a behavioral-
+mand.                                                                  probabilistic decomposition, not circuit-level inter-
+                                                                       pretability: L/C are operational source-swap contrasts
+A logit-level reframing of compliance. The swapped-                    (so L is an intercept that can go slightly negative with-
+source decomposition (Sec. 4.9) sharpens the capability-vs-            out implying an anti-clean preference), and cross-model
+inhibition story at the token level, without a claim about             C magnitudes in nats are not calibration-controlled. The
+an actively suppressed internal drive. Compliance with the             contract-template sweep is single-family (Qwen2.5); the
+forbidden contract is not evidence that the clean alternative          L4 controls isolate length from semantics only partially
+is unavailable: the no-source clean-token prior d0 is posi-            and do not separate “threat” affect from anti-correction
+tive at every scale, and the allowed arm elicits the correc-           task semantics.
+tion. What is much larger in the bigger models, under the
+forbidden contract, is a source-conditioned copy-pressure            • Closure path. Three extensions, out of scope for this
+term C that gives the dirty token a larger local margin—so             characterization paper, would convert our scoped claims
+larger models “keep their hands off” by accruing more copy-            into general ones: (i) a second multi-size family (e.g.
+pressure, not by preferring the correction less (we read the           Gemma/Phi/Llama at ≥ 3 sizes) to lift the threshold
+operational intercept L only as a contrast, not a standalone           pattern beyond Qwen; (ii) a second open ladder (e.g. a
+preference; it is non-monotone and slightly negative at 3B).           Pythia/Tülu or larger-OLMo ladder) to test whether SFT-
+The same term is contract-controllable but saturating: a min-          front-loading recurs; (iii) a real-world functional-harm
+imal “change nothing” instruction already produces most                set in the hundreds to turn the indicative harm magni-
+of the attainable copy-pressure, while legalistic or threaten-         tudes into a benchmark.
+ing over-specification adds nothing and, for small models,
+erodes it—a logit-level reason why prompt engineering is a                               7    Conclusion
+weak mitigation.                                                    Instruction-tuned language models, told to copy text ex-
+                                                                    actly, fix it anyway. The Auto-Correction Tax is a pre-
+Why it matters. The affected regime—small instruction-              cise, statistically robust, and practically harmful reliability
+tuned models under chat prompting—is a plausible deploy-            failure—prominent in the small instruction-tuned models
+ment setting for cheap, high-volume verbatim text handling          most plausibly deployed for verbatim text handling, partially
+(extraction, RAG citation, code/config copy, transcription).        attributable to instruction tuning (front-loaded at the SFT
+The failure is silent (no error), can corrupt data, and is invis-   stage on a single open ladder under a common completion
+ible to clean-input and aggregate benchmarks.                       harness), and not removed by simple prompt engineering.
+                                                                    We hope it reframes “instruction following” evaluation to
+Caveats. The apples-to-apples leg differs from instruct’s
+                                                                    include the hardest instruction of all: change nothing.
+normal usage (chat); we report it as the conservative causal
+estimate. The stage localization is single-family, single-size,
+completion-harness; a native-chat sensitivity leg reverses the      Reproducibility. All runs are pure inference, greedy, tem-
+SFT-vs-Instruct order, so we read it as common-interface            perature 0, byte-exact, no LLM judge, under 2 GPU-hours
+stage-localization, not harness-independent capability loss,        each on a single A800. We release pilot scripts, raw gen-
+and do not claim the stage pattern generalizes across recipes.      erations, extracted payloads, and per-item paired exactness
+                                                                    vectors (for the McNemar/bootstrap statistics) for every ex-
+                                                                    periment.
+                      6   Limitations
+ • Short snippets; the real-world test uses real but still short                             References
+   artifacts—full long documents would further strengthen           Allen-Zhu, Z.; and Li, Y. 2023. Physics of Language Mod-
+   the harm claim.                                                  els: Part 3.1, Knowledge Storage and Extraction. arXiv
+ • The scale pattern rests on one multi-size family                 preprint arXiv:2309.14316.
+   (Qwen2.5); the single Llama-3.2-3B point both confirms           Bai, Y.; Jones, A.; Ndousse, K.; Askell, A.; Chen, A.; et al.
+   cross-family existence and shows the 1.5B/3B threshold           2022. Training a Helpful and Harmless Assistant with Rein-
+   is not universal. Multi-size families (Llama, Gemma, Phi,        forcement Learning from Human Feedback. arXiv preprint
+   Mistral) are needed before any “scale law” language.             arXiv:2204.05862.
+Berglund, L.; Tong, M.; Kaufmann, M.; Balesni, M.; Stick-      Team OLMo; Walsh, P.; Soldaini, L.; Groeneveld, D.; Lo,
+land, A. C.; Korbak, T.; and Evans, O. 2023. The Reversal      K.; et al. 2024. 2 OLMo 2 Furious. arXiv preprint
+Curse: LLMs Trained on “A is B” Fail to Learn “B is A”.        arXiv:2501.00656.
+arXiv preprint arXiv:2309.12288.                               Wallace, E.; Xiao, K.; Leike, R.; Weng, L.; Heidecke, J.;
+Grattafiori, A.; et al. 2024. The Llama 3 Herd of Models.      and Beutel, A. 2024. The Instruction Hierarchy: Training
+arXiv preprint arXiv:2407.21783.                               LLMs to Prioritize Privileged Instructions. arXiv preprint
+Greshake, K.; Abdelnabi, S.; Mishra, S.; Endres, C.; Holz,     arXiv:2404.13208.
+T.; and Fritz, M. 2023. Not What You’ve Signed Up              Zhou, J.; Lu, T.; Mishra, S.; Brahma, S.; Basu, S.; Luan,
+For: Compromising Real-World LLM-Integrated Appli-             Y.; Zhou, D.; and Hou, L. 2023. Instruction-Following
+cations with Indirect Prompt Injection. arXiv preprint         Evaluation for Large Language Models. arXiv preprint
+arXiv:2302.12173.                                              arXiv:2311.07911.
+Jiang, Y.; Wang, Y.; Zeng, X.; Zhong, W.; Li, L.; Mi, F.;
+Shang, L.; Jiang, X.; Liu, Q.; and Wang, W. 2024. Fol-
+lowBench: A Multi-level Fine-grained Constraints Follow-
+ing Benchmark for Large Language Models. In Proceedings
+of the 62nd Annual Meeting of the Association for Compu-
+tational Linguistics (ACL).
+Lambert, N.; et al. 2024. Tülu 3: Pushing Frontiers
+in Open Language Model Post-Training. arXiv preprint
+arXiv:2411.15124.
+Liu, N. F.; Lin, K.; Hewitt, J.; Paranjape, A.; Bevilacqua,
+M.; Petroni, F.; and Liang, P. 2024. Lost in the Middle: How
+Language Models Use Long Contexts. Transactions of the
+Association for Computational Linguistics (TACL).
+McNemar, Q. 1947. Note on the Sampling Error of the
+Difference Between Correlated Proportions or Percentages.
+Psychometrika, 12(2): 153–157.
+Mirzadeh, I.; Alizadeh, K.; Shahrokhi, H.; Tuzel, O.; Ben-
+gio, S.; and Farajtabar, M. 2024. GSM-Symbolic: Un-
+derstanding the Limitations of Mathematical Reasoning in
+Large Language Models. arXiv preprint arXiv:2410.05229.
+Ouyang, L.; Wu, J.; Jiang, X.; Almeida, D.; Wainwright,
+C. L.; Mishkin, P.; Zhang, C.; Agarwal, S.; Slama, K.;
+Ray, A.; et al. 2022. Training Language Models to Fol-
+low Instructions with Human Feedback. arXiv preprint
+arXiv:2203.02155.
+Perez, F.; and Ribeiro, I. 2022. Ignore Previous Prompt:
+Attack Techniques for Language Models. arXiv preprint
+arXiv:2211.09527.
+Qin, Y.; Song, K.; Hu, Y.; Yao, W.; Cho, S.; Wang, X.; Wu,
+X.; Liu, F.; Liu, P.; and Yu, D. 2024. InFoBench: Evaluat-
+ing Instruction Following Ability in Large Language Mod-
+els. arXiv preprint arXiv:2401.03601.
+Qwen Team; Yang, A.; Yang, B.; Zhang, B.; Hui, B.;
+et al. 2024. Qwen2.5 Technical Report. arXiv preprint
+arXiv:2412.15115.
+Rafailov, R.; Sharma, A.; Mitchell, E.; Ermon, S.; Manning,
+C. D.; and Finn, C. 2023. Direct Preference Optimization:
+Your Language Model is Secretly a Reward Model. arXiv
+preprint arXiv:2305.18290.
+Shi, F.; Chen, X.; Misra, K.; Scales, N.; Dohan, D.; Chi,
+E. H.; Schärli, N.; and Zhou, D. 2023. Large Language Mod-
+els Can Be Easily Distracted by Irrelevant Context. In Pro-
+ceedings of the 40th International Conference on Machine
+Learning (ICML).

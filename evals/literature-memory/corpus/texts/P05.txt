@@ -1,0 +1,1013 @@
+                   A Strategy-Level Erase–Revive Assay for
+                     Support-Constrained On-Policy RL
+
+                                                  Anonymous Author(s)
+                                                      Afﬁliation
+                                                       Address
+                                                        email
+
+                                                         Abstract
+
+1              Prior work shows that on-policy RL is support-constrained, zero-hit groups pro-
+2              vide no useful policy-gradient signal, and SFT or post-training can contract output
+3              diversity. We operationalize these observations as a trace-certiﬁed strategy-level
+4              erase–revive assay. Deterministic veriﬁers certify complete strategy execution
+5              rather than answer correctness alone. In a controlled synthetic testbed, a 226-
+6              run budget–temperature–erasure sweep organizes ﬁnite-budget exposure on the
+7              standard binomial/Poisson scale H = M · ppre    s : empirical ﬁrst-hit incidence is
+8              compared with this reference, while post-hit recovery also varies across residual-
+9              support bands. A ﬁxed off-policy-seeding-and-washout assay measures check-
+10             point response and persistence after exogenous oracle slots are removed. On
+11             Qwen2.5-Math-1.5B-Instruct, a 31-run neutral on-policy sorting ladder and a tree-
+12             search task reproduce ﬁrst-hit gating while cue-conditional executability coexists
+13             with zero measured neutral-prompt sampling. A separate three-seed, matched-
+14             stream off-policy sorting intervention leaves assay-zero checkpoints at 0/24k neu-
+15             tral target samples per seed both immediately and after washout, but activates
+16             measured-positive bands, which reach 82.6–85.7% during ten neutral on-policy
+17             washout updates. This is a reproducible checkpoint-band response separation un-
+18             der one intervention, not a continuous dose-response, support-only causal result,
+19             pure on-policy assay, or irreversibility claim. The protocol reinforces prior recom-
+20             mendations to preserve and measure rollout-level strategy coverage before RL.
+
+21   1 Introduction
+
+22   Reasoning and agentic LLMs are commonly trained by mid-training or SFT followed by on-policy
+23   RL with veriﬁable rewards, often using GRPO [27]. The central phenomenon is no longer open:
+24   RLVR is constrained by what its ﬁnite rollout batches sample, all-failure groups yield no useful
+25   learning signal, and SFT/post-training can contract the distribution over outputs and reasoning paths
+26   [35, 31, 12, 11, 26, 23, 15]. External hints, targeted SFT, advantage shaping, sequential explo-
+27   ration, and latent revision can cross or work around this zero-hit frontier [37, 25, 16, 14, 6, 7]. Nor
+28   are coverage-aware checkpoint selection, diversity preservation, or strategy-conditioned exploration
+29   new recommendations [13, 18, 36, 9, 3, 2, 17]. What remains under-speciﬁed is a controlled way to
+30   determine, for one named strategy, whether failure reﬂects no neutral-prompt ﬁrst hit within budget
+31   or a different response after target evidence is supplied.
+32   We therefore ask an operational question: after curation has pushed a known-valid strategy be-
+33   low measured neutral-prompt rollout support, what does a trace-certiﬁed erase–revive ladder
+34   reveal about ﬁrst-hit availability, checkpoint response, and post-seeding persistence? We use
+35   deterministic, label-and-trace-consistent veriﬁers so that strategy identity, not merely answer cor-
+36   rectness or surface diversity, is the measured unit. Our contributions are:
+     Submitted to 40th Conference on Neural Information Processing Systems (NeurIPS 2026). Do not distribute.
+37   • A strategy-level certiﬁcate and erase–revive ladder. We introduce a systematic veriﬁer-deﬁned
+38     protocol that erases one known-valid strategy, remeasures its neutral-prompt support, attempts
+39     target-exclusive revival, and certiﬁes complete traces. Retained-support, cue-conditional, reverse-
+40     direction, and second-task controls bound the interpretation.
+41   • Finite-budget exposure measurement and a response/persistence assay. Across 226 runs,
+42     we compare empirical ﬁrst-hit incidence with standard binomial/Poisson exposure accounting
+43     (H = M ppres ); broad matched-H comparisons show that exposure alone does not summarize post-
+44     hit outcomes. A ﬁxed off-policy-seeding-and-washout assay then compares checkpoint response
+45     and post-seeding persistence under ﬁxed exogenous quota, total slots, updates, and per-group on-
+46     policy quota.
+47   • Matched real-model response. A 31-run neutral on-policy sorting ladder and a second tree-
+48     search task reproduce ﬁrst-hit gating while cue-conditional executability coexists with zero mea-
+49     sured neutral-prompt sampling. A three-seed, matched-stream off-policy intervention yields repro-
+50     ducible assay-zero versus measured-positive checkpoint-band response separation, without iden-
+51     tifying support as the sole causal variable or claiming a pure on-policy intervention, a continuous
+52     threshold, or irreversibility.
+
+53   2 Related Work
+
+54   Support constraints and zero-hit training. RLVR is constrained by sampled support [35, 31].
+55   BREAD inserts expert preﬁxes when self-rollouts fail [37]; ReLIFT targets unsolved questions with
+56   interleaved SFT [25]; No Prompt Left Behind shapes advantages on zero-variance prompts [16];
+57   HDPO distills privileged self-rollouts on all-failure prompts [6]; LatentRevise derives training data
+58   from revised failed rollouts [7]; and SESA broadens exploration with sequential sketches and reports
+59   recovery from collapse [14]. Hence zero-hit signal starvation and external signal across a sampling
+60   cliff are not new. Our methodological difference is to deﬁne one complete strategy with a determin-
+61   istic veriﬁer, ladder and remeasure erasure depth, report ﬁnite-budget exposure, and follow a ﬁxed
+62   off-policy stream with no-seeding washout to assay checkpoint response and persistence.
+63   Handoff and diversity. RL Neither a Panacea and RL Heals show checkpoint-dependent recov-
+64   ery of SFT-induced OOD loss [12, 11]. RL Squeezes, Reasoning–Creativity, and output-diversity
+65   tracing document contraction or concentration of reasoning/output distributions under post-training
+66   [26, 23, 15]. We therefore do not claim the phenomenon as new; we measure exact label-and-trace
+67   conformance for a named strategy under neutral prompts.
+68   Coverage-aware handoff is also established: AESL combines diversity-based early stopping with
+69   an Adaptive Early-Stop Loss that balances cold-start pattern acquisition against preserving the
+70   base distribution [18], Good SFT optimizes SFT for downstream RL [36], SFT-depth ladders link
+71   overtraining-induced entropy collapse to worse GRPO outcomes [3], and plasticity work diag-
+72   noses and rejuvenates over-trained SFT checkpoints [21]. Diversity-preserving SFT/data methods
+73   [20, 5, 29, 34, 9] and RL objectives [30, 22] offer interventions. EquivAug generates provably cor-
+74   rect, symbolically equivalent CoT paths and reports that greater SFT path diversity correlates with
+75   stronger downstream GRPO [2]; NudgeRL instead conditions rollouts on strategy contexts and dis-
+76   tills discovered behavior back into the base policy [17]. Controlled relearning after targeted machine
+77   unlearning provides a related reversibility lens, but concerns erased knowledge or tasks rather than
+78   neutral-prompt selection of one veriﬁed strategy [8, 32]. Our ladder is a strategy-speciﬁc diagnostic,
+79   not a new preservation recommendation.
+80   New strategies. Irreducible Supervision ﬁnds a setting where composition must be established by
+81   irreducible SFT examples [24], whereas RL can organize pretrained primitive procedures into new
+82   reusable composed strategies [1]. Our revival assay therefore does not imply that RL cannot create
+83   strategies. Broader agentic-search settings [10, 28, 4, 19] remain future applications.
+
+84   3 Method: Controlled Erase–Revive Tests
+
+85   We deﬁne rollout support as empirical complete-valid-strategy frequency under ﬁxed decoding.
+86   For k hits among E rollouts we report k/E; for k = 0, the rule-of-three upper bound is 3/E at
+87   approximately 95% conﬁdence. This differs from demonstration support and from nonzero token-
+88   level softmax probability. Throughout, operational erasure means suppression below the neutral-
+
+                                                       2
+89    prompt assay resolution, not parameter deletion; revival means renewed neutral-prompt sampling
+90    that meets the stated support criterion, not creation or restoration of a broad capability. Strategy
+91    identity and reward use deterministic replay: a declared label selects a veriﬁer branch, but the full
+92    trace must conform to that branch. No LLM judge is used.
+93    Layer 1 uses group-normalized REINFORCE plus a small auxiliary sequence-log-probability term
+94    with coefﬁcient 0.01, computed from lp-lp_ref only for samples in mixed-reward groups. This
+95    term is not a valid KL-to-reference estimator and is not described or interpreted as a KL penalty,
+96    regularizer, or anchor. All-zero-reward groups have zero normalized advantage, are skipped, and
+97    receive no update from either term. Layers 2–3 use KL-free group-normalized REINFORCE.
+
+98    3.1   Synthetic transducer certiﬁcates
+
+99    Inputs are length-16 strings over an eight-symbol alphabet. Four independently parameterized ﬁnite-
+100   state transducers emit ﬁxed-length, preﬁx-labeled traces plus checksums. The veriﬁer selects a
+101   transducer from the preﬁx and replays every token; 24,000/24,000 relabeled traces are rejected. A
+102   sharing knob mixes private and shared transition/emission tables, increasing inter-strategy mutual
+103   information from 0.03 bits at share 0 to 0.33 bits at share 0.9 while preserving separability. Blind
+104   veriﬁcation probability is 8− 18 ≈ 5.6 × 10−17 .
+105   We ﬁrst train all strategies, then continue SFT while retaining target strategy s at a controlled nomi-
+106   nal dose, and ﬁnally run target-only or any-valid RL. The principal sweep varies measured residual
+107   support ppre
+                s , temperature, and 25.6k–819k rollouts. We deﬁne recovery as ps
+                                                                                     post
+                                                                                          > 10−3 .
+
+108   3.2   Real-model certiﬁcates
+
+109   Qwen2.5-Math-1.5B-Instruct [33] is trained with LoRA on two replay-veriﬁable pairs: selection
+110   versus insertion sorting, and BFS versus DFS tree search. In each case we collapse one neutral-
+111   prompt strategy, create starting checkpoints with measured residual support by light target-trajectory
+112   SFT, and ﬁrst attempt revival using only neutral on-policy rollouts with a target-exclusive reward.
+113   For sorting we additionally use an analytical diagnostic, not a proposed training intervention: one
+114   standardized off-policy contrastive update under a neutral prompt: every ﬁxed-size group (G = 6)
+115   contains one canonical target INS completion with oracle reward 1 and ﬁve canonical nontarget
+116   SEL completions with oracle reward 0. It uses current-checkpoint sequence log probabilities, no
+117   importance correction, and no intervention-time rollouts; it is not on-policy GRPO. Ten subsequent
+118   updates are pure neutral on-policy washout.
+
+119   4 Synthetic Results
+120   4.1   Robust assay-zero failure and retained-support recovery
+
+121   At nominal dose 0, three seeds plus a target cross-over produce no target sample in 102k rollouts per
+122   run and end at zero measured support. Nominal doses 0.05 and 0.2 recover to 0.47 ± 0.06 and
+123   0.84 ± 0.03, respectively. The result persists at share 0.9 (assay-zero 0/102k; retained-dose 0.05
+124   reaches 0.96). Dense per-token target-body reward raises partial-match scores (0.10 to 0.29 at share
+125   0; 0.31 to 0.52 at share 0.9) but yields no complete target certiﬁcate in 102k rollouts. These controls
+126   establish failure within the tested budgets, not literal zero softmax probability.
+127   Under the any-valid reward, the target can disappear even from retained-support checkpoints. Re-
+128   tained support is therefore useful only when sampled and selected by the reward; it does not by itself
+129   preserve diversity.
+
+130   4.2   Standard exposure accounting provides a ﬁrst-hit reference
+
+131   Across 226 unique revival runs, deﬁne the standard expected-exposure quantity H = M · ppre     s ,
+132   where M is the planned rollout budget. Under independent sampling, the exact binomial ﬁrst-hit
+133   probability is 1 − (1 − ppre
+                               s ) , with Poisson approximation 1 − exp(−H) in the low-probability
+                                   M
+
+134   regime. Empirical any-hit rates in the non-saturated bins are 1/3 at geometric-mean H = 0.27,
+135   5/9 at 0.53, and 14/15 at 1.27, versus Poisson predictions 0.23, 0.41, and 0.72; all 199 runs with
+136   H ≥ 2.0 hit. The low-H bins are small, so this is a ﬁnite-budget calibration check, not a new law
+
+                                                        3
+      Figure 1: Synthetic survival sweep. First-hit incidence is compared with the standard exposure
+      reference 1−exp(−H), while post-hit recovery remains separated across measured residual-support
+      bands. Error bars are Wilson intervals; per-dose curves in panel (c) are descriptive summaries, not
+      calibrated transition thresholds or mechanistic estimates.
+
+      Figure 2: Fixed off-policy-seeding-and-washout assay. F=20 ﬁxes the exogenous target quota, total
+      slots, updates, and per-group on-policy quota; endogenous hits remain mediator outcomes. The nat-
+      ural diagnostic may use oracle fallback on target-pool shortfall. Error bars show mean ± population
+      SD across two seeds. Assay-zero (0/16k, rule-of-three upper bound 1.9 × 10−4 ) is displayed at 10−5
+      only for visualization, and its net-growth value conservatively subtracts that upper bound. F=0 has
+      more on-policy rollouts and is not a matched contrast.
+
+137   or a calibrated ﬁt. All seven runs with no online hit fail to recover. Because every group then has
+138   identical zero reward, Layer 1 performs no update at all.
+139   Post-hit recovery does not collapse onto H. In broad matched bands, dose 0.2 versus 0.3 gives
+140   1/15 versus 7/18 recoveries at mean H ≈ 73; dose 0.3 versus 0.4 gives 5/9 versus 12/12 at mean
+141   H ≈ 190. These comparisons are descriptive: matching H forces deeper checkpoints to use longer
+142   budgets, so depth and duration covary. Still, several dose-0.2 runs record 75–122 endogenous hits
+143   yet ﬁnish near zero. Thus the protocol separates ﬁnite-budget ﬁrst-hit availability from what happens
+144   after hits occur; it does not label the latter a distinct causal mechanism.
+145   Per-dose recovery is ordered by measured residual support: 0/36 at 1.7 × 10−5 , 0/36 at 6.9 × 10−5 ,
+146   2/46 at 2.2 × 10−4 , 17/36 at 1.9 × 10−3 , 35/36 at 6.5 × 10−3 , and 36/36 at 1.3 × 10−2 . We interpret
+147   this as tested-band separation, not a precisely localized threshold or causal effect of support alone.
+148   Figure 1 summarizes the ﬁrst-hit calibration, residual-support sweep, and matched-H comparison.
+
+149   4.3   Fixed off-policy seeding and washout assay response and persistence
+
+150   The ﬁxed off-policy-seeding-and-washout assay is an analytical diagnostic, not a proposed
+151   training intervention. It replaces 20 of 32 slots in every group with veriﬁer-valid target demonstra-
+152   tions for 150 updates; the other 12 slots remain on-policy. It then removes seeding for a 50-update
+153   neutral on-policy washout. Across four starting checkpoints and two seeds each, it ﬁxes the exoge-
+154   nous quota, total slots, update count, and per-group on-policy slot quota. The oracle trajectories
+155   are off-policy, advantage-weighted demonstrations inside group normalization, not pure on-policy
+
+                                                        4
+                                  measured residual support forward: INS revived reverse: SEL revived
+                                  assay-zero raw collapse                0/3                0/2
+                                  assay-zero after seeding               0/2                0/1
+                                  about 0.22–0.25%                       6/7                5/5
+                                  about 4.5–5.7%                         4/4                3/3
+                                  about 9.3–10.2%                        2/2                2/2
+
+                   starting checkpoint after standardized update      after washout            washout outcome
+                   raw collapse              0/24k per seed           0/24k per seed      0 hits; 0 optimizer steps
+                   near                   6.769% ± 0.013 pp        82.583% ± 0.141 pp positive samples trigger updates
+                   mid                    7.676% ± 0.031 pp        85.685% ± 0.121 pp positive samples trigger updates
+
+156   policy-gradient samples. Endogenous target hits generated later are mediator outcomes and vary
+157   with depth.
+158   Post-washout net growth increases with residual support: +0.029, +0.064, +0.128, and +0.210
+159   from assay-zero through 6.2 × 10−3 ; every oracle-seeded run remains above its self-sustained crite-
+160   rion after washout. Here washout removes exogenous oracle slots, not endogenous target samples:
+161   once the policy samples the target itself, those samples can continue to generate learning signal.
+162   Assay-zero means 0/16k (U B ≈ 1.9 × 10−4 ); Figure 2 plots that zero at 10−5 only for visualiza-
+163   tion. The F=0 baselines use 32 on-policy slots per group during the intervention period, versus 12
+164   for F=20, so they contain 204,800 versus 108,800 on-policy rollouts overall. Baseline subtraction
+165   is therefore not a matched contrast. The ordering under F=20 is evidence about response to a
+166   standardized oracle-seeding protocol, not equality of total target evidence or independence from hit
+167   count.
+168   Fixed off-policy seeding produces a washout-persistent target increase even at the assay-zero check-
+169   point, so the tested state is not absolutely irreversible. Conversely, the corresponding F=0 arms have
+170   no washout-stable growth except at the shallowest checkpoint. Reward-zero nontarget injection is
+171   near zero at the two intermediate depths tested, but no reward-matched positive-nontarget control
+172   was run. Figure 2 reports the core response/persistence assay.
+
+173   5 Real-Model Validation
+
+174   5.1   Sorting: selection versus insertion
+
+175   SFT learns both certiﬁcates with forced-prompt validity 1.0. After selection-only training, cue-
+176   conditional insertion executability is 1.0 while measured neutral-prompt insertion sampling is 0/800.
+177   We then run 31 insertion-revival or reverse-direction selection-revival runs from assay-zero and
+178   positive-residual checkpoints. The budgets are heterogeneous: 26 runs use 40 updates, four use
+179   100, and one uses 30; each update has 72 rollouts.
+180   Pooling heterogeneous budgets gives 0/8 versus 22/23 (p = 1.1409 × 10−6 , two-sided Fisher) and is
+181   reported only descriptively because runs share starting checkpoints. The 40-update subset gives 0/7
+182   versus 18/19 (p ≈ 1.22 × 10−5 ). The tested bands are separated, but the bracket between assay-zero
+183   (<0.0125% from 0/24k) and the lowest measured positive band (about 0.22%) is unresolved. One
+184   seed in that lowest band receives no hit in 2,880 rollouts and fails, demonstrating seed-dependent
+185   failure rather than a sharp critical point. Both forward and reverse directions show separation; we
+186   infer neither a shared nor a direction-speciﬁc threshold.
+187   Assay-zero runs receive zero target hits and zero non-degenerate policy-gradient groups, while cue-
+188   conditional executability remains high. Thus cue-conditional executability coexists with zero mea-
+189   sured neutral-prompt sampling and no neutral on-policy update in these runs. The main table is the
+190   core sorting result; the full ladder plot is in the technical appendix. Seeded-zero controls show that
+191   an extra seeding stage alone is insufﬁcient, although exposure counts are not exactly matched.
+192   We next test response to the standardized off-policy update described in Section 3.2 at raw-collapse,
+193   near (about 0.4% in the original boundary evaluation), and mid (about 4.75%) checkpoints. Within
+194   each update seed, all three bands receive exactly the same task keys, completions, rewards, and
+195   nominal slots; their intervention-stream SHA-256 digests match. We use three seeds, one AdamW
+196   optimizer step at learning rate 1 × 10−5 , then ten pure neutral on-policy washout attempts.
+
+                                                                     5
+                               residual DFS online hits ﬁnal neutral DFS forced DFS-conforming
+                               assay-zero    0/7200          0.000              0.941
+                               0.55%        6413/7200        0.982              0.985
+                               3.9%         6952/7200       0.9995              0.9995
+                               8.65%        6785/7200       0.9975              0.9985
+
+197   Means and sample standard deviations are across three training seeds; each cell was independently
+198   remeasured on 24,000 tasks. For every raw seed, both measurements are 0/24,000, with one-sided
+199   Clopper–Pearson 95% upper bound 1.248 × 10−4 . Mid exceeds near by 0.907 percentage points
+200   immediately and 3.101 points after washout, with the same direction in all three paired seeds. The
+201   original-run cue-conditional assay is 200/200 at every reported boundary and band, showing cue-
+202   conditional executability under that prompt while neutral-prompt sampling is zero in the raw band;
+203   it is not evidence of broad capability preservation.
+204   In this real-model response/persistence assay, one standardized off-policy intervention yields re-
+205   producible checkpoint-band response separation: assay-zero checkpoints remain at zero measured
+206   neutral-prompt sampling, whereas measured-positive checkpoints respond and then retain and am-
+207   plify target sampling during washout. The raw update does not cross the neutral sampling ﬂoor, so
+208   washout has zero hits and consequently zero optimizer steps; positive bands are activated by the
+209   same intervention and then self-amplify through sampled targets. The near–mid ordering is only
+210   an association across different checkpoints, not a continuous dose-response or proof that measured
+211   support itself is the sole causal variable. Because the initiating update is off-policy and the positive
+212   washout follows that intervention, the assay does not establish a pure on-policy response mechanism
+213   or general irreversibility.
+
+214   5.2   Tree search: BFS versus DFS
+
+215   The second task changes algorithm family and data structure. SFT cue-conditional validity is
+216   0.993/0.986 (BFS/DFS). After six BFS-only updates, cue-conditional DFS executability is 0.930
+217   while measured neutral-prompt DFS sampling is zero. We use this earliest-collapse checkpoint and
+218   omit unarchived later trajectory values.
+219   The last column is DFS conformance among all cue-conditional samples, not total validity: the
+220   assay-zero ﬁnal model has total validity 0.9425, including 0.9405 DFS and 0.002 BFS leakage. The
+221   0/7200 online point (U B ≈ 4.2 × 10−4 ) is displayed at 10−4 only in the appendix ﬁgure. Again,
+222   cue-conditional executability coexists with zero measured neutral-prompt sampling; this is a ﬁrst-hit
+223   result, not a response/persistence assay.
+
+224   6 Limitations
+
+225   All tasks are algorithmic certiﬁcates; the real-model study uses one 1.5B model and two strategy
+226   pairs. Natural reasoning, code, proofs, and larger models remain untested. Sampled zero is bounded,
+227   not literal zero probability. The matched-H analysis covaries depth and duration; the two-seed syn-
+228   thetic response/persistence assay uses off-policy demonstrations, depth-dependent endogenous me-
+229   diator hits, unmatched F=0 rollout counts, and incomplete nontarget controls. Sorting ladder runs
+230   share checkpoints and heterogeneous budgets, so Fisher tests are descriptive. The three-seed real-
+231   model standardized assay is also off-policy, uses one intervention strength, and compares different
+232   checkpoints; near–mid ordering is therefore not a continuous dose-response and cannot isolate sup-
+233   port from other checkpoint differences. Cue-conditional assays test executability only under the
+234   supplied cue, and positive-band washout follows an exogenous update.
+235   Checkpoint bands can differ in plasticity, calibration, sharpness, representations, or optimizer state
+236   as well as measured support [12, 11, 21]. These are confounds for any causal interpretation of re-
+237   sponse separation and motivate factorial interventions that vary support while matching broader
+238   checkpoint properties. Contemporaneous positive evidence also bounds the narrative: SESA,
+239   BREAD, ReLIFT, No Prompt Left Behind, HDPO, and LatentRevise recover signal using sequen-
+240   tial sampling, expert guidance, targeted SFT, advantage shaping, privileged distillation, or latent
+241   revision [14, 37, 25, 16, 6, 7], and RL can build reusable composed procedures when suitable prim-
+242   itive stepping stones are organized in pretraining [1]. We therefore neither claim a pure on-policy
+243   response mechanism nor that collapse is generally irreversible or that RL cannot form new strate-
+
+                                                             6
+244   gies. APO, UCPO, entropy bonuses, replay, other intervention strengths, and other checkpoints may
+245   move the observed boundary.
+
+246   7 Conclusion
+247   We introduce a trace-certiﬁed strategy-level erase–revive protocol for support-constrained on-policy
+248   RL. Standard binomial/Poisson accounting provides a ﬁnite-budget ﬁrst-hit reference; ﬁxed off-
+249   policy seeding followed by washout assays checkpoint response and post-seeding persistence. In
+250   synthetic and real-model ladders, cue-conditional executability coexists with zero measured neutral-
+251   prompt sampling. Under one matched-stream sorting intervention, assay-zero checkpoints remain
+252   below the neutral sampling ﬂoor while measured-positive checkpoints respond and then self-amplify
+253   during neutral on-policy washout, yielding reproducible checkpoint-band response separation rather
+254   than a support-only causal law. These results reinforce prior recommendations to preserve and
+255   measure rollout coverage and choose SFT-to-RL checkpoints with downstream exploration in mind
+256   [18, 36, 21]; they do not present those recommendations as new.
+257   Broader impact. Coverage-aware curation may retain rare valid behavior and improve diagnosis,
+258   but can preserve undesirable behavior and create false conﬁdence under incomplete taxonomies; we
+259   support monitoring, not indiscriminate preservation.
+
+                                                       7
+      Figure 3: Technical-appendix retained-support pilot control. Assay-zero arms remain unrecovered
+      within the tested pilot budget, whereas the two tested retained-dose arms amplify; three dose settings
+      do not identify a continuous response curve or threshold.
+
+                assay                               assay-zero result                   retained-support result
+                target-only pilot              0 in 3 seeds plus cross-over dose 0.05: 0.47±0.06; dose 0.2: 0.84±0.03
+                sharing sweep, share 0/0.6/0.9     0/102k at each level                  dose 0.05: 0.40/0.63/0.96
+                dense reward, share 0/0.9         0 complete target/102k    partial-match score rises 0.10→0.29 / 0.31→0.52
+                any-valid reward                 target remains near zero          even nominal dose 0.2 ends near zero
+
+260   A Technical Details and Additional Results
+
+261   A.1   Synthetic protocol and objective
+
+262   The transducer testbed uses K = 4, n = 16, vocabulary size V = 8, eight states, checksum length
+263   C = 2, and completion length 20. The six-layer decoder has width 256, eight heads, feed-forward
+264   width 1024, no dropout, and 4.8M parameters. Full SFT uses 4,000 prompts, batch 256, 40 epochs,
+265   and AdamW at 5 × 10−4 ; erase SFT continues from that checkpoint at the stated dose.
+266   Standard revival uses group size 16, 32 prompts/update, 200 updates, AdamW at 10−4 , temperature
+267   1.0, top-p 1.0, and 8,000 evaluation rollouts. For every mixed-reward group, Layer 1 minimizes
+268   the group-normalized REINFORCE loss plus 0.01 · mean(lp − lpref ) over samples with nonzero
+269   normalized advantage. Because the auxiliary term is evaluated only on this selected set and omits
+270   the requirements of a KL estimator, it is merely an auxiliary sequence-log-probability term. Zero-hit
+271   target-only groups have all rewards and advantages equal to zero, nused = 0, and no optimizer step.
+272   The survival sweep varies dose 0.12,0.16,0.20,0.30,0.40,0.50, temperature 0.8,1.0,1.2,
+273   and 50–1,600 updates, with 25.6k–819k rollouts/run. It has three seeds in 75 cells and one
+274   seed in one high-budget cell; 228 raw rows deduplicate to 226 conﬁgurations. The per-dose
+275   table, Poisson bins, individual-run hit counts, and descriptive ﬁtted H50 values are retained in
+276   review-stage/l1/survival_law_summary.json and all_rows.jsonl; ﬁtted values are not
+277   mechanistic estimates.
+
+                                                                        8
+                        H bin (geometric mean) empirical any-hit             1 − exp(−H)                 n
+                        0.27                          1/3                          0.23                   3
+                        0.53                          5/9                          0.41                    9
+                        1.27                         14/15                         0.72                   15
+                        at least 2.0 (pooled)       199/199        approximately 0.991 (mean prediction) 199
+
+                                                  dose    mean ppre
+                                                                s       recovered
+                                                  0.12   1.7 × 10−5       0/36
+                                                  0.16   6.9 × 10−5       0/36
+                                                  0.20   2.2 × 10−4       2/46
+                                                  0.30   1.9 × 10−3       17/36
+                                                  0.40   6.5 × 10−3       35/36
+                                                  0.50   1.3 × 10−2       36/36
+
+278   A.2   Pilot retained-support and repeated controls
+
+279   These pilot retained-support results are controls; the main text retains only their compact synthesis.
+280   The detailed pilot ﬁgure is review-stage/l1/dose_response.png; its three tested dose settings
+281   do not identify a continuous response curve or threshold.
+
+282   A.3   Expected-hit and residual-support tables
+
+283   Temperature changes measured support by less than two-fold and non-monotonically in the exam-
+284   ined cells. A hierarchical analysis jointly adjusting for H, budget, temperature, and shared check-
+285   points is future work.
+
+286   A.4   Fixed off-policy-seeding-and-washout protocol and controls
+
+287   Each update has 32 prompts and 32 total slots/group. During 150 intervention updates, F=20 re-
+288   serves 20 slots for veriﬁer-valid oracle target demonstrations and samples 12 on-policy slots; 50
+289   washout updates then sample all 32 slots on-policy. Thus F=20 uses 150 · 32 · 12 + 50 · 32 · 32 =
+290   108, 800 on-policy rollouts, while F=0 uses 200 · 32 · 32 = 204, 800. Both use AdamW 10−4 ,
+291   temperature 1.0, top-p 1.0, and the Layer-1 auxiliary coefﬁcient 0.01. Each checkpoint is evaluated
+292   with 16,000 rollouts before intervention, at washout start, and afterward. Assay-zero has 0/16k and
+293   rule-of-three U B = 1.875 × 10−4 ; ﬁgures place this at 10−5 solely to show it on a logarithmic-like
+294   axis.
+295   Net growth is ﬁnal support minus measured pre-support; for assay-zero the implementation conser-
+296   vatively subtracts its upper bound. The self-sustained indicator requires ﬁnal support above 10−3
+297   and above three times the pre-training 95% bound. The natural diagnostic rejection-samples target
+298   traces but falls back to oracle traces when the pool is empty and records nat_shortfall; it is not a
+299   pure-natural equal-quota arm. Reward-zero nontarget injection was run only at the two intermediate
+300   depths. The F=0 subtraction shown in exploratory analysis is not a matched treatment contrast.
+
+301   A.5   Sorting protocol and budget audit
+
+302   Sorting uses length-ﬁve permutations. SFT uses 16,000 examples, three epochs, batch 16, AdamW
+303   10−4 , and LoRA rank 32/alpha 64. Collapse uses 120 updates, group 4, and eight prompts/update.
+304   Residual checkpoints use light target-trajectory SFT (batch 4, learning rate 3×10−6 ) and are selected
+305   by measured support. Revival uses group 6, 12 prompts/update, temperature 0.8, top-p 0.95, AdamW
+306   5 × 10−5 , and no auxiliary reference term. Of 31 runs, 26 use 40 updates, four use 100, and one uses
+307   30. Assay-zero and near-ﬂoor checkpoints use 24,000-rollout remeasurement; most higher bands
+308   use 2,000 unless remeasured. Final evaluations use 2,000 rollouts; recovery means ﬁnal neutral
+309   target support at least 0.5.
+310   The heterogeneous pooled Fisher table is [[0,8],[22,1]].                  The 40-update table is
+311   [[0,7],[18,1]]. Both treat optimizer runs as independent despite reused checkpoints and are
+312   therefore descriptive. The lowest positive band contains one failed seed with no online hit.
+
+                                                                   9
+      Figure 4: Technical-appendix sorting residual-support ladder. Both directions separate the tested
+      assay-zero and positive bands; the bracket between the assay-zero upper bound (< 0.0125%) and the
+      lowest measured-positive band (approximately 0.22%) is unresolved. Assay-zero points pool raw-
+      collapse and seeded-zero checkpoint histories for display without assuming mechanistic equivalence.
+      Budgets are heterogeneous (26 runs at 40 updates, four at 100, one at 30).
+
+313   A.6   Standardized real-model intervention
+
+314   The sorting response/persistence assay uses raw-collapse, near, and mid checkpoints from the exist-
+315   ing ladder. For each intervention group, the prompt is neutral and G = 6: one canonical veriﬁer-
+316   valid INS completion has reward 1 and ﬁve canonical veriﬁer-valid SEL completions have reward
+317   0. There are 12 groups in one intervention update, hence 12 target and 60 nontarget oracle slots.
+318   All 72 completions are off-policy; there are no intervention-time rollouts and no importance correc-
+319   tion. Float64 group-normalized advantages weight current-checkpoint sequence log probabilities,
+320   and AdamW takes one step at learning rate 1 × 10−5 with no KL term. This is a standardized
+321   contrastive update, not on-policy GRPO.
+322   Each matched update seed (996–998) reinitializes the task-key stream identically across bands, so
+323   keys, prompts, nominal slots, completions, and rewards are byte-identical; the stored intervention-
+324   stream SHA-256 agrees within seed. The mandatory washout has ten update attempts, 12
+325   prompts/update, six fresh neutral samples/group, temperature 0.8, top-p 0.95, and no oracle slots
+326   (720 on-policy samples total). Zero-variance groups are skipped, explaining zero washout opti-
+327   mizer steps in raw-collapse runs. Boundary evaluations in the original runs use 2,000 neutral and
+328   200 forced samples. The reported neutral endpoints instead come from independent 24,000-task re-
+329   measurements with ﬁxed task and generation seeds; uncertainty across training seeds is the sample
+330   standard deviation. Zero-count upper bounds are exact one-sided Clopper–Pearson 95% bounds.
+
+331   A.7   Tree protocol and appendix ﬁgure
+
+332   Tree inputs have 8–12 nodes, branching factor at most three, and depth at most four. SFT uses
+333   3,000 examples, one epoch, batch 16, and AdamW 10−4 ; revival uses the same LoRA and RL
+334   settings as sorting, with 100 updates and 7,200 rollouts. Adversarial checks reject 3,000/3,000 BFS-
+335   to-DFS relabels and 3,000/3,000 stitched traces; six tamper classes are each rejected 1,000/1,000.
+336   In review-stage/l3/l3_revival.png, zero is plotted at 10−4 for visibility, not as a measured
+337   probability. Only archived endpoint and revival result ﬁles support the reported table.
+
+                                                      10
+      Figure 5: Technical-appendix tree-search result. The assay-zero DFS arm receives no neutral on-
+      policy hit; positive tested residual arms recover. Zero is displayed at 10−4 only for visualization.
+338   A.8   Compute and software
+
+339   Experiments ran on NVIDIA A800-SXM4-80GB GPUs with Python 3.10.14, PyTorch 2.3.1+cu121,
+340   Transformers 4.49.0, PEFT 0.19.1, NumPy 1.26.4, SciPy 1.15.3, and Matplotlib 3.10.9. Synthetic
+341   sweep cells and real-model LoRA runs use one GPU each. Historical wall-clock time was not
+342   recorded consistently.
+
+343   B Artifact Map
+344   This is a path map of the current internal snapshot. paper/ARTIFACT_MANIFEST.json records
+345   SHA-256 digests for the paper, core ﬁgures and summaries, synthetic forced-hit results, the complete
+346   lightweight standardized-oracle archive, and tree-search revival results; large checkpoints remain in
+347   persistent run storage and are not duplicated in the manifest.
+348   • Paper build: paper/paper_draft.md, paper/build_paper.py, paper/references.bib,
+349     paper/checklist.tex;        build with python3 paper/build_paper.py && tectonic
+350    -X compile paper/main.tex. Before packaging supplementary artifacts, run python3
+351     code/sanitize_artifacts.py –root ., then refresh checksums with python3
+352     code/build_artifact_manifest.py.
+353   • Layer-1 task/training: code/task.py, code/model.py, code/sft.py, code/grpo.py,
+354     code/aggregate.py; pilot/share/dense drivers are code/repro.sh, code/share_sweep.sh,
+355     and code/dense_ctrl.sh.
+356   • Layer-1 survival sweep: code/sft_dose_one.sh, code/measure_qs_multitemp.py,
+357     code/survival_law_run.py,             code/grid_one.sh,            code/grid_ext_one.sh,
+358     code/survival_law_final.py;            data     are     review-stage/l1/all_rows.jsonl
+359     and       review-stage/l1/survival_law_summary.json;                  Figure       1    is
+360     review-stage/l1/survival_law_sweep.png; checkpoints/grid outputs are in persistent
+361     run storage at runs/ssf-l1-survival/.
+362   • Synthetic        exogenous-seeding-and-washout:                code/forced_hit_assay.py,
+363     code/forced_hit_sweep.sh,             code/plot_forced_hit.py;              per-run    re-
+364     sults     are     review-stage/l1/forcedhit/*/result.json;               Figure      2  is
+365     review-stage/l1/forcedhit/forced_hit.png; full outputs are in persistent run stor-
+366     age at runs/ssf-l1-forcedhit/.
+367   • Sorting task and training: code/l2_sort.py, code/l2_sft.py, code/l2_grpo.py,
+368     code/l2_seed_dose.py,            code/l2_interp.py,            code/l2_ladder_driver.sh,
+369     code/l2_revival.sh.
+370   • Sorting     index,    remeasurement,        and     plotting:      code/l2_remeasure.py,
+371     code/l2_remeasure_driver.sh, code/build_l2_index.py, code/plot_l2_ladder.py,
+372     code/plot_l2_revival.py;           inputs/results    are     review-stage/l2/remeasure/,
+373     review-stage/l2/ladder_runs/,                   review-stage/l2/l2_ladder_index.json,
+374     and review-stage/l2/l2_ladder_summary.json; the technical-appendix ladder is
+375     review-stage/l2/l2_ladder.png; checkpoint backups are in persistent run storage at
+376     runs/ssf-l2-ckpts/.
+
+                                                       11
+377   • Real-model standardized response/persistence assay: code/l2_forced_hit_assay.py,
+378     code/l2_forced_hit_driver.sh,        code/l2_standardized_remeasure.sh,              and
+379     code/summarize_l2_standardized.py; archived run outputs, 24k remeasurements, sum-
+380     mary, and integrity hashes are review-stage/l2/standardized-oracle/, speciﬁcally
+381     runs/, remeasure/, summary.json, and SHA256SUMS; full checkpoints remain in persistent
+382     run storage at runs/ssf-l2-standardized-oracle-calibration/.
+383   • Tree-search task and results:           code/l3_tree.py,      code/l3_selfcheck.py,
+384     code/l3_sft.py, code/l3_grpo.py, code/l3_seed_dose.py, code/l3_stage3.sh,
+385     code/l3_revival.sh, and code/plot_l3_revival.py; result/histogram ﬁles and ap-
+386     pendix ﬁgure are in review-stage/l3/; checkpoint backups are in persistent run storage at
+387     runs/ssf-l3-ckpts/l3_sft_smoke,l3_collapse_u6,seeds,revival.
+388   • Experiment and novelty records:          refine-logs/EXPERIMENT_TRACKER.md and
+389     refine-logs/NOVELTY_AUDIT.md.
+390   code/repro.sh reproduces only the Layer-1 pilot seed/cross-over slice; it is not a full-paper repro-
+391   duction entry point. Full reproduction uses the per-experiment drivers listed above.
+
+392   References
+393    [1] Azwar Abdulsalam, Nishil Patel, and Andrew Saxe. RL post-training builds compositional
+394        reasoning strategies. arXiv preprint arXiv:2607.07646, 2026. URL https://arxiv.org/
+395        abs/2607.07646.
+396    [2] Anonymous ACL ARR Submission. Diverse reasoning paths matter: Symbolic equivalence
+397        augmentation for enhancing RL exploration. ACL ARR 2026 March submission, 2026. URL
+398        https://openreview.net/forum?id=yxXrL9r5uS.
+399    [3] Siddharth Aphale and Kelly Liu. SFT overtraining predicts rank inversion via entropy col-
+400        lapse under RLVR. arXiv preprint arXiv:2606.18487, 2026. URL https://arxiv.org/
+401        abs/2606.18487.
+402    [4] Mingyang Chen, Linzhuang Sun, Tianpeng Li, Haoze Sun, Yijie Zhou, Chenzheng Zhu,
+403        Haofen Wang, Jeff Z. Pan, Wen Zhang, Huajun Chen, Fan Yang, Zenan Zhou, and Weipeng
+404        Chen. ReSearch: Learning to reason with search for LLMs via reinforcement learning. arXiv
+405        preprint arXiv:2503.19470, 2025. URL https://arxiv.org/abs/2503.19470.
+406    [5] Yijie Chen, Yijin Liu, and Fandong Meng. SED-SFT: Selectively encouraging diversity in
+407        supervised ﬁne-tuning. arXiv preprint arXiv:2602.07464, 2026. URL https://arxiv.org/
+408        abs/2602.07464.
+409    [6] Ken Ding. HDPO: Hybrid distillation policy optimization via privileged self-distillation. arXiv
+410        preprint arXiv:2603.23871, 2026. URL https://arxiv.org/abs/2603.23871.
+411    [7] Yiqiu Guo, Xueting Han, Qi Jia, Guangtao Zhai, and Jing Bai. LatentRevise: Learning from
+412        zero-hit reasoning. arXiv preprint arXiv:2606.29938, 2026. URL https://arxiv.org/abs/
+413        2606.29938.
+414    [8] Shengyuan Hu, Yiwei Fu, Zhiwei Steven Wu, and Virginia Smith. Unlearning or obfuscating?
+415        jogging the memory of unlearned LLMs via benign relearning. In International Conference on
+416        Learning Representations, 2025. URL https://arxiv.org/abs/2406.13356.
+417    [9] Sheng Jia, Xiao Wang, and Shiva Prasad Kasiviswanathan. Training large language models
+418        to reason in parallel with global forking tokens. In International Conference on Learning
+419        Representations, 2026. URL https://arxiv.org/abs/2510.05132.
+420   [10] Bowen Jin, Hansi Zeng, Zhenrui Yue, Jinsung Yoon, Sercan Arik, Dong Wang, Hamed
+421        Zamani, and Jiawei Han. Search-R1: Training LLMs to reason and leverage search en-
+422        gines with reinforcement learning. arXiv preprint arXiv:2503.09516, 2025. URL https:
+423        //arxiv.org/abs/2503.09516.
+424   [11] Hangzhan Jin, Sitao Luan, Tianwei Ni, Sicheng Lyu, Guillaume Rabusseau, Reihaneh Rab-
+425        bany, Doina Precup, and Mohammad Hamdaqa. RL ﬁne-tuning heals OOD forgetting in SFT.
+426        arXiv preprint arXiv:2509.12235, 2025. URL https://arxiv.org/abs/2509.12235.
+
+                                                      12
+427   [12] Hangzhan Jin, Sicheng Lv, Sifan Wu, and Mohammad Hamdaqa. RL is neither a panacea nor
+428        a mirage: Understanding supervised vs. reinforcement learning ﬁne-tuning for LLMs. arXiv
+429        preprint arXiv:2508.16546, 2025. URL https://arxiv.org/abs/2508.16546.
+
+430   [13] Feiyang Kang, Michael Kuchnik, Karthik Padthe, Marin Vlastelica, Ruoxi Jia, Carole-Jean Wu,
+431        and Newsha Ardalani. Quagmires in SFT-RL post-training: When high SFT scores mislead
+432        and what to use instead. arXiv preprint arXiv:2510.01624, 2025. URL https://arxiv.org/
+433        abs/2510.01624.
+
+434   [14] Shijia Kang and Muhan Zhang. The road less traveled: Enhancing exploration in LLMs via
+435        sequential sampling. arXiv preprint arXiv:2510.15502, 2025. URL https://arxiv.org/
+436        abs/2510.15502.
+
+437   [15] Constantinos Karouzos, Xingwei Tan, and Nikolaos Aletras. Where does output diversity
+438        collapse in post-training? arXiv preprint arXiv:2604.16027, 2026. URL https://arxiv.
+439        org/abs/2604.16027.
+
+440   [16] Thanh-Long V. Le, Myeongho Jeon, Kim Vu, Viet Lai, and Eunho Yang. No prompt left
+441        behind: Exploiting zero-variance prompts in LLM reinforcement learning via entropy-guided
+442        advantage shaping. arXiv preprint arXiv:2509.21880, 2025. URL https://arxiv.org/abs/
+443        2509.21880.
+
+444   [17] Chanuk Lee, Sangwoo Park, Minki Kang, and Sung Ju Hwang. Nudging beyond the comfort
+445        zone: Efﬁcient strategy-guided exploration for RLVR. arXiv preprint arXiv:2605.15726, 2026.
+446        URL https://arxiv.org/abs/2605.15726.
+
+447   [18] Xinran Li, Guangda Huzhang, Siqi Shen, Qing-Guo Chen, Zhao Xu, Weihua Luo, Kaifu Zhang,
+448        and Jun Zhang. Getting your LLMs ready for reinforcement learning with lightweight SFT. In
+449        International Conference on Learning Representations, 2026. URL https://openreview.
+450        net/forum?id=yezWGJmODg.
+
+451   [19] Yuan Li, Qi Luo, Xiaonan Li, Bufan Li, Qinyuan Cheng, Bo Wang, Yining Zheng, Yuxin
+452        Wang, Zhangyue Yin, and Xipeng Qiu. R3-RAG: Learning step-by-step reasoning and retrieval
+453        for LLMs via reinforcement learning. In Findings of the Association for Computational Lin-
+454        guistics: EMNLP 2025, 2025. URL https://aclanthology.org/2025.findings-emnlp.
+455        554/.
+
+456   [20] Ziniu Li, Congliang Chen, Tian Xu, Zeyu Qin, Jiancong Xiao, Zhi-Quan Luo, and Ruoyu Sun.
+457        Preserving diversity in supervised ﬁne-tuning of large language models. In International Con-
+458        ference on Learning Representations, 2025. URL https://arxiv.org/abs/2408.16673.
+
+459   [21] Runze Liu, Jiashun Liu, Xu Wan, Yuqian Fu, and Ling Pan. When RL fails after SFT: Rejuve-
+460        nating model plasticity for robust SFT-to-RL handoff. arXiv preprint arXiv:2606.09932, 2026.
+461        URL https://arxiv.org/abs/2606.09932.
+
+462   [22] Anamika Lochab, Bolian Li, and Ruqi Zhang. Uniform-correct policy optimization: Breaking
+463        RLVR’s indifference to diversity. arXiv preprint arXiv:2605.00365, 2026. URL https://
+464        arxiv.org/abs/2605.00365.
+
+465   [23] Max Ruiz Luyten and Mihaela van der Schaar. The reasoning–creativity trade-off: Toward
+466        creativity-driven problem solving. arXiv preprint arXiv:2601.00747, 2026. URL https://
+467        arxiv.org/abs/2601.00747.
+
+468   [24] Ellen Ma and Nikhil Anand. Irreducible supervision enables compositional generalization
+469        in post-training. In ICML 2026 Workshop on Compositional Learning, 2026. URL https:
+470        //openreview.net/forum?id=guVocuLqiQ.
+
+471   [25] Lu Ma, Hao Liang, Meiyi Qiang, Lexiang Tang, Xiaochen Ma, Zhen Hao Wong, Junbo Niu,
+472        Chengyu Shen, Runming He, Yanhao Li, Bin Cui, and Wentao Zhang. Learning what rein-
+473        forcement learning can’t: Interleaved online ﬁne-tuning for hardest questions. arXiv preprint
+474        arXiv:2506.07527, 2025. URL https://arxiv.org/abs/2506.07527.
+
+                                                     13
+475   [26] Kohsei Matsutani, Shota Takashiro, Gouki Minegishi, Takeshi Kojima, Yusuke Iwasawa, and
+476        Yutaka Matsuo. RL squeezes, SFT expands: A comparative study of reasoning LLMs. arXiv
+477        preprint arXiv:2509.21128, 2025. URL https://arxiv.org/abs/2509.21128.
+478   [27] Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Xiao Bi, Haowei Zhang,
+479        Mingchuan Zhang, Y. K. Li, Y. Wu, and Daya Guo. DeepSeekMath: Pushing the limits of
+480        mathematical reasoning in open language models. arXiv preprint arXiv:2402.03300, 2024.
+481        URL https://arxiv.org/abs/2402.03300.
+482   [28] Huatong Song, Jinhao Jiang, Yingqian Min, Jie Chen, Zhipeng Chen, Wayne Xin Zhao, Lei
+483        Fang, and Ji-Rong Wen. R1-Searcher: Incentivizing the search capability in LLMs via re-
+484        inforcement learning. arXiv preprint arXiv:2503.05592, 2025. URL https://arxiv.org/
+485        abs/2503.05592.
+486   [29] Hao Wang, Hao Gu, Hongming Piao, Kaixiong Gong, Yuxiao Ye, Xiangyu Yue, Sirui Han,
+487        Yike Guo, and Dapeng Wu. Learning while staying curious: Entropy-preserving super-
+488        vised ﬁne-tuning via adaptive self-distillation for large reasoning models. arXiv preprint
+489        arXiv:2602.02244, 2026. URL https://arxiv.org/abs/2602.02244.
+490   [30] Tianyi Wang, Long Li, Hongcan Guo, Yibiao Chen, Yixia Li, Yong Wang, Yun Chen, and
+491        Guanhua Chen. Anchored policy optimization: Mitigating exploration collapse via support-
+492        constrained rectiﬁcation. In International Conference on Machine Learning, 2026. URL
+493        https://arxiv.org/abs/2602.05717.
+494   [31] Fang Wu, Weihao Xuan, Ximing Lu, Mingjie Liu, Yi Dong, Zaid Harchaoui, and Yejin
+495        Choi. The invisible leash: Why RLVR may or may not escape its origin. arXiv preprint
+496        arXiv:2507.14843, 2025. URL https://arxiv.org/abs/2507.14843.
+497   [32] Xiaoyu Xu, Xiang Yue, Yang Liu, Qingqing Ye, Huadi Zheng, Peizhao Hu, Minxin Du,
+498        and Haibo Hu. Unlearning isn’t deletion: Investigating reversibility of machine unlearning
+499        in LLMs. arXiv preprint arXiv:2505.16831, 2025. URL https://arxiv.org/abs/2505.
+500        16831.
+501   [33] An Yang, Beichen Zhang, Binyuan Hui, Bofei Gao, Bowen Yu, Chengpeng Li, Dayiheng Liu,
+502        Jianhong Tu, Jingren Zhou, Junyang Lin, Keming Lu, Mingfeng Xue, Runji Lin, Tianyu Liu,
+503        Xingzhang Ren, and Zhenru Zhang. Qwen2.5-Math technical report: Toward mathematical
+504        expert model via self-improvement. arXiv preprint arXiv:2409.12122, 2024. URL https:
+505        //arxiv.org/abs/2409.12122.
+506   [34] Zheng Yuan, Hongyi Yuan, Chengpeng Li, Guanting Dong, Keming Lu, Chuanqi Tan, Chang
+507        Zhou, and Jingren Zhou. Scaling relationship on learning mathematical reasoning with large
+508        language models. arXiv preprint arXiv:2308.01825, 2023. URL https://arxiv.org/abs/
+509        2308.01825.
+510   [35] Yang Yue, Zhiqi Chen, Rui Lu, Andrew Zhao, Zhaokai Wang, Shiji Song, and Gao Huang.
+511        Does reinforcement learning really incentivize reasoning capacity in LLMs beyond the base
+512        model? In Advances in Neural Information Processing Systems, 2025. URL https://arxiv.
+513        org/abs/2504.13837. Oral.
+514   [36] Dylan Zhang, Yufeng Xu, Haojin Wang, Qingzhi Chen, and Hao Peng. Good SFT optimizes
+515        for SFT, better SFT prepares for reinforcement learning. arXiv preprint arXiv:2602.01058,
+516        2026. URL https://arxiv.org/abs/2602.01058.
+517   [37] Xuechen Zhang, Zijian Huang, Yingcong Li, Chenshun Ni, Jiasi Chen, and Samet Oymak.
+518        BREAD: Branched rollouts from expert anchors bridge SFT & RL for reasoning. arXiv
+519        preprint arXiv:2506.17211, 2025. URL https://arxiv.org/abs/2506.17211.
+
+520   NeurIPS Paper Checklist
+521   1. Claims
+522      Question: Do the main claims made in the abstract and introduction accurately reﬂect the paper’s
+523      contributions and scope?
+
+                                                      14
+524      Answer: [Yes]
+525      Justiﬁcation: The abstract and Sections 1 and 7 treat support constraints, zero-hit signal
+526      starvation, and diversity-aware handoff as prior art; they scope the contribution to a trace-
+527      certiﬁed strategy-level erase–revive protocol, ﬁnite-budget calibration, and ﬁxed off-policy re-
+528      sponse/persistence assays. Section 6 states the resulting causal and generalization limits.
+529      Guidelines:
+530      • The answer [N/A] means that the abstract and introduction do not include the claims made in
+531        the paper.
+532      • The abstract and/or introduction should clearly state the claims made, including the contribu-
+533        tions made in the paper and important assumptions and limitations. A [No] or [N/A] answer to
+534        this question will not be perceived well by the reviewers.
+535      • The claims made should match theoretical and experimental results, and reﬂect how much the
+536        results can be expected to generalize to other settings.
+537      • It is ﬁne to include aspirational goals as motivation as long as it is clear that these goals are not
+538        attained by the paper.
+539   2. Limitations
+540      Question: Does the paper discuss the limitations of the work performed by the authors?
+541      Answer: [Yes]
+542      Justiﬁcation: Section 6 discusses task and model scale, sampled-zero uncertainty, checkpoint
+543      dependence, small seed counts, off-policy intervention scope, checkpoint plasticity confounds,
+544      contemporaneous recovery methods and positive compositional counterevidence, and why the
+545      response/persistence assay does not establish continuous dose response, support-only causality,
+546      a pure on-policy mechanism, or general irreversibility.
+547      Guidelines:
+548      • The answer [N/A] means that the paper has no limitation while the answer [No] means that the
+549        paper has limitations, but those are not discussed in the paper.
+550      • The authors are encouraged to create a separate “Limitations” section in their paper.
+551      • The paper should point out any strong assumptions and how robust the results are to viola-
+552        tions of these assumptions (e.g., independence assumptions, noiseless settings, model well-
+553        speciﬁcation, asymptotic approximations only holding locally). The authors should reﬂect on
+554        how these assumptions might be violated in practice and what the implications would be.
+555      • The authors should reﬂect on the scope of the claims made, e.g., if the approach was only
+556        tested on a few datasets or with a few runs. In general, empirical results often depend on
+557        implicit assumptions, which should be articulated.
+558      • The authors should reﬂect on the factors that inﬂuence the performance of the approach. For
+559        example, a facial recognition algorithm may perform poorly when image resolution is low or
+560        images are taken in low lighting. Or a speech-to-text system might not be used reliably to
+561        provide closed captions for online lectures because it fails to handle technical jargon.
+562      • The authors should discuss the computational efﬁciency of the proposed algorithms and how
+563        they scale with dataset size.
+564      • If applicable, the authors should discuss possible limitations of their approach to address prob-
+565        lems of privacy and fairness.
+566      • While the authors might fear that complete honesty about limitations might be used by review-
+567        ers as grounds for rejection, a worse outcome might be that reviewers discover limitations that
+568        aren’t acknowledged in the paper. The authors should use their best judgment and recognize
+569        that individual actions in favor of transparency play an important role in developing norms
+570        that preserve the integrity of the community. Reviewers will be speciﬁcally instructed to not
+571        penalize honesty concerning limitations.
+572   3. Theory assumptions and proofs
+573      Question: For each theoretical result, does the paper provide the full set of assumptions and a
+574      complete (and correct) proof?
+575      Answer: [N/A]
+576      Justiﬁcation: The paper presents an empirical account and no formal theorem or proof.
+577      Guidelines:
+578      • The answer [N/A] means that the paper does not include theoretical results.
+579      • All the theorems, formulas, and proofs in the paper should be numbered and cross-referenced.
+580      • All assumptions should be clearly stated or referenced in the statement of any theorems.
+
+                                                         15
+581      • The proofs can either appear in the main paper or the supplemental material, but if they appear
+582        in the supplemental material, the authors are encouraged to provide a short proof sketch to
+583        provide intuition.
+584      • Inversely, any informal proof provided in the core of the paper should be complemented by
+585        formal proofs provided in appendix or supplemental material.
+586      • Theorems and Lemmas that the proof relies upon should be properly referenced.
+587   4. Experimental result reproducibility
+588      Question: Does the paper fully disclose all the information needed to reproduce the main experi-
+589      mental results of the paper to the extent that it affects the main claims and/or conclusions of the
+590      paper (regardless of whether the code and data are provided or not)?
+591      Answer: [Yes]
+592      Justiﬁcation: Section 3 and Appendix A specify the tasks, models, training protocols, decoding,
+593      evaluation, statistical deﬁnitions, and the exact standardized off-policy intervention and pure on-
+594      policy washout; Appendix B maps the corresponding scripts and archived results.
+595      Guidelines:
+596      • The answer [N/A] means that the paper does not include experiments.
+597      • If the paper includes experiments, a [No] answer to this question will not be perceived well by
+598        the reviewers: Making the paper reproducible is important, regardless of whether the code and
+599        data are provided or not.
+600      • If the contribution is a dataset and/or model, the authors should describe the steps taken to
+601        make their results reproducible or veriﬁable.
+602      • Depending on the contribution, reproducibility can be accomplished in various ways. For
+603        example, if the contribution is a novel architecture, describing the architecture fully might
+604        sufﬁce, or if the contribution is a speciﬁc model and empirical evaluation, it may be necessary
+605        to either make it possible for others to replicate the model with the same dataset, or provide
+606        access to the model. In general. releasing code and data is often one good way to accomplish
+607        this, but reproducibility can also be provided via detailed instructions for how to replicate the
+608        results, access to a hosted model (e.g., in the case of a large language model), releasing of a
+609        model checkpoint, or other means that are appropriate to the research performed.
+610      • While NeurIPS does not require releasing code, the conference does require all submissions
+611        to provide some reasonable avenue for reproducibility, which may depend on the nature of the
+612        contribution. For example
+613         (a) If the contribution is primarily a new algorithm, the paper should make it clear how to
+614              reproduce that algorithm.
+615         (b) If the contribution is primarily a new model architecture, the paper should describe the
+616              architecture clearly and fully.
+617         (c) If the contribution is a new model (e.g., a large language model), then there should either
+618              be a way to access this model for reproducing the results or a way to reproduce the model
+619              (e.g., with an open-source dataset or instructions for how to construct the dataset).
+620         (d) We recognize that reproducibility may be tricky in some cases, in which case authors are
+621              welcome to describe the particular way they provide for reproducibility. In the case of
+622              closed-source models, it may be that access to the model is limited in some way (e.g.,
+623              to registered users), but it should be possible for other researchers to have some path to
+624              reproducing or verifying the results.
+625   5. Open access to data and code
+626      Question: Does the paper provide open access to the data and code, with sufﬁcient instructions
+627      to faithfully reproduce the main experimental results, as described in supplemental material?
+628      Answer: [No]
+629      Justiﬁcation: Appendix B maps the current internal code and evidence paths, and the artifact
+630      manifest covers the paper plus core lightweight evidence; large checkpoints remain in persistent
+631      storage, and a public anonymous repository has not yet been attached.
+632      Guidelines:
+633      • The answer [N/A] means that paper does not include experiments requiring code.
+634      • Please see the NeurIPS code and data submission guidelines (https://neurips.cc/
+635        public/guides/CodeSubmissionPolicy) for more details.
+636      • While we encourage the release of code and data, we understand that this might not be possible,
+637        so [No] is an acceptable answer. Papers cannot be rejected simply for not including code, unless
+638        this is central to the contribution (e.g., for a new open-source benchmark).
+
+                                                       16
+639      • The instructions should contain the exact command and environment needed to run to repro-
+640        duce the results. See the NeurIPS code and data submission guidelines (https://neurips.
+641        cc/public/guides/CodeSubmissionPolicy) for more details.
+642      • The authors should provide instructions on data access and preparation, including how to access
+643        the raw data, preprocessed data, intermediate data, and generated data, etc.
+644      • The authors should provide scripts to reproduce all experimental results for the new proposed
+645        method and baselines. If only a subset of experiments are reproducible, they should state which
+646        ones are omitted from the script and why.
+647      • At submission time, to preserve anonymity, the authors should release anonymized versions (if
+648        applicable).
+649      • Providing as much information as possible in supplemental material (appended to the paper) is
+650        recommended, but including URLs to data and code is permitted.
+651   6. Experimental setting/details
+652      Question: Does the paper specify all the training and test details (e.g., data splits, hyperparame-
+653      ters, how they were chosen, type of optimizer) necessary to understand the results?
+654      Answer: [Yes]
+655      Justiﬁcation: Appendix A reports hyperparameters, model conﬁguration, decoding, evaluation
+656      sample sizes, software, hardware, matched-stream construction, intervention estimator, and
+657      optimizer-step accounting.
+658      Guidelines:
+659      • The answer [N/A] means that the paper does not include experiments.
+660      • The experimental setting should be presented in the core of the paper to a level of detail that is
+661        necessary to appreciate the results and make sense of them.
+662      • The full details can be provided either with the code, in appendix, or as supplemental material.
+663   7. Experiment statistical signiﬁcance
+664      Question: Does the paper report error bars suitably and correctly deﬁned or other appropriate
+665      information about the statistical signiﬁcance of the experiments?
+666      Answer: [Yes]
+667      Justiﬁcation: The main results include seed counts, exact recovery counts, Fisher’s exact test,
+668      sample standard deviations across training seeds, paired seed differences, and exact one-sided
+669      Clopper–Pearson bounds; Section 6 identiﬁes shared-checkpoint and causal limitations.
+670      Guidelines:
+671      • The answer [N/A] means that the paper does not include experiments.
+672      • The authors should answer [Yes] if the results are accompanied by error bars, conﬁdence inter-
+673        vals, or statistical signiﬁcance tests, at least for the experiments that support the main claims of
+674        the paper.
+675      • The factors of variability that the error bars are capturing should be clearly stated (for example,
+676        train/test split, initialization, random drawing of some parameter, or overall run with given
+677        experimental conditions).
+678      • The method for calculating the error bars should be explained (closed form formula, call to a
+679        library function, bootstrap, etc.)
+680      • The assumptions made should be given (e.g., Normally distributed errors).
+681      • It should be clear whether the error bar is the standard deviation or the standard error of the
+682        mean.
+683      • It is OK to report 1-sigma error bars, but one should state it. The authors should preferably
+684        report a 2-sigma error bar than state that they have a 96% CI, if the hypothesis of Normality of
+685        errors is not veriﬁed.
+686      • For asymmetric distributions, the authors should be careful not to show in tables or ﬁgures
+687        symmetric error bars that would yield results that are out of range (e.g., negative error rates).
+688      • If error bars are reported in tables or plots, the authors should explain in the text how they were
+689        calculated and reference the corresponding ﬁgures or tables in the text.
+690   8. Experiments compute resources
+691      Question: For each experiment, does the paper provide sufﬁcient information on the computer
+692      resources (type of compute workers, memory, time of execution) needed to reproduce the experi-
+693      ments?
+694      Answer: [No]
+695      Justiﬁcation: Appendix A reports GPU type, memory, and per-run parallelization, but historical
+696      wall-clock timing was not captured consistently for every sweep cell.
+697      Guidelines:
+
+                                                        17
+698     • The answer [N/A] means that the paper does not include experiments.
+699     • The paper should indicate the type of compute workers CPU or GPU, internal cluster, or cloud
+700       provider, including relevant memory and storage.
+701     • The paper should provide the amount of compute required for each of the individual experi-
+702       mental runs as well as estimate the total compute.
+703     • The paper should disclose whether the full research project required more compute than the
+704       experiments reported in the paper (e.g., preliminary or failed experiments that didn’t make it
+705       into the paper).
+706  9. Code of ethics
+707     Question: Does the research conducted in the paper conform, in every respect, with the NeurIPS
+708     Code of Ethics https://neurips.cc/public/EthicsGuidelines?
+709     Answer: [Yes]
+710     Justiﬁcation: The work uses synthetic algorithmic data and open model assets and follows the
+711     NeurIPS Code of Ethics.
+712     Guidelines:
+713     • The answer [N/A] means that the authors have not reviewed the NeurIPS Code of Ethics.
+714     • If the authors answer [No], they should explain the special circumstances that require a devia-
+715       tion from the Code of Ethics.
+716     • The authors should make sure to preserve anonymity (e.g., if there is a special consideration
+717       due to laws or regulations in their jurisdiction).
+718 10. Broader impacts
+719     Question: Does the paper discuss both potential positive societal impacts and negative societal
+720     impacts of the work performed?
+721     Answer: [Yes]
+722     Justiﬁcation: Section 7 discusses beneﬁts for retaining rare valid behavior and risks from preserv-
+723     ing undesirable behaviors, increased curation cost, and incomplete strategy taxonomies.
+724     Guidelines:
+725     • The answer [N/A] means that there is no societal impact of the work performed.
+726     • If the authors answer [N/A] or [No], they should explain why their work has no societal impact
+727       or why the paper does not address societal impact.
+728     • Examples of negative societal impacts include potential malicious or unintended uses (e.g., dis-
+729       information, generating fake proﬁles, surveillance), fairness considerations (e.g., deployment
+730       of technologies that could make decisions that unfairly impact speciﬁc groups), privacy consid-
+731       erations, and security considerations.
+732     • The conference expects that many papers will be foundational research and not tied to partic-
+733       ular applications, let alone deployments. However, if there is a direct path to any negative
+734       applications, the authors should point it out. For example, it is legitimate to point out that
+735       an improvement in the quality of generative models could be used to generate Deepfakes for
+736       disinformation. On the other hand, it is not needed to point out that a generic algorithm for
+737       optimizing neural networks could enable people to train models that generate Deepfakes faster.
+738     • The authors should consider possible harms that could arise when the technology is being used
+739       as intended and functioning correctly, harms that could arise when the technology is being used
+740       as intended but gives incorrect results, and harms following from (intentional or unintentional)
+741       misuse of the technology.
+742     • If there are negative societal impacts, the authors could also discuss possible mitigation strate-
+743       gies (e.g., gated release of models, providing defenses in addition to attacks, mechanisms for
+744       monitoring misuse, mechanisms to monitor how a system learns from feedback over time, im-
+745       proving the efﬁciency and accessibility of ML).
+746 11. Safeguards
+747     Question: Does the paper describe safeguards that have been put in place for responsible release
+748     of data or models that have a high risk for misuse (e.g., pre-trained language models, image
+749     generators, or scraped datasets)?
+750     Answer: [N/A]
+751     Justiﬁcation: The experiments use synthetic algorithmic tasks, no personal data, and no high-risk
+752     deployment.
+753     Guidelines:
+754     • The answer [N/A] means that the paper poses no such risks.
+
+                                                       18
+755     • Released models that have a high risk for misuse or dual-use should be released with necessary
+756       safeguards to allow for controlled use of the model, for example by requiring that users adhere
+757       to usage guidelines or restrictions to access the model or implementing safety ﬁlters.
+758     • Datasets that have been scraped from the Internet could pose safety risks. The authors should
+759       describe how they avoided releasing unsafe images.
+760     • We recognize that providing effective safeguards is challenging, and many papers do not re-
+761       quire this, but we encourage authors to take this into account and make a best faith effort.
+762 12. Licenses for existing assets
+763     Question: Are the creators or original owners of assets (e.g., code, data, models), used in the
+764     paper, properly credited and are the license and terms of use explicitly mentioned and properly
+765     respected?
+766     Answer: [Yes]
+767     Justiﬁcation: Qwen2.5-Math-1.5B-Instruct is used under Apache License 2.0; all task data are
+768     generated by the authors.
+769     Guidelines:
+770     • The answer [N/A] means that the paper does not use existing assets.
+771     • The authors should cite the original paper that produced the code package or dataset.
+772     • The authors should state which version of the asset is used and, if possible, include a URL.
+773     • The name of the license (e.g., CC-BY 4.0) should be included for each asset.
+774     • For scraped data from a particular source (e.g., website), the copyright and terms of service of
+775       that source should be provided.
+776     • If assets are released, the license, copyright information, and terms of use in the package should
+777       be provided. For popular datasets, paperswithcode.com/datasets has curated licenses for
+778       some datasets. Their licensing guide can help determine the license of a dataset.
+779     • For existing datasets that are re-packaged, both the original license and the license of the de-
+780       rived asset (if it has changed) should be provided.
+781     • If this information is not available online, the authors are encouraged to reach out to the asset’s
+782       creators.
+783 13. New assets
+784     Question: Are new assets introduced in the paper well documented and is the documentation
+785     provided alongside the assets?
+786     Answer: [N/A]
+787     Justiﬁcation: The submission introduces synthetic tasks and veriﬁer code, but no public asset
+788     release accompanies the current anonymous manuscript; Appendix B documents the internal
+789     artifact layout for reproducibility.
+790     Guidelines:
+791     • The answer [N/A] means that the paper does not release new assets.
+792     • Researchers should communicate the details of the dataset/code/model as part of their submis-
+793       sions via structured templates. This includes details about training, license, limitations, etc.
+794     • The paper should discuss whether and how consent was obtained from people whose asset is
+795       used.
+796     • At submission time, remember to anonymize your assets (if applicable). You can either create
+797       an anonymized URL or include an anonymized zip ﬁle.
+798 14. Crowdsourcing and research with human subjects
+799     Question: For crowdsourcing experiments and research with human subjects, does the paper
+800     include the full text of instructions given to participants and screenshots, if applicable, as well as
+801     details about compensation (if any)?
+802     Answer: [N/A]
+803     Justiﬁcation: The work involves neither crowdsourcing nor human subjects.
+804     Guidelines:
+805     • The answer [N/A] means that the paper does not involve crowdsourcing nor research with
+806       human subjects.
+807     • Including this information in the supplemental material is ﬁne, but if the main contribution of
+808       the paper involves human subjects, then as much detail as possible should be included in the
+809       main paper.
+810     • According to the NeurIPS Code of Ethics, workers involved in data collection, curation, or
+811       other labor should be paid at least the minimum wage in the country of the data collector.
+812 15. Institutional review board (IRB) approvals or equivalent for research with human subjects
+
+                                                        19
+813     Question: Does the paper describe potential risks incurred by study participants, whether such
+814     risks were disclosed to the subjects, and whether Institutional Review Board (IRB) approvals
+815     (or an equivalent approval/review based on the requirements of your country or institution) were
+816     obtained?
+817     Answer: [N/A]
+818     Justiﬁcation: The work involves no human subjects.
+819     Guidelines:
+820     • The answer [N/A] means that the paper does not involve crowdsourcing nor research with
+821        human subjects.
+822     • Depending on the country in which research is conducted, IRB approval (or equivalent) may
+823        be required for any human subjects research. If you obtained IRB approval, you should clearly
+824        state this in the paper.
+825     • We recognize that the procedures for this may vary signiﬁcantly between institutions and loca-
+826        tions, and we expect authors to adhere to the NeurIPS Code of Ethics and the guidelines for
+827        their institution.
+828     • For initial submissions, do not include any information that would break anonymity (if appli-
+829        cable), such as the institution conducting the review.
+830 16. Declaration of LLM usage
+831     Question: Does the paper describe the usage of LLMs if it is an important, original, or non-
+832     standard component of the core methods in this research? Note that if the LLM is used only
+833     for writing, editing, or formatting purposes and does not impact the core methodology, scientiﬁc
+834     rigor, or originality of the research, declaration is not required.
+835     Answer: [N/A]
+836     Justiﬁcation: LLMs were not used as judges or data annotators; the pretrained model is the
+837     experimental object, and language tools used only for editing do not affect the methodology.
+838     Guidelines:
+839     • The answer [N/A] means that the core method development in this research does not involve
+840        LLMs as any important, original, or non-standard components.
+841     • Please refer to our LLM policy in the NeurIPS handbook for what should or should not be
+842        described.
+
+                                                     20

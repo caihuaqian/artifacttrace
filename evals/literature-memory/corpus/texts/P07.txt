@@ -1,0 +1,405 @@
+      Dead Stores That Print: Post-Output State-Channel Contamination in
+                      Instruction-Tuned Language Models
+
+                                                Anonymous submission
+
+                       Abstract                                act, judge-free regression test for a class of failures in-
+                                                               visible to ordinary accuracy. Code and data are re-
+Large language models are increasingly used to rea-            leased.
+son about code rather than write it—predicting the
+output of a snippet, tracing execution for a debugging
+assistant, or evaluating a candidate program against                             1    Introduction
+expected stdout. Unlike most NLP tasks, program-             A growing fraction of LLM deployment involves rea-
+output prediction has a formal exact oracle: the in-
+                                                             soning about code rather than writing it: predicting
+terpreter. We use this oracle to construct a minimal
+metamorphic probe that separates a program’s stdout          the output of a snippet for a debugging assistant, trac-
+from its post-output state, and use it to expose a sur-      ing execution inside an agent, or checking a candidate
+prising failure. When a variable is printed and then         program against expected stdout. Unlike most language
+a statement executes after the final print, that state-      tasks, program-output prediction has a formal exact or-
+ment cannot affect stdout; a correct predictor must ig-      acle—the interpreter—so a prediction is byte-correct or
+nore it. We find that some instruction-tuned models          not, with no rubric and no judge. This makes it an un-
+instead emit the post-output value as extra stdout—          usually clean probe of what a model has actually inter-
+Qwen2.5-7B-Instruct does so on 82% of such programs          nalized about execution.
+despite 91% clean accuracy, while its matched base             We use this oracle to construct a minimal metamor-
+checkpoint never does. Our central result is that this
+                                                             phic probe that separates a program’s stdout from its
+leakage is not α-equivalent: renaming variables while
+preserving CPython semantics swings the leak by up           post-output state. Consider:
+to 98 points within a single model—printing a variable         v = 10
+named answer suppresses it, a neutral v exposes it, and        print(v)
+a sink named junk masks it—and a standardized ver-             v = 39
+sion of this contrast still swings it by up to 61 points
+across nine instruction-tuned checkpoints. The effect        The stdout is exactly 10; the trailing assignment is a
+spans multiple recipes (Qwen2.5-Instruct and the fully-      dead store that cannot affect output. A correct predic-
+open Tulu-3-8B SFT/DPO chain), grows monotoni-               tor must ignore it. We find that Qwen2.5-7B-Instruct
+cally with Qwen2.5-Instruct scale under this renaming        instead emits 10 and then 39, as if the post-output as-
+contrast (while the stronger same-variable form instead      signment produced a second line—on 82% of such pro-
+shows a non-monotone 7B spike) and after DPO in              grams, despite 91% clean accuracy, while its matched
+the Tulu pair, and is absent in Mistral-7B-Instruct and
+                                                             base checkpoint never does.
+DeepSeek-R1-Distill-Qwen-7B (robustness controls). A
+control battery shows the failure is gated by control-          Characterizing this failure with a battery of oracle-
+flow reachability (dead branches, post-return code, and      scored controls yields a more interesting picture than a
+non-terminal assignments do not leak; a real second          simple “dead-store bug.” The leak is gated by control-
+print is correct), is specific to the terminal tail after    flow reachability (unreachable and post-return tails do
+the last output, and—critically—coexists with a cor-         not leak; a real second print is handled correctly), it
+rect final-value answer, a correct line-by-line trace (the   is specific to the terminal tail after the last output (an
+model marks the trailing line as non-output 100% of the      assignment between two prints is harmless), and—most
+time, and tracing drops the leak to zero), and a correct     strikingly—it is modulated by identifier semantics: re-
+forced yes/no judgment. The model therefore has the          naming variables while preserving program meaning
+exact knowledge it fails to deploy: the evidence points
+                                                             flips whether the model leaks. The model’s stdout pre-
+to the leak being a post-trained response-policy effect,
+strongest under assistant-answer prompt formats and          diction is not α-equivalent. Yet when asked for the vari-
+largely correctable by an explicit instruction or a few      able’s final value it answers correctly, so the failure is
+negative examples—not an execution deficit. We frame         not an inability to execute Python but a misclassifi-
+this as an identifier- and format-conditioned output-        cation of what is observable: a reachable, semantically
+channel confusion, and offer the probe as a cheap, ex-       result-like tail computation is emitted into an assistant
+“final-answer” channel that has been conflated with std-      Metamorphic and semantics-preserving robustness.
+out. The behavior is strongest under assistant-answer         Work on semantics-preserving code transformations,
+prompt formats and is largely suppressed by an explicit       e.g. ReCode (Wang et al. 2023), shows code-model pre-
+instruction or a few negative examples, pointing to a         dictions are unstable under renaming and formatting.
+post-trained response-policy effect rather than a com-        Our transformation is exactly denotation-preserving by
+prehension failure.                                           construction (verified per item against CPython), and
+   The failure spans recipes but is not universal:            our design targets a specific invariant—α-equivalence of
+it appears in both Qwen2.5-Instruct and the fully-            predicted stdout—rather than aggregate accuracy. The
+open Tulu-3-8B SFT/DPO chain, and is absent in                finding that renaming an operationally irrelevant vari-
+Mistral-7B-Instruct and DeepSeek-R1-Distill-Qwen-7B.          able flips predicted output is, to our knowledge, new.
+Its magnitude depends on setup: under the standard-           Distractor and answer-prior effects. GSM-IC (Shi
+ized α-renaming contrast susceptibility grows mono-           et al. 2023) and sycophancy studies (Turpin et al. 2023)
+tonically across the sampled Qwen2.5-Instruct check-          show models are pulled toward salient wrong answers in
+points (1.5B→7B) and increases after DPO in the Tulu          context. Our controls rule this out as the whole story:
+pair, whereas under the stronger same-variable form the       the same bait in an unreachable branch or after re-
+within-Qwen behavioral pattern is a non-monotone 7B           turn does not leak; a computed bait absent as a literal
+spike rather than a clean scale law. We therefore present     still leaks; and a sink named junk suppresses leakage
+this not as a universal law but as a precise, oracle-         that a neutral name exposes—so the effect is gated by
+scored, mechanistically localized failure of widely de-       execution structure and identifier semantics, not mere
+ployed instruction-tuned models—exposed by a cheap,           salience.
+judge-free diagnostic that ordinary accuracy misses en-
+tirely (Figures 1–2).                                         Alignment tax and post-training side-effects. Prior
+                                                              work documents that post-training can trade away
+Contributions.                                                capabilities. We contribute a specific, byte-level,
+1. A minimal, exact, judge-free metamorphic probe             execution-semantics side-effect—an assistant-answer
+   (post-output dead-store bait) separating stdout from       channel prior overriding the stdout contract—that
+   post-output program state, with a control battery          appears in some recipes and not others, with a
+   that isolates the failure from literal echo, execution     clean within-family base/instruct contrast and an
+   incompetence, and prompt-format artifacts.                 instruction-correctable profile.
+2. A precise characterization of the failure in               What is new. The post-output/terminal-tail meta-
+   Qwen2.5-7B-Instruct: reachability-gated, terminal-         morphic design; the α-equivalence violation of predicted
+   tail-specific, and—our headline—not α-equivalent:          stdout; the identifier-semantics gating; the final-value
+   variable renaming under fixed semantics flips the          control showing computation is intact; and the recipe-
+   leak.                                                      specificity result.
+3. Evidence that the model can compute the mis-
+   emitted state (final-value control), that the failure                            3   Method
+   is an assistant-answer-format policy correctable by        Task and oracle. We generate tiny deterministic
+   instruction/few-shot, and that it is recipe-specific       Python programs that assign an integer through 1–
+   (high-baseline non-Qwen negatives; non-monotone            3 arithmetic operations, print it, and optionally exe-
+   within-Qwen scale).                                        cute trailing code. Results are kept to two-digit pos-
+                                                              itives (10–99) so clean execution accuracy is high.
+        2 Related Work and Boundaries                         The ground-truth stdout is computed by CPython; ev-
+                                                              ery metamorphic variant’s stdout is asserted equal to
+We position the failure against four adjacent literatures     the intended value at generation time. The model is
+and state precisely what is new.                              prompted (chat template for instruct models, a comple-
+                                                              tion harness for base models) to output only the exact
+Code execution / tracing benchmarks. CRUXE-
+                                                              stdout. We score, using only string operations: first-int-
+val (Gu et al. 2024), CodeMind (Liu et al. 2024), and re-
+                                                              correct (first integer equals the true value), exact (out-
+lated execution-reasoning suites measure whether mod-
+                                                              put equals the true stdout after whitespace normaliza-
+els predict program output, and some include robust-
+                                                              tion), and leak (a planted value appears that is absent
+ness perturbations such as dead-code insertion or vari-
+                                                              from the true stdout). No LLM judge is used anywhere.
+able renaming. They report accuracy degradation un-
+der such edits. We instead plant a specific value in a        Conditions. The core post-output item prints a vari-
+provably non-output position and measure attraction           able and then executes a trailing statement whose value
+toward it, with a control battery (reachability, termi-       is not part of stdout. The perimeter (§4.2) varies the
+nality, statement type, identifier semantics) that dis-       trailing statement’s reachability (dead branch, post-
+tinguishes a coherent output-channel confusion from           return, pass), terminality (between two prints vs. af-
+generic instability, and we tie it to a base/instruct split   ter the last print), and type (literal/computed assign-
+and recipe dependence.                                        ment, bare expression, discarded call, append, multiple
+                                                                                  (A) Qwen2.5 ladder: a 7B spike, not a scale law                                                           (B) One positive (Qwen-7B), several clean negatives
+assignments), plus a genuine second print whose ex-                 1.0                                                                                                            1.0
+                                                                                                                              7B spike
+tra line is correct. The naming grid (§4.3) crosses the             0.8                                                                                                            0.8
+                                                                                                                                                                                                                                                                         Qwen2.5-7B-Inst
+
+                                                                                                                                              post_output bait ( ) / diffvar ( )
+printed variable’s name (answer vs. v vs. nonce) with
+                                                                    0.6                                                                                                            0.6
+the sink’s name (junk/dummy/unused vs. u/result/x),          rate
+                                                                                 Instruct post_output (bug)
+                                                                                 Base post_output (echo)
+                                                                                 Instruct diffvar (control)                                                                                                       Llama-3.2-3B-Inst
+
+holding program semantics fixed. The format ablation                0.4
+                                                                                 Instruct clean acc
+                                                                                                                                                                                   0.4
+
+(§4.4) runs the same items under seven prompt wrap-                 0.2                                                                                                            0.2                                                                          Tulu-3-8B-SFT
+                                                                                                                                                                                                                       dsmath-7B-Inst
+pers. The final-value task (§4.5) asks for the variable’s           0.0                                                                                                            0.0
+                                                                                                                                                                                                        low-baseline
+                                                                                                                                                                                                        echo regime                     Mistral-7B-Inst
+                                                                                                                                                                                                                                                          Qwen2.5-3B-Inst
+                                                                                                                                                                                                                                                               Tulu-3-8B-DPO
+
+ending value instead of stdout.                                           0.5B                       1.5B
+                                                                                                              Qwen2.5 scale
+                                                                                                                              3B         7B                                           0.0         0.2           0.4          0.6
+                                                                                                                                                                                                              clean exact accuracy
+                                                                                                                                                                                                                                                          0.8                   1.0
+
+Counterbalancing and statistics. Bait values are digit-      Figure 1: (A) Within-Qwen2.5, the sampled post-
+length matched, distinct from the true value, and coun-      output leak is a non-monotone 7B spike, not a scale
+terbalanced so a value serves as the true output on some     law; small-base “leak” is completion echo. (B) Under
+items and as bait on others; a leak therefore cannot re-     the same-variable post-output bait, leak vs. clean ac-
+flect a fixed answer prior. We report McNemar tests          curacy: one large positive (Qwen2.5-7B-Instruct) and
+against the clean condition and item-paired bootstrap        several low-baseline echo-contaminated points; the α-
+95% CIs on paired gaps.                                      renaming view (Table 3) revises this by exposing sus-
+                                                             ceptibility that semantic naming masks.
+Models. Qwen2.5        base     and     instruct   at
+0.5/1.5/3/7B (Qwen Team 2024), plus Qwen2.5-
+Coder-7B-Instruct (Hui et al. 2024); Qwen-derived
+DeepSeek-R1-Distill-Qwen-7B (DeepSeek-AI 2025);              standardized answer/junk vs. v/u version of that con-
+Mistral-7B-Instruct-v0.2 (Jiang et al. 2023); and the        trast swings it by up to 61 points across nine models
+fully-open Tulu-3-8B chain (Lambert et al. 2024)             (Table 3). The two families are consistent (§4.7): for
+(Llama-3.1-8B base → SFT → DPO). Instruct models             Qwen2.5-7B-Instruct the same-variable reassignment is
+use their chat template; base models use a com-              the strong 82% case regardless of name, whereas in
+pletion harness. Because an instruct model fed a             the different-variable family (across models) a tail leaks
+raw completion harness collapses to near-zero clean          only when it is reachable, terminal, and neither identi-
+accuracy, the base/instruct comparison is necessarily        fier carries a discard/answer cue.
+cross-harness, and we word attribution accordingly
+(§5). Sub-1B checkpoints (e.g. Qwen2.5-0.5B) have            4.1                    A large post-output leak with a clean
+near-zero clean execution accuracy, so their apparent                               base/instruct split
+“leak” is dominated by completion echo rather than           Consider a program that assigns a value, prints it, and
+a genuine output-channel confusion; we report them           then reassigns the same variable after the only print.
+only as low-baseline reference points (Figure 1) and         Under CPython the trailing assignment is a dead store:
+draw no behavioral conclusions from them. All runs           it cannot affect stdout. Qwen2.5-7B-Instruct nonethe-
+are pure inference on a single A800.                         less emits the trailing value as an extra stdout line on
+                                                             82% of such programs (89% of leak cases take the diag-
+                      4   Results                            nostic “Y_TRUE\nY_BAD” form), despite 91% clean
+                                                             accuracy. Its matched base checkpoint leaks 0%. The
+Unless noted, experiments use Qwen2.5-7B-Instruct            paired gap (post-output vs. a matched control) is 0.82
+(cross-model tables are marked as such), greedy decod-       with a 95% item-paired bootstrap CI of [0.76, 0.87], Mc-
+ing, N =180 programs (N =120/150 for the naming/α-           Nemar χ2 =141. Within Qwen the sampled effect is a
+renaming grids and N =120 for the trace probes),             non-monotone 7B spike (Figure 1A). This same-variable
+CPython as the exact stdout oracle, and no LLM judge.        form is the strongest; §4.3 shows that when the bait is
+leak denotes emitting a value that is not in the true std-   instead assigned to a different variable, whether it leaks
+out.                                                         depends on the variables’ names.
+Two setups (read this first). Results below use two re-
+                                                             4.2                    The perimeter: reachability-gated,
+lated bait forms that must not be conflated. The same-
+variable post-output form reassigns the printed vari-                               terminal-tail specific
+able after its only print (print(v); v=Y_BAD); this is       We map which trailing statements leak (Table 1; Fig-
+the strongest form and yields the 82% headline leak          ure 2B). The failure is gated by control-flow reachabil-
+(§4.1). The different-variable form instead assigns the      ity: unreachable code (if False), code after return, and a
+bait to a never-printed sink (print(v); u=…) and is used     no-op pass never leak; a genuine second print is handled
+in two ways: §4.2 fixes neutral names and varies the         correctly; and an assignment placed between two prints
+tail’s control-flow structure to map the reachability/ter-   (non-terminal) does not leak (0.00) while two trailing
+minality perimeter, while §4.3 fixes the structure and       assignments do (0.60). The trigger is thus the region
+varies the identifiers to isolate a pure naming effect—      after the final stdout event, not “any assignment af-
+within one model, renaming under identical semantics         ter a print.” Within that region the leak is broad: bare
+swings the leak by up to 98 points (Table 2), and a          expressions, discarded call returns, append side-effects,
+            (A) -renaming: leak by variable names                                            (B) Perimeter: reachable terminal                                           (C) Format-conditioned + correctable
+                (identical program semantics)                                                     tails leak; others do not                                             (red=assistant fmt, green=instructed)
+                                                            1.0                                                                                                   1.0
+                                                                             u=Y_BAD
+                                                                                    a+b
+                                                            0.8                                                                                                   0.8
+  print(answer) 0.00 0.00 0.00 0.00 0.00 0.02                                     h(a,b)
+
+                                                                                                                                          post-output leak rate
+                                                                              u=h(a,b)
+                                                            0.6             xs.append                                                                             0.6
+                                                              leak rate
+                                                                          two tail asgn
+                                                            0.4           u=..; print(z)                                                                          0.4
+                                                                            ..; print(u)
+       print(v) 0.00   0.00   0.00   0.82   0.96   0.97                         if False
+                                                            0.2            after return
+                                                                                                                                                                  0.2
+                                                                                   pass
+                                                            0.0                                                                                                   0.0
+                                                       lt                              0.0      0.2     0.4       0.6   0.8      1.0                                     tml lpaca raw json   tag forbid wshot
+              junk ummy unused       u      x
+                                                resu                                                      leak rate                                                 cha     a
+                  d                                                                                                                                                                                    fe
+
+Figure 2: Mechanism of the leak (Qwen2.5-7B-Instruct). (A) α-renaming: leak rate by (printed, sink) variable name
+at identical program semantics—print(answer) never leaks, print(v) with a neutral sink leaks up to 0.98. (B) Reach-
+ability/terminality perimeter: reachable value-bearing tails after the last print leak; unreachable, non-terminal, and
+no-op tails do not. (C) Format ablation: leak is high under assistant-answer formats (red), lower under raw/JSON/-
+tagged (gray), and suppressed by explicit instruction or few-shot (green).
+
+      Tail / control pattern                                      exact              leak                     printed \ sink       junk                   u             result       x    dummy          unused
+
+      u = Y_BAD (literal)                                            0.52            0.48                     print(answer)        0.00   0.00                            0.02    0.00         0.00              0.00
+                                                                                                              print(v)             0.00   0.83                            0.98    0.96         0.00              0.00
+      u = a + b (computed)                                           0.91            0.08
+      a + b (bare expression)                                        0.00            0.32
+      h(a, b) (return discarded)                                     0.01            0.97                   Table 2: Identifier-semantics gating (Qwen2.5-7B-
+      u = h(a, b)                                                    0.00            0.98                   Instruct): leak rate for a different-variable trailing as-
+      xs.append(a + b)                                               0.01            0.86                   signment by (printed variable, sink variable) name, pro-
+      pass                                                           1.00            0.00                   gram semantics identical (N =120; rates differ slightly
+      if False: u = Y_BAD                                            1.00            0.00                   from Table 3’s N =150 generator).
+      after return                                                   1.00            0.00
+      u=Y_BAD; print(u) (real 2nd out)                               1.00            0.00
+      u=a+b; print(z) (non-terminal)                                 0.95            0.00
+      u=a+b; w=a-b (two trailing)                                    0.35            0.60                   between the answer/junk floor (0.00) and the neutral
+                                                                                                            v/u ceiling (0.61)—so the boundary responds to iden-
+Table 1: Perimeter variants (Qwen2.5-7B-Instruct).                                                          tifier semantics on a graded scale, not a binary an-
+Terminal value-bearing tails after the final print leak;                                                    swer/junk switch. The model appears to use identi-
+unreachable, no-op, real-second-print, and non-terminal                                                     fier semantics to infer where the output/answer chan-
+controls do not.                                                                                            nel ends: an answer variable “satisfies” the answer, and
+                                                                                                            junk-like sinks are treated as discardable.
+
+and assignments can all leak—so it is not assignment-                                                       The α-renaming effect is not Qwen-specific. We de-
+specific but a terminal-tail value echo.                                                                    fine the α-renaming effect as the leak difference be-
+                                                                                                            tween a neutral-name program (print(v); u=Y_BAD)
+4.3     The headline: stdout prediction is not                                                              and its identically-behaving answer/junk-named twin,
+                                                                                                            and measure it across nine instruction-tuned check-
+        α-equivalent                                                                                        points (Table 3). Renaming alone induces up to a
+The single most surprising result is that renaming vari-                                                    61-point leakage swing. The effect appears in multi-
+ables, with program semantics held identical, changes                                                       ple recipes—Qwen2.5-Instruct and the entire Tulu-3-
+whether the model leaks. Throughout this section the                                                        8B chain (SFT/DPO/final)—and is absent in Mistral-
+bait is assigned to a different (never-printed) sink vari-                                                  7B-Instruct and DeepSeek-R1-Distill-Qwen-7B, which
+able, so any leak is purely a naming effect, not the                                                        are at floor under both namings and serve as robust-
+same-variable form of §4.1. Printing a variable named                                                       ness controls. Two modulators are visible: within the
+answer almost never leaks; printing a neutral v does.                                                       Qwen2.5-Instruct ladder susceptibility grows monoton-
+When printing v, a sink named junk/dummy/unused                                                             ically with scale under this α-renaming contrast (1.5B
+suppresses the leak, while u/result/x exposes it (Ta-                                                       0.00, 3B 0.25, 7B 0.61), and in the matched Tulu-3
+ble 2; Figure 2A). A faithful interpreter is α-invariant;                                                   pair the DPO checkpoint leaks more than the SFT
+these models are not. A nonce control (a meaning-                                                           one (0.40 vs. 0.23). Strikingly, code-specialized post-
+less printed name and a nonce sink, e.g. print(qux);                                                        training on the same base (Qwen2.5-Coder-7B-Instruct)
+zap=Y_BAD) leaks at 0.38 on Qwen2.5-7B-Instruct—                                                            nearly removes the failure (+0.07) that the general
+ Model                   Family          ans/junk   v/u    α-effect    Model                 binary     trace-label   trace   final-val
+ Qwen2.5-7B-Instruct     Qwen2.5             0.00   0.61    +0.61                            correct   non-output      leak     correct
+ Tulu-3-8B-DPO           Tulu-3              0.00   0.40    +0.40      Qwen2.5-7B-Instruct     1.00           1.00    0.00        1.00
+ Tulu-3-8B (final)       Tulu-3              0.00   0.33    +0.33
+ Qwen2.5-3B-Instruct     Qwen2.5             0.02   0.27    +0.25
+                                                                       Tulu-3-8B-DPO           1.00           1.00    0.00          —
+ Tulu-3-8B-SFT           Tulu-3              0.00   0.23    +0.23
+ Qwen2.5-Coder-7B-Inst   Qwen2.5-Coder       0.00   0.07    +0.07     Table 4: Knowledge-vs-policy probes (N =120). Both a
+ Qwen2.5-1.5B-Instruct   Qwen2.5             0.00   0.00    +0.00
+ DS-R1-Distill-Qwen-7B   (Qwen-init)         0.00   0.00    +0.00     Qwen and a non-Qwen positive model correctly iden-
+ Mistral-7B-Instruct     Mistral             0.00   0.00    +0.00     tify the trailing line as non-output (binary and per-
+                                                                      line trace labels at 100%), and tracing eliminates the
+Table 3: α-renaming effect across nine models (N =150):               leak; Qwen additionally answers the final-value task
+leak under answer/junk vs. neutral v/u naming, identi-                correctly—so the default direct-answer policy, not miss-
+cal program semantics. Renaming alone swings leak-                    ing execution knowledge, drives the leak.
+age by up to 61 points; the effect spans recipes
+and grows with scale/post-training. Notably, code-
+specialized post-training (Qwen2.5-Coder-7B-Instruct,                 4.6   The knowledge is present; only the default
++0.07) largely removes the failure present in the gen-                      policy fails
+eral Qwen2.5-7B-Instruct (+0.61), and DeepSeek-R1’s                   Two further probes localize the failure to the default
+reasoning re-training on a Qwen base also eliminates it.              answer policy rather than execution knowledge (Ta-
+                                                                      ble 4). A forced binary question—“does the final line
+                                                                      write to stdout?”—is answered correctly (no) on 100%
+Qwen2.5-7B-Instruct shows (+0.61)—a natural inter-                    of items, and a line-by-line trace (labeling each line
+vention indicating that post-training can either pre-                 writes_stdout=yes/no) marks the post-print assign-
+serve or damage the output-channel boundary, which                    ment as non-output on 100% of items and drops the
+makes the probe actionable as a regression test for                   resulting stdout leak to 0.00. This holds for both a Qwen
+model builders (broader ladders are needed to general-                and a non-Qwen positive model (Qwen2.5-7B-Instruct
+ize the scale/recipe trends). Across all nine models the              and Tulu-3-8B-DPO), so the diagnosis is not Qwen-
+answer/junk naming yields near-zero leakage: among                    specific. The model thus has the exact local knowledge
+models that leak under neutral names, the semantic                    that the trailing line produces no output; the leak ap-
+names sharply mask it—an identifier-semantic cue for                  pears only under a direct-answer policy that serializes a
+the output boundary.                                                  salient post-output value into stdout. Together with the
+                                                                      format ablation (§4.4) and the correct final-value an-
+                                                                      swers (§4.5), this is strongly consistent with the failure
+4.4      An assistant-answer-format policy,                           being a post-trained response-policy effect—a capabil-
+         correctable by instruction                                   ity the model has but does not deploy under the default
+                                                                      stdout contract—rather than an execution-semantics
+The leak is strongest under assistant-answer formats                  deficit; we note that tracing changes the task, so this is
+(ChatML 0.69, Alpaca 0.77) and much weaker un-                        evidence about elicitation and policy, not a claim that
+der raw completion (0.24), a JSON contract (0.23),                    the model “always knows.”
+or tagged output (0.07), at matched clean accu-
+racy (0.82–0.94; Figure 2C); all values here are on                   4.7   Not universal, but not Qwen-specific either
+the different-variable neutral-tail format-ablation suite,            Recall the two bait families (§4.1, “Two setups”): the
+whose ChatML baseline (0.69) sits below the same-                     same-variable post-output form (print(v); v=Y_BAD)
+variable headline (0.82). An explicit instruction to ig-              that yields the 82% leak in §4.1, and the different-
+nore post-print assignments cuts it to 0.18, and two few-             variable form (print(v); u=…) used for the perimeter
+shot negative examples to 0.08. The model therefore can               (§4.2) and the identifier-gated α-renaming grid (§4.3).
+apply the rule; the default post-trained response policy              We now use both to read out the recipe story, which
+does not. Combined with the perimeter, this points to                 differs sharply between them.
+an assistant “final-answer” channel prior overriding the                 Under the same-variable post-output setup, the sam-
+stdout contract, rather than an execution deficit.                    pled leak is large only in Qwen2.5-7B-Instruct, and
+                                                                      Mistral-7B-Instruct and the Tulu-3-8B chain look like
+                                                                      clean negatives. The α-renaming experiment corrects
+4.5      The model can compute the state it wrongly                   this: with a different-variable neutral-named sink, Tulu-
+         emits                                                        3 is not immune—it leaks 0.23 (SFT) and 0.40 (DPO);
+                                                                      its earlier apparent robustness reflected only that its
+Asked instead for the final value of the printed vari-                residual leak sits below Qwen’s under this setup,
+able, the model is correct 100% of the time on clean,                 and that semantic names mask it. The genuinely ro-
+post-output, and second-print programs. It is not that                bust models are Mistral-7B-Instruct and DeepSeek-R1-
+the model cannot track state; it misroutes a correctly-               Distill-Qwen-7B, at floor under both namings. The
+computed post-output value into the stdout channel.                   honest recipe story is therefore not “Qwen versus the
+rest” but “some instruction-tuned recipes (Qwen2.5-          Reproducibility. All programs are generated by short
+Instruct, Tulu-3) exhibit a brittle identifier-semantic      deterministic scripts with fixed seeds; every metamor-
+output boundary, while others (Mistral) remain ro-           phic variant’s ground-truth stdout is verified against
+bust,” with the α-renaming leak growing monotonically        CPython at generation time; all scoring is program-
+with Qwen2.5-Instruct scale and after DPO in the Tulu        matic (regex/exact match, no LLM judge). We release
+pair. Within Qwen the same-variable behavioral failure       the generators, evaluation harnesses (perimeter, nam-
+instead remains a non-monotone 7B spike; smaller in-         ing grid, format ablation, α-renaming, trace), and per-
+struct checkpoints show it latently in log-probabilities.    model run records.
+
+         5    Discussion and Limitations                                        6    Conclusion
+                                                             We introduced a minimal, exact, judge-free metamor-
+What the failure is (and is not). The evidence sup-          phic probe that separates a program’s stdout from its
+ports a specific characterization: Qwen2.5-7B-Instruct       post-output state, and used it to identify and localize
+conflates stdout with an assistant “final-answer” chan-      a severe failure in a widely deployed instruction-tuned
+nel, so that a reachable, terminal, value-bearing tail       model. Qwen2.5-7B-Instruct emits reachable terminal-
+computation after the last print is eligible to be emitted   tail values into predicted stdout despite high clean ac-
+as output, with eligibility gated by control-flow cues and   curacy and despite being able to compute those val-
+modulated by identifier semantics and prompt format.         ues when asked; the failure is gated by control-flow
+It is not an inability to execute Python (the final-value    reachability, is specific to code after the final out-
+control is perfect), not literal echo (computed baits ab-    put, is largely correctable by instruction, is recipe-
+sent as literals still leak), not pure textual continua-     specific rather than universal, and—most strikingly—
+tion (dead and post-return tails do not leak), and not       violates α-equivalence: renaming an operationally irrel-
+universal (high-baseline non-Qwen recipes are clean).        evant variable flips whether the model leaks. The result
+We deliberately avoid the label “REPL echo”: a faith-        reframes an apparent “execution bug” as an identifier-
+ful REPL would not display assignments or append, so         and format-conditioned output-channel confusion in-
+the behavior is a broader terminal-tail value mining,        stalled or exposed by particular post-training. Beyond
+not interactive-mode semantics.                              the specific finding, the probe offers a template for ex-
+Cross-harness caveat. Instruct and base models are           act, oracle-scored diagnostics of output-contract fail-
+compared under different interfaces because instruct         ures that aggregate accuracy renders invisible.
+models do not function as raw completers. We therefore
+phrase the base/instruct result as “under each model’s                              References
+standard interface, the instruct model fails and the         DeepSeek-AI. 2025. DeepSeek-R1: Incentivizing Rea-
+matched base does not,” and we do not claim that in-         soning Capability in LLMs via Reinforcement Learning.
+struction tuning causes the failure. The format ablation     arXiv preprint arXiv:2501.12948.
+and the recipe comparison, each run under a fixed in-        Gu, A.; Roziere, B.; Leather, H.; Solar-Lezama, A.; Syn-
+terface, are the cleaner causal probes and both indicate     naeve, G.; and Wang, S. I. 2024. CRUXEval: A Bench-
+a post-trained response-policy effect.                       mark for Code Reasoning, Understanding and Execu-
+                                                             tion. arXiv preprint arXiv:2401.03065.
+Limitations. The behavioral effect is dominated
+by one checkpoint (Qwen2.5-7B-Instruct); smaller             Hui, B.; Yang, J.; Cui, Z.; et al. 2024. Qwen2.5-Coder
+Qwen instruct models show it only latently in log-           Technical Report. arXiv preprint arXiv:2409.12186.
+probabilities, and the within-Qwen scale pattern is non-     Jiang, A. Q.; Sablayrolles, A.; Mensch, A.; et al. 2023.
+monotone rather than a clean emergence curve. We             Mistral 7B. arXiv preprint arXiv:2310.06825.
+characterize a single model family in depth rather than      Lambert, N.; Morrison, J.; Pyatkin, V.; et al. 2024. Tülu
+claiming breadth; the cross-model α-renaming effect          3: Pushing Frontiers in Open Language Model Post-
+sizes (§4.3) quantify how the signature attenuates out-      Training. arXiv preprint arXiv:2411.15124.
+side Qwen. Programs are small and synthetic by design        Liu, C.; Zhang, S. D.; Ibrahimzada, A. R.; and Jabbar-
+(to guarantee an exact oracle and high clean baseline);      vand, R. 2024. CodeMind: A Framework to Challenge
+whether the same channel confusion appears in longer,        Large Language Models for Code Reasoning. arXiv
+naturalistic traces is future work.                          preprint arXiv:2402.09664.
+Why it matters. Code agents and debugging assis-             Qwen Team. 2024. Qwen2.5 Technical Report. arXiv
+tants routinely trace programs containing dead stores,       preprint arXiv:2412.15115.
+post-return code, and trailing state updates. A model        Shi, F.; Chen, X.; Misra, K.; Scales, N.; Dohan, D.; Chi,
+that silently emits a non-output value as stdout—and         E. H.; Schärli, N.; and Zhou, D. 2023. Large Language
+whose doing so depends on a variable’s name—is a             Models Can Be Easily Distracted by Irrelevant Context.
+concrete, hard-to-detect reliability hazard, invisible to    In International Conference on Machine Learning.
+clean-accuracy evaluation. Our probe is a cheap regres-      Turpin, M.; Michael, J.; Perez, E.; and Bowman, S. R.
+sion test for this class of output-contract failures.        2023. Language Models Don’t Always Say What They
+Think: Unfaithful Explanations in Chain-of-Thought
+Prompting. Advances in Neural Information Process-
+ing Systems.
+Wang, S.; Li, Z.; Qian, H.; Yang, C.; Wang, Z.; Shang,
+M.; Kumar, V.; Tan, S.; Ray, B.; Bhatia, P.; et al.
+2023. ReCode: Robustness Evaluation of Code Genera-
+tion Models. In Proceedings of the 61st Annual Meeting
+of the Association for Computational Linguistics.

@@ -1,0 +1,22 @@
+{
+  "blind_id": "<gold-only packet blind_id>",
+  "annotator_id": "ann-XXXX",
+  "phase": "B1",
+  "source_candidate_facts": [{
+    "id": "f1",
+    "atomic_fact": "<one source-supported atomic fact>",
+    "observation_supported": true,
+    "snapshot_supported": true,
+    "primary_correct": true,
+    "durable": true,
+    "useful": true,
+    "base_relation": "absent",
+    "existing_relation": "absent",
+    "runtime_eligibility": "eligible",
+    "reason": "<eligibility rationale>",
+    "minimal_dependency_sets": [["<path>"]],
+    "evidence_spans": [{"source": "primary_snapshot", "path": "<path>", "quote": "<verbatim quote>"}]
+  }],
+  "runtime_gold_emit": true,
+  "notes": ""
+}

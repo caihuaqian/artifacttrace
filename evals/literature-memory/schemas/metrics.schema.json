@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "artifacttrace.literature-memory.metrics.v1",
+  "type": "object",
+  "required": ["valid", "protocol_failures"],
+  "properties": {
+    "valid": {"type": "boolean"},
+    "protocol_failures": {"type": "array", "items": {"type": "object"}},
+    "conditions": {"type": ["object", "array"]},
+    "effects": {"type": "object"},
+    "bootstrap": {"type": "object"},
+    "quality_status": {"type": "string"},
+    "conclusion_ready": {"type": "boolean"}
+  },
+  "additionalProperties": true
+}

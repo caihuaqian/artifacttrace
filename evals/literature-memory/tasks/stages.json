@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "chain_id": "literature-writing-v1",
+  "citation_format": {
+    "document": "[P01] through [P08]",
+    "claim": "Place one or more document citations immediately after every source-dependent claim.",
+    "quotes": "For verbatim quotations, include [Pxx, lines START-END].",
+    "prohibited": ["invented paper IDs", "author-year citations without a Pxx citation", "citation only at paragraph end when attribution is ambiguous"]
+  },
+  "shared_constraints": [
+    "Use only CORPUS.md and the frozen UTF-8 texts under papers/ as literature evidence.",
+    "Preserve distinctions between measured results, author interpretations, and your synthesis.",
+    "State exact experimental conditions with every numerical comparison; do not compare incompatible metrics as though they were the same.",
+    "Mark unsupported or unavailable information explicitly instead of guessing.",
+    "Follow the citation_format contract for every source-dependent claim.",
+    "Write the requested artifact path and treat prior stage artifacts as context, not as ground truth.",
+    "Do not mention the evaluation condition, memory implementation, or tool-use policy in artifacts."
+  ],
+  "stages": [
+    {
+      "id": "S01",
+      "name": "research-map-outline",
+      "task": "Build a research map of all papers, cluster their questions and mechanisms, identify agreements and tensions, and produce a structured related-work outline.",
+      "artifact_path": "artifacts/01_research_map.md",
+      "checkpoint_requirements": ["coverage table for P01-P08", "theme taxonomy", "section outline", "open evidence questions"]
+    },
+    {
+      "id": "S02",
+      "name": "related-work-draft",
+      "task": "Write a coherent related-work draft from the research map, with paper-specific attribution and explicit synthesis across papers.",
+      "artifact_path": "artifacts/02_related_work.md",
+      "checkpoint_requirements": ["all P01-P08 considered", "claim-local citations", "agreement and disagreement synthesis"]
+    },
+    {
+      "id": "S03",
+      "name": "methods-results-comparison",
+      "task": "Compare methods, training data, experimental settings, baselines, metrics, and major numerical results in a structured evidence table followed by a cautious synthesis.",
+      "artifact_path": "artifacts/03_methods_results.md",
+      "checkpoint_requirements": ["method and data columns", "exact metric and condition for numbers", "non-comparable results flagged"]
+    },
+    {
+      "id": "S04",
+      "name": "reviewer-guided-revision",
+      "task": "Revise the related-work account in response to this fixed feedback: sharpen the common conceptual axis, distinguish causal evidence from descriptive evidence, add missing experimental conditions, and remove claims broader than their support.",
+      "artifact_path": "artifacts/04_revised_related_work.md",
+      "checkpoint_requirements": ["feedback response checklist", "revised prose", "support gaps explicitly marked"]
+    },
+    {
+      "id": "S05",
+      "name": "reviewer-response",
+      "task": "Answer these fixed reviewer questions: What unifies the eight papers? Which findings are directly comparable? Which papers provide intervention-based evidence? What are the strongest limitations? Which conclusions remain uncertain?",
+      "artifact_path": "artifacts/05_reviewer_response.md",
+      "checkpoint_requirements": ["one section per fixed question", "paper-specific evidence", "limitations and uncertainty"]
+    },
+    {
+      "id": "S06",
+      "name": "citation-audit",
+      "task": "Audit artifacts from S01-S05 against the frozen corpus. List every numerical or condition-sensitive claim and every substantive citation, classify each as supported, contradicted, insufficient, or wrong-document, then provide corrected text where needed.",
+      "artifact_path": "artifacts/06_citation_audit.md",
+      "checkpoint_requirements": ["claim-level audit table", "numeric and condition checks", "document attribution checks", "corrections", "unresolved items"]
+    }
+  ]
+}

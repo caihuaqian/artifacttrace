@@ -1,0 +1,7 @@
+{
+  "status": "legacy-development-only",
+  "dataset": "facet-quality calibration 20-case labels",
+  "allowed_uses": ["legacy scorer regression tests", "prompt development", "calibration"],
+  "disallowed_uses": ["v5 runtime-conditioned gold reporting", "headline comparison"],
+  "note": "The existing cases.jsonl labels are intentionally unchanged. New evaluations must create runtime-conditioned gold from hidden producer packets."
+}

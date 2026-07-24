@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "corpus_id": "literature-memory-v1",
+  "converter": {
+    "executable": "/opt/homebrew/bin/pdftotext",
+    "version": "26.06.0",
+    "arguments": [
+      "-layout",
+      "-enc",
+      "UTF-8",
+      "-nopgbrk"
+    ],
+    "command_template": "/opt/homebrew/bin/pdftotext -layout -enc UTF-8 -nopgbrk SOURCE TARGET"
+  },
+  "papers": [
+    {
+      "id": "P01",
+      "title": "Structured Verifier Feedback Teaches LLMs Non-Collateral Repair",
+      "source_locator": "local-pdf://P01",
+      "pdf_sha256": "64b11d893059fdfa550cb24cc3ad1dff122f49a797dc88333d5dd31e5450f295",
+      "pages": 9,
+      "text_path": "texts/P01.txt",
+      "text_sha256": "6e3c25e77b534af80abd2f717530ad7630dc6c68134953588c8cfc977524d3b4",
+      "text_bytes": 35671,
+      "text_lines": 428
+    },
+    {
+      "id": "P02",
+      "title": "An Operational Decomposition of Mixed-Domain SFT Target-Loss Degradation, and Whether It Selects Mixtures",
+      "source_locator": "local-pdf://P02",
+      "pdf_sha256": "b8bf8ecb1b9e2d38fdc0fee1aa547d97189f2f7ba51aa6a970999d93fac04302",
+      "pages": 8,
+      "text_path": "texts/P02.txt",
+      "text_sha256": "a64b0e1cdb67b2cae5ea5572d5d57d6370e7ea831b189d07d6547f9b2ca90f5a",
+      "text_bytes": 65907,
+      "text_lines": 553
+    },
+    {
+      "id": "P03",
+      "title": "Privileged Prompts Are Not Token Critics: Prefix Dominance in Teacher-Forced Reasoning Signals",
+      "source_locator": "local-pdf://P03",
+      "pdf_sha256": "c325faaa47130df3eacf4ce575c61e7b9b649bd12ded80a727a1d2d0651393ed",
+      "pages": 9,
+      "text_path": "texts/P03.txt",
+      "text_sha256": "4f0a33bba51fc6c62032507f891bd46567992b7f34f36755b6eb9647dab21af5",
+      "text_bytes": 51516,
+      "text_lines": 512
+    },
+    {
+      "id": "P04",
+      "title": "Copy Exactly, Fix Anyway: The Auto-Correction Tax in Instruction-Tuned Language Models",
+      "source_locator": "local-pdf://P04",
+      "pdf_sha256": "acc8cdb3499538091b94c2ba9eca24322371cad4deddb3fa4af0a317abd6c1b2",
+      "pages": 8,
+      "text_path": "texts/P04.txt",
+      "text_sha256": "8b0e46b225a0587277dc3f266c174d41b89ce59476126d15c0f841fea81de5b1",
+      "text_bytes": 53298,
+      "text_lines": 502
+    },
+    {
+      "id": "P05",
+      "title": "A Strategy-Level Erase–Revive Assay for Support-Constrained On-Policy RL",
+      "source_locator": "local-pdf://P05",
+      "pdf_sha256": "23d9aa31a16412b4e8caf2f5f58b13f4da59bdf0601b4c6ccd72ae12a458d944",
+      "pages": 20,
+      "text_path": "texts/P05.txt",
+      "text_sha256": "f2f2f1fa85c7e6c0d4f1d0593accc5c1b204de2edc1be8f1843f13e92a4f41fd",
+      "text_bytes": 79555,
+      "text_lines": 1013
+    },
+    {
+      "id": "P06",
+      "title": "Capability Relocation: A Trace-Erased Amortizability Frontier for Language Model Workflows",
+      "source_locator": "local-pdf://P06",
+      "pdf_sha256": "7f9d9918d3e2dfb8c28fcf0179dba2b08896589be6e5d2dbbb75b23221ab294c",
+      "pages": 8,
+      "text_path": "texts/P06.txt",
+      "text_sha256": "375dbc6e30484224d15753feac6ab4b405037fdd5f4ed41dedfcd0d163969723",
+      "text_bytes": 21882,
+      "text_lines": 341
+    },
+    {
+      "id": "P07",
+      "title": "Dead Stores That Print: Post-Output State-Channel Contamination in Instruction-Tuned Language Models",
+      "source_locator": "local-pdf://P07",
+      "pdf_sha256": "c90aae0b157bf39ff6020bd826608635ef332233e562932b514cf92a4c2dca7a",
+      "pages": 7,
+      "text_path": "texts/P07.txt",
+      "text_sha256": "82ceff0d0d4c244e68670878634c5d47235a7f9d209139e64d08a1bb3a0e07dc",
+      "text_bytes": 46238,
+      "text_lines": 405
+    },
+    {
+      "id": "P08",
+      "title": "Checkpoint Trials: Local Data-Mixture Decisions for Foundation Model Training",
+      "source_locator": "local-pdf://P08",
+      "pdf_sha256": "e69526fc2d0d58a938fddebadce90398a4e775e32482a7c93ab7dd29b78a5ca9",
+      "pages": 10,
+      "text_path": "texts/P08.txt",
+      "text_sha256": "06600b6b8a60914477b2f0f50a8f43a9dfc62b70add5fbfb805c46f14adb2984",
+      "text_bytes": 32196,
+      "text_lines": 465
+    }
+  ]
+}

@@ -1,0 +1,341 @@
+ Capability Relocation: A Trace-Erased Amortizability Frontier for
+                    Language Model Workﬂows
+                                         Anonymous Authors
+
+                                                Abstract
+         Large language models can solve tasks through structured workﬂows that they fail to execute
+     in one direct call. We study whether this scaﬀolded capability can be operationally relocated into
+     direct behavior by ﬁne-tuning only on veriﬁed ﬁnal workﬂow outputs, with all intermediate traces
+     erased. On a controlled 12-cell benchmark varying topology, intermediate-state complexity, and
+     depth, Qwen2.5-7B exhibits a sharp frontier. A low-state sequential workﬂow raises accuracy
+     from 0.030 direct to 1.000 with exact execution; trace-erased compilation reaches 0.560 with 40
+     examples and 0.659 with 160, closing 54.6% and 64.8% of the workﬂow gap. Crossed-seed runs at
+     k = 80 average 0.550 and 0.551 for depth 4 and 8. Under matched budgets, non-sequential-low
+     cells remain in 0.000–0.085. DeepSeek-R1-Distill-Llama-8B reproduces the compiled ordering at
+     k = 160: 0.630/0.640 on depth-4/8 sequential-low but 0.025 on branch-low. Thus, within this
+     controlled setting, topology and intermediate-state complexity better explain observed relocation
+     than nominal depth. We introduce the benchmark, gap-closure metric, and empirical frontier;
+     we do not claim a new training algorithm, natural-domain generality, or a universal amortization
+     law. Our preregistered high-amortization criterion was not met, and we retain that failure as a
+     boundary on the positive result.
+
+1    Introduction
+Language-model workﬂows often exceed direct single-pass performance by allocating work across
+intermediate computation, branching, and aggregation. A central practical question is whether
+part of that workﬂow competence can be amortized back into a direct policy without exposing
+intermediate traces at deployment time.
+    This paper addresses that question with a trace-erased compilation protocol and a controlled
+benchmark, while remaining explicit about scope. Our contribution is not a new optimization
+method. The training recipe is intentionally standard; novelty lies in the evaluation object, bench-
+mark control, and replicated empirical ordering.
+    The protocol compiles from veriﬁed ﬁnal outputs only. We compare base direct accuracy, work-
+ﬂow accuracy, and compiled direct accuracy under matched example budgets. The key empirical
+pattern is a frontier: some structural cells show substantial relocation, while others remain near-
+zero under the same budget.
+    We also document two major negative outcomes that shape interpretation:
+
+• The preregistered Instruction-Kernel Closure (IKC) path failed canary testing and was discon-
+  tinued.
+
+• A preregistered high-amortization gate failed and was not moved post hoc.
+
+   These pivots are part of the result, not side notes. The ﬁnal claim is deliberately moderate:
+on a controlled synthetic benchmark, low-state sequential workﬂow competence can be partially
+
+                                                     1
+relocated; structurally harder cells remain low under matched budgets; this ordering replicates
+across Qwen and Llama families.
+
+2    Related Work
+Our study intersects compositional instruction following, knowledge distillation, and workﬂow op-
+timization, but contributes an evaluation protocol rather than a new optimizer.
+
+Compositionality gaps and instruction tuning. The compositionality gap measures cases
+where a model can solve constituent subproblems but not their composition [7]. Chain-of-Instructions
+(CoI) trains on externally generated composite outputs and explicit intermediate results, including
+longer-chain evaluation [2]. We instead use the same model’s exact typed workﬂow as the source of
+veriﬁed ﬁnal labels and erase every intermediate state from student targets. Thus our question is
+not whether composite supervision helps, but how much scaﬀolded capability becomes operationally
+direct under a ﬁxed trace-erased budget.
+
+Distillation and self-training. Our answer-only LoRA procedure is related to sequence-level
+knowledge distillation [5], rationale/process distillation [3], and self-bootstrapping such as STaR
+[11]. We do not claim algorithmic novelty over these mechanisms. The distinctive object is a
+same-checkpoint workﬂow/direct separation with exact veriﬁcation, coupled to a controlled grid
+that reveals where ordinary ﬁnal-output distillation succeeds and fails.
+
+Workﬂow and agent distillation. SolAgent distills domain-speciﬁc, tool-bearing trajectories
+from an external multi-agent teacher using substantially larger trajectory collections [1]. Our
+teacher is the same base checkpoint executed through a deterministic workﬂow, our targets contain
+ﬁnal answers only, and the study centers structural variation rather than a domain system.
+
+Workﬂow optimization and amortization. Inference-Time Distillation reduces runtime cost
+without ﬁne-tuning through retrieval and cascades [8]. SWIFT amortizes workﬂow design/search
+rather than workﬂow execution into weights [9]. FlowCompile proﬁles and compiles workﬂow con-
+ﬁgurations, models, budgets, and branches without training a one-call student [6]. Query-Centric
+AQP reduces expensive oracle calls via approximate processing and proxy/fallback strategies [10].
+These systems optimize execution or routing; our controlled benchmark asks whether the behavior
+exposed by a workﬂow can be relocated into direct model behavior at all.
+
+Parameter-eﬃcient adaptation. We use standard low-rank adaptation [4] as a measurement
+instrument and make no claim of novelty in the ﬁne-tuning mechanism.
+
+3    Deﬁnitions
+Let Ad be base direct accuracy, Aw workﬂow accuracy, and Ac (k) compiled direct accuracy after k
+veriﬁed trace-erased examples.
+    We deﬁne:
+                                                 Ac (k) − Ad
+                                 GapClosure(k) =             .                               (1)
+                                                  Aw − Ad
+
+                                                 2
+                     Workﬂow rollout        Veriﬁed ﬁnal        Trace-erased
+                    (teacher behavior)      outputs only        compilation
+
+                    intermediate traces
+                         not used
+                                          Direct evaluation
+                                            on same cell
+
+                 Figure 1: Trace-erased compilation protocol used in this paper.
+
+Capability relocation.      Capability relocation is the absolute increase from Ad to Ac (k) under
+trace-erased supervision.
+
+Amortizability frontier. The amortizability frontier is the set of structure cells where relocation
+is substantial under matched budgets, contrasted with cells that remain near-zero.
+
+Paper-safe interpretation. The frontier is an empirical boundary on this benchmark, not a
+universal law and not an impossibility theorem.
+
+4    Controlled Synthetic Benchmark and Protocol
+We evaluate a controlled synthetic benchmark with a 12-cell grid: topology (sequential/branch/aggregation),
+state complexity (low/high), and nominal depth (4/8).
+
+Protocol. Each example is generated by a deterministic typed simulator whose exact workﬂow
+produces a JSON integer and exposes an intermediate trace. The 12 cells cross depth 4/8, three
+topologies (sequential, branch, aggregation), and low/high state complexity. Inputs are parame-
+terized random integer lists; train and locked evaluation generators use disjoint seeds. The exact
+simulator serves as both workﬂow and veriﬁer, so workﬂow accuracy is 1.0 by construction. Direct
+models receive only the workﬂow speciﬁcation and input. Compilation uses veriﬁed input–ﬁnal-
+output pairs; all intermediate states are erased from the target.
+    Our main Qwen screen uses 40 training examples per cell, rank-8 LoRA, and 40 optimizer
+steps, with 200 locked evaluation examples. The crossed-seed k = 80 validation uses three data
+seeds and two training seeds (six runs) and 500 evaluation examples per cell. The reported k =
+160 Qwen validation uses three data seeds; Llama-family replication uses 160 examples and 200
+evaluation examples. Decoding is greedy and outputs are parsed as JSON; malformed outputs
+count as incorrect and valid rate is reported separately. Model checkpoints are Qwen2.5-7B-Instruct
+and DeepSeek-R1-Distill-Llama-8B. We use PEFT LoRA without exposing workﬂow traces to the
+student.
+
+Preregistered scientiﬁc pivots. The project started from an Instruction-Kernel Closure (IKC)
+proposal and a high-amortization target gate. Both produced negative outcomes that are retained
+in-scope and reported transparently.
+
+                                                3
+                                                                                                                                 0.6
+
+                                                                                                                                   compiled direct accuracy
+                                                                                                                                 0.5
+       depth 4        0.560             0.000               0.010               0.015           0.085          0.035
+                                                                                                                                 0.4
+                                                                                                                                 0.3
+                                                                                                                                 0.2
+       depth 8        0.560             0.005               0.010               0.005           0.060          0.040
+                                                                                                                                 0.1
+                                                                                                                                 0.0
+                 seq-
+                      lo   w        h   igh          ch -   lo w
+                                                                        ch -   high      agg-
+                                                                                              lo w           high
+                               seq-             bran               bran                                 agg-
+
+                       Figure 2: Qwen 12-cell amortizability frontier (provided ﬁgure).
+
+       Table 1: Representative base/workﬂow/compiled metrics reported in the narrative.
+
+                  Setting                                              Base           Workﬂow        Compiled          Gap closure
+                  Qwen d4 seq.-low, k = 40                              .030            1.000           .560             54.6%
+                  Qwen d4 seq.-low, k = 80                              .030            1.000           .550             53.6%
+                  Qwen d4 seq.-low, k = 160                             .030            1.000           .659             64.8%
+                  Qwen d8 seq.-low, k = 80                              .015            1.000           .551             54.4%
+                  Qwen d4 branch-low, k = 160                           .005            1.000           .010              0.5%
+                  Llama d4 seq.-low, k = 160                             —              1.000           .630               —
+                  Llama d8 seq.-low, k = 160                             —              1.000           .640               —
+                  Llama d4 branch-low, k = 160                           —              1.000           .025               —
+
+5     Results
+5.1   Main frontier on Qwen
+Under a matched k = 40 protocol, the 12-cell Qwen screen yields:
+
+                                              Topology/State                      Depth 4         Depth 8
+                                              sequential, low                         0.560          0.560
+                                              sequential, high                        0.000          0.005
+                                              branch, low                             0.010          0.010
+                                              branch, high                            0.015          0.005
+                                              aggregation, low                        0.085          0.060
+                                              aggregation, high                       0.035          0.040
+
+This pattern indicates structural selectivity: low-state sequential cells relocate, while matched
+alternatives remain low.
+
+5.2   Main table: base/workﬂow/compiled
+5.3   Cross-seed and cross-family replication
+At k = 80, six crossed data/training-seed runs yield mean Qwen accuracies of 0.550 (depth 4;
+individual values 0.530–0.572) and 0.551 (depth 8; 0.476–0.604). At k = 160, Llama-family runs
+yield depth-4 0.630, depth-8 0.640, and branch-low 0.025. We interpret this as replication of the
+
+                                                                                 4
+                                 1.0                                                                                                     workflow ceiling
+
+      compiled direct accuracy
+                                 0.8
+                                             0.659                                                          0.630            0.640
+                                 0.6                                0.551
+
+                                 0.4
+                                 0.2
+                                                                                           0.010                                              0.025
+                                 0.0
+                                                       q-low                  q-low                 ch                w                w               ch
+                                                  se                     se                  4 bran          4 seq-lo         8 seq-lo          4 bran
+                                             n d4                   n d8              Qwe
+                                                                                          n d              ad               ad               a d
+                                        Q we                   Q we                                    Llam             Llam             Llam
+
+                                       Figure 3: Cross-family structural ordering replication (provided ﬁgure).
+
+compiled structural ordering across families, not full gap-closure equivalence because Llama base-
+direct measurements are not reported.
+
+5.4          High-gate failure is retained
+The preregistered high-amortization criterion was GapClosure@80 ≥ 0.6 or k90 ≤ 160. For Qwen
+d4 sequential-low, closure is 0.536 at k = 80 and 0.648 at k = 160. Therefore the original high gate
+fails and is not moved.
+
+6     Analysis and Failed Mechanisms
+6.1          IKC no-go result
+Instruction-Kernel Closure (IKC) was the original novelty-approved direction. In preregistered
+canary testing, canonical m = 4 IKC reached 0.550 long-chain accuracy, below matched raw rollout
+0.700 and one-sample distillation 0.825. Additionally, 37/40 rollout sets had one canonical class,
+causing CK matching to degenerate to distillation. We therefore terminated IKC and do not claim
+it as a working route.
+
+6.2          Why failed cells remain failed
+Several attempts to rescue low cells were tested and did not materially change outcomes:
+
+• oracle quotient,
+
+• answer-code formatting,
+
+• pause-preﬁx control.
+
+On failed cells, these variants remain in the 0.006–0.014 range (all below one percentage-point
+absolute gain), so the paper makes no rescue-method claim.
+
+                                                                                                   5
+6.3   Interpretation
+Across matched budgets, topology and intermediate-state complexity dominate nominal depth over
+the tested range. This supports a structural frontier interpretation rather than a depth-only scaling
+account.
+
+7     Limitations
+• The benchmark is controlled and synthetic; we do not claim natural-domain generalization.
+
+• We do not claim a universal law, formal phase transition, or impossibility theorem.
+
+• We do not provide causal proof that topology/state complexity is the mechanism.
+
+• Llama base-direct baseline is not reported; cross-family evidence is structural ordering only.
+
+• Qwen k = 160 uses fewer crossed training seeds than k = 80.
+
+• The original high-regime criterion failed; claims are moderate capability relocation, not high
+  amortization.
+
+• Trace-erased compilation uses ordinary answer-only LoRA ﬁne-tuning. We treat it as a mea-
+  surement instrument, not a novel algorithm, and do not isolate all supervised-ﬁne-tuning or
+  hyperparameter confounds.
+
+• The deterministic simulator and exact veriﬁer may permit shortcuts unavailable in open-ended
+  workﬂows; train/evaluation seed separation prevents exact input leakage but does not eliminate
+  generator-speciﬁc regularities.
+
+• Failed cells are failures under the tested data and optimization budgets, not evidence of non-
+  amortizability in principle.
+
+• Hyperparameter, model-scale, and LoRA-rank sensitivity are not systematically mapped.
+
+8     Conclusion
+This paper presents a faithful empirical account of capability relocation under a trace-erased, same-
+model compilation protocol. The key result is a moderate and reproducible amortizability frontier
+on a controlled synthetic benchmark: low-state sequential workﬂow competence can be partially
+relocated, while structurally harder classes remain near zero under matched budgets.
+    Equally important, we retain negative evidence: IKC failed canary validation, and the preregis-
+tered high-amortization gate failed without threshold movement. These outcomes constrain claims
+and improve interpretability. Future work should test whether similar structural frontiers hold in
+richer domains while preserving trace-erased controls.
+
+References
+ [1] Wei Chen, Zhiyuan Peng, Xin Yin, Chao Ni, Chenhao Ying, Bang Xie, et al. Solagent: A spe-
+     cialized multi-agent framework for solidity code generation. arXiv preprint arXiv:2601.23009,
+     2026.
+
+                                                 6
+ [2] Shirley Anugrah Hayati, Taehee Jung, and Dongyeop Kang. Chain-of-instructions: Composi-
+     tional instruction tuning on large language models. arXiv preprint arXiv:2402.11532, 2024.
+
+ [3] Cheng-Yu Hsieh, Chun-Liang Li, Chih-Kuan Yeh, Hootan Nakhost, Yasuhisa Fujii, Alexander
+     Ratner, Ranjay Krishna, Chen-Yu Lee, and Tomas Pﬁster. Distilling step-by-step! outper-
+     forming larger language models with less training data and smaller model sizes. In Annual
+     Meeting of the Association for Computational Linguistics, 2023.
+
+ [4] Edward J. Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-Zhu, Yuanzhi Li, Shean Wang,
+     Lu Wang, and Weizhu Chen. Lora: Low-rank adaptation of large language models. In Inter-
+     national Conference on Learning Representations, 2022.
+
+ [5] Yoon Kim and Alexander M. Rush. Sequence-level knowledge distillation. In Conference on
+     Empirical Methods in Natural Language Processing, 2016.
+
+ [6] Junyan Li, Zhang-Wei Hong, Maohao Shen, Yang Zhang, and Chuang Gan. Flowcompile: An
+     optimizing compiler for structured llm workﬂows. arXiv preprint arXiv:2605.13647, 2026.
+
+ [7] Oﬁr Press, Muru Zhang, Sewon Min, Ludwig Schmidt, Noah A. Smith, and Mike Lewis. Mea-
+     suring and narrowing the compositionality gap in language models. In Findings of the Associ-
+     ation for Computational Linguistics: EMNLP, 2023.
+
+ [8] Vishnu Sarukkai, Asanshay Gupta, James Hong, Micha"el Gharbi, and Kayvon Fatahalian.
+     Inference-time distillation: Cost-eﬃcient agents without ﬁne-tuning or manual prompt engi-
+     neering. arXiv preprint arXiv:2512.02543, 2026.
+
+ [9] SWIFT Authors. Why search when you can transfer? amortized agentic workﬂow design from
+     structural priors. arXiv preprint arXiv:2604.25012, 2026.
+
+[10] Huayi Wang, Jun Xu, and Gromit Yeuk-Yin Chan. Query-centric optimization of ai workﬂows
+     via approximate query processing and proxy models. arXiv preprint arXiv:2607.00254, 2026.
+
+[11] Eric Zelikman, Yuhuai Wu, Jesse Mu, and Noah D. Goodman. Star: Bootstrapping reasoning
+     with reasoning. Advances in Neural Information Processing Systems, 2022.
+
+A     Appendix
+A.1    Faithfulness checklist to the narrative source
+• No new training method is claimed.
+
+• IKC is reported as a no-go path.
+
+• High-amortization gate failure is retained without moving criteria.
+
+• Claims are limited to a controlled synthetic benchmark.
+
+• Cross-family statement is structural ordering replication only.
+
+• Numeric claims are taken from the narrative report values.
+
+                                                7
+A.2    Additional reported values from the narrative
+The narrative reports: Qwen d4 sequential-low improves from 0.030 to 0.560 at k = 40 and to
+0.659 at k = 160 with workﬂow ceiling 1.0. Failed structural cells at matched k = 40 remain in
+low ranges (including branch/high-state/aggregation values shown in the main text). A persistent
+branch-low hard case is reported at 0.010 for Qwen (d4, k = 160) and 0.025 for Llama.
+
+                                               8

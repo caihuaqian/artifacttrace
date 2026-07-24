@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://artifacttrace.local/evals/facet-quality/schemas/manifest.schema.json",
+  "title": "Facet quality evaluation run manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "run_id",
+    "created_at",
+    "dataset",
+    "producer",
+    "judge",
+    "inputs",
+    "outputs",
+    "status"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "run_id": { "$ref": "#/$defs/nonEmptyString" },
+    "created_at": { "type": "string", "format": "date-time" },
+    "completed_at": { "type": "string", "format": "date-time" },
+    "dataset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "case_count", "sha256"],
+      "properties": {
+        "name": { "$ref": "#/$defs/nonEmptyString" },
+        "version": { "$ref": "#/$defs/nonEmptyString" },
+        "case_count": { "type": "integer", "minimum": 0 },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "selection": { "type": "string" }
+      }
+    },
+    "judge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "model", "prompt_version", "prompt_sha256", "temperature"],
+      "properties": {
+        "provider": { "$ref": "#/$defs/nonEmptyString" },
+        "model": { "$ref": "#/$defs/nonEmptyString" },
+        "prompt_version": { "const": "judge-v2" },
+        "prompt_sha256": { "$ref": "#/$defs/sha256" },
+        "temperature": {
+          "oneOf": [
+            { "type": "number", "minimum": 0, "maximum": 2 },
+            { "type": "null" }
+          ]
+        },
+        "seed": { "type": "integer" },
+        "parameters": {
+          "type": "object",
+          "additionalProperties": { "type": ["string", "number", "integer", "boolean", "null"] },
+          "default": {}
+        }
+      }
+    },
+    "producer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "model", "prompt_schema_version"],
+      "properties": {
+        "name": { "$ref": "#/$defs/nonEmptyString" },
+        "version": { "$ref": "#/$defs/nonEmptyString" },
+        "model": { "$ref": "#/$defs/nonEmptyString" },
+        "prompt_schema_version": { "$ref": "#/$defs/nonEmptyString" },
+        "reasoning_effort": { "type": ["string", "null"] },
+        "summary_max_tokens": { "type": "integer", "minimum": 1 },
+        "retry_max_tokens": { "type": ["integer", "null"], "minimum": 1 },
+        "command": { "type": "string" }
+      }
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cases", "protocol_failures", "case_schema", "judge_prompt"],
+      "properties": {
+        "cases": { "$ref": "#/$defs/path" },
+        "protocol_failures": { "$ref": "#/$defs/path" },
+        "gold": { "$ref": "#/$defs/path" },
+        "case_schema": { "$ref": "#/$defs/path" },
+        "gold_schema": { "$ref": "#/$defs/path" },
+        "judge_prompt": { "$ref": "#/$defs/path" }
+      }
+    },
+    "outputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["judgments"],
+      "properties": {
+        "judgments": { "$ref": "#/$defs/path" },
+        "metrics": { "$ref": "#/$defs/path" },
+        "errors": { "$ref": "#/$defs/path" }
+      }
+    },
+    "status": { "enum": ["planned", "running", "completed", "failed", "cancelled"] },
+    "git": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "dirty"],
+      "properties": {
+        "revision": { "$ref": "#/$defs/nonEmptyString" },
+        "dirty": { "type": "boolean" },
+        "dirty_diff_hash": {
+          "oneOf": [
+            { "$ref": "#/$defs/sha256" },
+            { "type": "null" }
+          ],
+          "description": "SHA-256 of the captured dirty diff; null only when dirty is false."
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "dirty": { "const": true } }, "required": ["dirty"] },
+          "then": { "required": ["dirty_diff_hash"], "properties": { "dirty_diff_hash": { "type": "string" } } },
+          "else": { "properties": { "dirty_diff_hash": { "type": "null" } } }
+        }
+      ]
+    },
+    "notes": { "type": "string" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "const": "completed" } } },
+      "then": { "required": ["completed_at"] }
+    }
+  ],
+  "$defs": {
+    "nonEmptyString": { "type": "string", "minLength": 1 },
+    "sha256": { "type": "string", "pattern": "^[A-Fa-f0-9]{64}$" },
+    "path": { "type": "string", "minLength": 1, "pattern": "^(?!/).+" }
+  }
+}

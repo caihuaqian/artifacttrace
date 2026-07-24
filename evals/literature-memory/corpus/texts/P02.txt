@@ -1,0 +1,553 @@
+ An Operational Decomposition of Mixed-Domain SFT Target-Loss Degradation,
+                      and Whether It Selects Mixtures
+
+                                                 Anonymous submission
+
+                         Abstract                             reweighting (Li, Liu, and Xing 2025) or by dynamic
+                                                              in-training schedules (Shin et al. 2025; Shen et al.
+  Mixing instruction-tuning domains degrades per-             2024). Methods imported from pretraining data-mixing,
+  domain ability, but it is unclear how much is a triv-
+  ial consequence of fewer gradient updates on the tar-
+                                                              such as DoReMi (Xie et al. 2023) and RegMix (Liu
+  get versus genuine cross-domain interference. We in-        et al. 2024), transfer poorly to SFT, and influence- or
+  troduce a masked-source-loss placebo: a condition that      submodularity-based selection (Xia et al. 2024; Ren-
+  zeroes the loss on every non-target token while pre-        duchintala, Bhatia, and Ramakrishnan 2024) targets
+  serving the mixed-batch normalization, so only target       sample utility rather than cross-domain conflict.
+  tokens contribute gradient yet the target sees the same        A question logically prior to “what is the best mix-
+  reduced effective signal as in real mixing. This decom-     ture?” has been left largely unexamined: when mix-
+  poses the single→mixed target-loss degradation into         ing hurts a target domain, why does it hurt? Two
+  an exposure-dilution term and an active source-loss         mechanisms are confounded in every naive compari-
+  term Iactive . In OLMoE-1B-7B under a fixed recipe,
+                                                              son of single-domain versus mixed training. (i) Expo-
+  Iactive is about half the degradation on average, is
+  not a gradient-clipping artifact, is structured by source   sure dilution: under a fixed mixed-batch normaliza-
+  and target domain (an additive main-effects model ex-       tion, the target-token loss is divided by all assistant
+  plains 79% of a 6×6 interference matrix, leaving a pair-    tokens in the batch, so the target’s gradient contri-
+  specific residual well above seed noise), and persists      bution is scaled down by roughly its token fraction—
+  through 40–240 steps rather than annealing. Repeating       the target receives a weaker effective learning signal.
+  the full matrix on a dense, router-free model (Qwen2.5-     (ii) Active interference: gradients from the other do-
+  1.5B) reproduces the phenomenon and strongly con-           main, applied to shared parameters, additively change
+  serves its source-harmfulness ordering (Spearman ρ =        the target loss. Only the second corresponds to ac-
+  0.89), arguing it is not specific to MoE routing—           tive cross-domain gradient effects; the first is a loss-
+  though magnitudes are smaller and pair-specific de-
+                                                              weighting/exposure effect that should be separated out
+  tail is model-dependent. Two cheap proxies that mo-
+  tivated our hypothesis—frozen expert-routing overlap        before diagnosing conflict. A comparison of mix(T )
+  and gradient cosine—do not rank the clean interfer-         against single(T ) cannot separate them, and even
+  ence (ρ ≈ −0.23, −0.24). In a pre-registered blind test     an amount-matched comparison—mix(T /2 target +
+  the assay selects mixtures that degrade the target less     T /2 other) versus single(T /2 target)—still entangles
+  than random—the only method to meet our signifi-            the reduced effective learning signal on the target with
+  cance criterion—yet does not beat a gradient-cosine         the additive effect of the other-domain gradients.
+  baseline head-to-head. We thus report a structured,
+  persistent interference signal that resists two natural     Contributions. We make the confound measurable
+  low-cost predictors yet carries a real downstream se-       and then characterize what remains.
+  lection signal, with a placebo design that operationally
+  isolates it.                                                1. A masked-source-loss placebo (§3) that zeroes the
+                                                                 loss on all non-target tokens while keeping the
+                                                                 mixed-batch denominator, so the target receives the
+                   1    Introduction                             same normalization and effective learning signal as in
+Supervised fine-tuning (SFT) on a mixture of instruc-            real mixing but no other-domain gradient. This oper-
+tion domains is the default recipe for building gen-             ationally separates exposure dilution from an active
+eral assistants, yet practitioners repeatedly observe that       source-loss component Iactive .
+adding data from one domain degrades a model’s abil-          2. An empirical characterization of Iactive in OLMoE-
+ity on another (Dong et al. 2024). The phenomenon is             1B-7B (Muennighoff et al. 2024). It accounts for
+usually described qualitatively—“math and code com-              about half of the single→mixed degradation on av-
+pete at high data volume”—and the response has                   erage; it survives a gradient-clipping control; it is
+been to search for better mixtures, either by static             structured (§4; a 6×6 source→target matrix with
+   79% additive main effects and a 21% pair-specific          Training configuration. Every run uses a total token
+   residual well above seed noise); and it persists           budget T = 600k. The key design choice is that all three
+   across 40–240 training steps rather than anneal-           conditions (§3) hold the target-token budget fixed at
+   ing away (§5). The full 6-domain matrix reproduces         d = T /2 = 300k, so “amount of target data” is matched
+   on a dense, different-family model (Qwen2.5-1.5B,          and only the other-domain content and its loss status
+   no router): active interference is again nonzero and       vary; each matrix entry adds a single source at T /2.
+   structured, and the source/target main-effect orga-        Gradient clipping is at norm 1.0 (disabled in the §3
+   nization is conserved across architectures (source-        control). The OLMoE 6×6 matrix (§4) is measured at
+   harmfulness ρ = 0.89), arguing against an MoE-             40 optimizer steps; the horizon sweep (§5) repeats it at
+   routing artifact, even though magnitudes and pair-         {40, 120, 240} steps; the dense Qwen matrix uses 120
+   specific detail are model-dependent (§5).                  steps. All results average two seeds (42, 43).
+3. A diagnostic negative result (§6). Our study be-           Domains. We draw instruction data from a common
+   gan as an attempt to predict pairwise conflict be-         pool and report the main matrix on six domains: math
+   fore training from frozen mixture-of-experts rout-         (GSM8K (Cobbe et al. 2021), question→answer), code
+   ing geometry. Tested against the clean interference        (CodeFeedback-Filtered-Instruction, query→answer),
+   matrix, neither frozen routing overlap nor a mini-         chat (UltraChat (Ding et al. 2023), first user/assistant
+   batch gradient-cosine score ranks It←s (Spearman           turn), capybara (CapybaraPure, the curated multi-
+   ρ ≈ −0.23, −0.24). We report this honestly and             source reasoning set), lima (LIMA (Zhou et al. 2023),
+   bound it: we do not claim no predictor exists, only        curated single-turn), and mmiqc (a mathematics in-
+   that these two natural low-cost proxies fail on the        struction set, instruction→output). Every example is
+   controlled signal.                                         serialized into a single {prompt, response} schema with
+4. A pre-registered blind test of actionability (§7). We      assistant-only loss, capped at the sequence length, and
+   add a limited practical validation: can the assay se-      tokenized with each model’s own tokenizer; examples
+   lect 11-domain mixtures that degrade a target less?        are not packed across documents, so tokens from differ-
+   In a blind protocol (pooling temperature and base-         ent examples never share a causal context. The cross-
+   line signs frozen on validation before the test split is   model comparison holds the data fixed and varies only
+   read), the assay-selected mixtures beat random se-         the model.
+   lection (10/11 targets, p = 0.012)—the only tested
+   method to meet the pre-registered significance cri-        Evaluation. For each fine-tuned model and each tar-
+   terion against random—and its best picks strongly          get domain we report a per-example length-normalized
+   beat its worst, but it did not significantly outper-       teacher-forced mean log-likelihood over the held-out
+   form a gradient-cosine baseline head-to-head. The          content span—the portion of the assistant response that
+   honest verdict is a pre-registered PARTIAL: a real         carries the answer—averaged over 150 held-out exam-
+   downstream selection signal, not a demonstrated win        ples per domain, with two seeds (42, 43). This is the
+   over a cheap proxy.                                        negation of the usual per-token NLL, so higher (less
+                                                              negative) is better; we write it scoret (·) and report all
+  We are deliberately conservative about scope. The           results as differences of this quantity. It is computed
+placebo estimates an operational source-loss effect un-       in a single forward pass, avoids the high-variance, slow
+der one architecture, optimizer, and loss-weighting, not      exact-match decoding we found unusable at this scale,
+an architecture-invariant “law” of domain conflict; §9        and is read on the same examples for every training con-
+states the boundaries in full. What we provide is a clean     dition so that every reported quantity is a difference on
+instrument and a structured, reproducible measurement         a common axis.
+made with it.
+                                                                     3   Decomposing Degradation: the
+              2    Experimental Setup
+                                                                          Masked-Source-Loss Placebo
+Models. Our primary instrument is OLMoE-1B-7B-
+0924 (Muennighoff et al. 2024), a fully open mixture-of-      3.1   Three training conditions
+experts model (16 layers, 64 experts, top-8 routing, 1.3B     Fix a target domain t and a total token budget T . We
+active / 6.9B total parameters). For the cross-model          compare three conditions, all of which expose the target
+check (§5) we repeat the full matrix on Qwen2.5-1.5B          to exactly T /2 tokens:
+(Yang et al. 2024), a dense model from a different family
+                                                              • single: train on T /2 tokens of t only.
+with a different tokenizer and no router. We fine-tune
+with LoRA (Hu et al. 2022) on the q, k, v, o projections      • mixed: train on T /2 tokens of t plus T /2 tokens of
+(rank 16, α 32, no dropout) under bfloat16 and AdamW            other domain(s); both contribute loss.
+(lr 1 × 10−4 , cosine), micro-batch 8, gradient accumu-       • placebo: train on the same mixed batch as “mixed,”
+lation 2, sequence length 1024. For the MoE we dis-             but zero the loss on every non-target token while
+able the router auxiliary loss during fine-tuning so that       keeping the mixed denominator (the loss is summed
+masked tokens cannot influence parameters through a             over target tokens only and divided by the count of
+load-balancing term (§3).                                       all assistant tokens, target and other).
+The placebo is the crux. In it, only target tokens pro-          target       Vdilution   Iactive   Vtotal   Iactive /Vtotal
+duce gradient, so there is no other-domain gradient ap-          math            0.051    0.050     0.101              0.50
+plied to shared parameters. But because the denomi-              chat            0.031    0.029     0.060              0.49
+nator still counts the other tokens, the per-step target         capybara        0.028    0.026     0.054              0.49
+gradient is scaled exactly as it is in real mixing—the           mmiqc           0.019    0.014     0.033              0.42
+target sees the same reduced effective learning signal.          lima            0.009    0.006     0.015              0.42
+Concretely, with logits over the batch and T the set of          code            0.016    0.003     0.019              0.17
+valid target tokens,                                             median             —     0.020     0.044              0.45
+                        1 X
+            Lplacebo =         CE(logitsi , yi ),             Table 1: Per-target decomposition of single→mixed
+                       Nall
+                            i∈T                               degradation against the full other-domain pool. Vtotal =
+where Nall = |{i : yi ̸= -100}| counts target and             Vdilution +Iactive . For five of six targets the active compo-
+other assistant tokens. (We compute this cross-entropy        nent is 42–50% of the total; code is the exception, where
+in fp32 to match the framework’s internal upcasting.)         degradation is mostly dilution (Iactive /Vtotal = 0.17),
+                                                              consistent with code being the least susceptible target
+Why the placebo is a clean no-source-gradient control.        in §4.
+For the placebo to isolate exactly the other-domain gra-
+dient, masked source tokens must contribute nothing to
+the parameter update beyond the denominator scaling.          gives the per-target breakdown. The active component
+Three implementation facts ensure this. First, exam-          is not a measurement artifact of the dilution it is sepa-
+ples are not packed across documents, so a target token       rated from: by construction the target token budget is
+never attends to a source token—the target forward ac-        identical across all three conditions, so Iactive cannot be
+tivations are identical to a target-only batch. Second,       explained by “the target saw less of its own data.”
+the source tokens carry label -100 and so contribute zero
+to the summed cross-entropy; their only effect is to in-      Gradient clipping is not the explanation. A natural
+flate Nall . Third, we disable the MoE router auxiliary       objection is that the larger gradient norm of a mixed
+loss, and OLMoE routes without capacity dropping, so          batch is clipped more aggressively, which would lower
+masked source tokens cannot affect target-token rout-         the target’s effective learning rate and mimic interfer-
+ing or induce a load-balancing gradient. The remaining        ence. We re-ran the full six-target decomposition with
+difference between placebo and mixed is therefore pre-        clipping disabled. Iactive is essentially unchanged—per
+cisely the source-token loss gradient.                        domain, the clipped and unclipped values agree to three
+                                                              significant figures (e.g. math 0.050 vs. 0.0503, chat 0.029
+3.2   The decomposition                                       vs. 0.0289)—and across all logged steps and conditions
+                                                              the global pre-clip gradient norm stayed below the clip
+The quantity a practitioner cares about is the full           threshold of 1.0, so clipping was never binding and the
+single→mixed degradation,                                     clipped and unclipped runs are expected to match. The
+       Vtotal (t) = scoret (single) − scoret (mixed).         active component survives this control; we report it to
+                                                              rule the confound out explicitly rather than because
+The placebo splits it additively:                             clipping was ever active.
+                                                   
+    Vtotal (t) = scoret (single) − scoret (placebo)               4    The Structure of Active Interference
+                 |               {z                }
+                              Vdilution (t)                   Having isolated Iactive , we ask whether it is uniform
+                                                            across domain pairs or structured. We measure a di-
+              + scoret (placebo) − scoret (mixed) .
+               |                {z               }            rected interference matrix over ordered pairs (t ← s),
+                                  Iactive (t)                 t ̸= s, where in each “mixed” and “placebo” run the
+                                                              other-domain data is a single source s (at T /2 tokens):
+Vdilution is the cost of the reduced effective learning
+signal alone (placebo has no other-domain gradient);                It←s = scoret (placebot,s ) − scoret (mixedt,s ),
+Iactive is the additional cost of actually applying the
+other-domain gradients. Only Iactive is interference in       so It←s > 0 means source s actively hurts target t. This
+the mechanistic sense.                                        gives a 6×6 matrix over 30 ordered pairs, each averaged
+                                                              over two seeds.
+3.3   Result: the active component is real and is             Main effects. Figure 1 shows the matrix and the fit
+      about half                                              of an additive model It←s = µ + αt + βs + εt,s . The
+Across the six target domains, Iactive is consistently pos-   additive model explains R2 = 0.79 of the variance. The
+itive and well above seed-level variation: the median         largest source main effect by a wide margin is math
+Iactive is 0.020 mean-log-likelihood units against a seed-    (β = 0.037, versus 0.010–0.018 for the others): under
+level standard deviation of 0.0022, and Iactive is on aver-   this token and loss weighting, adding math data is the
+age about half of Vtotal (median fraction 0.45). Table 1      most damaging thing to do to another domain. The
+                                                                Active interference It ← s (placebo−mixed)                                               Additive main effects (R 2 =0.79)
+                                                                                                                               0.06
+                                                        math                   0.030    0.042        0.016    0.013    0.025             math
+                                                                                                                               0.05
+
+                              target t (evaluated)
+                                                     capybara    0.060                  0.010        0.022    0.013    0.019          capybara
+                                                                                                                               0.04
+                                                         chat    0.043         0.016                 0.021    0.010    0.025              chat
+                                                                                                                               0.03
+                                                       mmiqc     0.033         0.016    0.019                 0.012    0.008            mmiqc
+                                                                                                                               0.02
+                                                        code     0.029         0.003    0.006        0.008             0.008             code
+                                                                                                                               0.01                                                source harm βs
+                                                         lima    0.018         0.007    0.015        0.004    0.003                       lima                                     target suscept. αt
+                                                                                                                               0.00
+                                                                                          t                                                     0.00                   0.01        0.02     0.03
+                                                                ma
+                                                                  th            ra     cha        iqc        cod
+                                                                                                                e
+                                                                                                                      lim
+                                                                                                                         a
+                                                                             yba                mm                                                                    main effect (NLL units)
+                                                                       cap
+                                                                               source s (added domain)
+
+Figure 1: Active interference is structured. Left: the 6×6 directed matrix It←s (placebo−mixed); warmer is more
+interference. Under this recipe and token/loss weighting, the math column is uniformly warm (math is the largest
+estimated source effect); the code row is uniformly cool (code is the least susceptible target). Right: additive main
+effects—source harmfulness βs and target susceptibility αt —fit the matrix with R2 = 0.79, leaving a 21% pair-specific
+residual.
+
+most susceptible targets are math, capybara, and chat                                                                                                                                     Persistence across horizons
+(α = 0.023–0.025); the least susceptible are code and                                                                                                                                                           math          code
+lima (α = 0.009–0.011). We state these as estimated                                                                                                             0.05                                            capybara      lima
+                                                                                                                                                                                                                chat          median
+
+                                                                                                                                            Iactive (placebo−mixed)
+main effects under our setup, not as intrinsic proper-                                                                                                                                                          mmiqc
+ties of the domains—“math is the most harmful source                                                                                                            0.04
+we measured,” not “math is inherently conflicting” (see                                                                                                         0.03
+§9).
+                                                                                                                                                                0.02
+Pair-specific residual. The remaining 21% is not
+merely seed noise. The residual after removing main ef-                                                                                                         0.01
+fects has standard deviation 0.006 against a seed noise                                                                                                                                                                    1.5×noise
+of 0.0008, far larger than seed-level variation. We make                                                                                                        0.00
+                                                                                                                                                                              40                         120                     240
+this formal with a lack-of-fit F test that exploits the                                                                                                                                                 training steps
+two seeds per cell: comparing the additive model (rank
+11 over 30 off-diagonal cells) against the saturated cell-
+                                                                                                                                Figure 2: Active interference persists. Iactive versus
+means model, with pure-error variance estimated from
+                                                                                                                                training steps for each target (colored) and the me-
+the within-cell seed spread, gives F (19, 30) = 29.5,
+                                                                                                                                dian (black dashed). The shaded band is 1.5× the
+p < 10−4 . We therefore reject the hypothesis that an
+                                                                                                                                seed noise at 240 steps. The median is essentially flat
+additive source/target model is adequate: there is gen-
+                                                                                                                                (0.020, 0.020, 0.017) and well above noise at the longest
+uine pair-specific (target×source) interaction. (The F
+                                                                                                                                horizon; trajectories are heterogeneous.
+test assumes iid homoskedastic seed noise and rests on
+only two seeds per cell, so we read it as corroborating
+the effect-size gap rather than as a precise p-value.) The                                                                      steps. If interference were an early transient, Iactive
+largest residuals are interpretable: capybara ← math is                                                                         would decay toward noise by 240 steps.
+more harmful than its main effects predict (+0.015),                                                                               Figure 2 shows the result: the median Iactive is flat
+while capybara ← chat is less harmful than predicted                                                                            (0.020, 0.020, 0.017 at 40/120/240 steps) and sits well
+(−0.015). This pair-specific residual is precisely the part                                                                     above the seed-noise band at the longest horizon, so
+a cheap predictor would need to explain, and is the tar-                                                                        we find no evidence that the active component generi-
+get of §6.                                                                                                                      cally anneals to zero. We do not overstate this as a uni-
+                                                                                                                                form law—the per-target trajectories are heterogeneous
+5     Persistence and Cross-Model Reproduction                                                                                  (math decays then recovers, code stays near noise, and
+                                                                                                                                capybara rises, 0.026 → 0.055 → 0.049). For some targets
+Two objections would reduce the result to an artifact:
+                                                                                                                                interference accumulates rather than fades; the headline
+that the interference is an early-training transient that
+                                                                                                                                is the absence of universal decay, not uniformity.
+anneals away with more steps, and that it is a quirk
+of the mixture-of-experts architecture we happened to                                                                           5.2        Cross-model reproduction: a full dense
+instrument. We address both.
+                                                                                                                                           matrix
+5.1    Persistence across training horizons                                                                                     Because our instrument is an MoE and our origi-
+                                                                                                                                nal hypothesis was routing-based, a reviewer could at-
+We re-measured Iactive for all six targets (against                                                                             tribute everything to MoE-specific routing or auxiliary-
+the full other-domain pool) at {40, 120, 240} optimizer                                                                         loss dynamics. To separate “does active interference re-
+                            Dense Qwen2.5-1.5B: It ← s (R 2 =0.87)                                                               Source effect conserved (ρ=0.89)                                                      Cheap proxies do not rank clean interference
+                                                                                        0.0200                                               chat
+                   math                    0.009     0.019   0.010     0.006    0.012
+                                                                                        0.0175
+                                                                                                                        0.011
+
+                                                                                                 dense source harm βs
+                                                                                                                        0.010                                                                                 ρSpearman = −0.23                                             ρSpearman = −0.24
+                capybara    0.034                    0.027   0.014     0.011    0.026   0.0150                                                                        math
+                                                                                                                                                                                             0.06                                                        0.06
+                                                                                        0.0125
+                                                                                                                        0.009              lima
+                    chat    0.002          -0.001            0.000    -0.000    0.000
+
+     target t
+                                                                                        0.0100
+                                                                                                                        0.008                                                                0.05                                                        0.05
+                  mmiqc     0.006          0.006     0.002             0.002    0.004
+                                                                                        0.0075                          0.007                                                                0.04                                                        0.04
+                                                                                                                                                                                  clean It ← s                                                clean It ← s
+                   code     -0.001         0.000     0.001   0.000              0.001   0.0050                          0.006
+                                                                                                                                        mmiqc                                                0.03                                                        0.03
+                                                                                        0.0025                          0.005
+                    lima    0.006          0.007     0.007   0.002     0.001                                                       code capybara                                             0.02                                                        0.02
+                                                                                        0.0000                          0.004
+                                                       t    c           e                                                       0.010 0.015 0.020 0.025 0.030 0.035
+                           ma
+                             th
+                                      ybara         cha mmiq         cod       lim
+                                                                                  a
+                                                                                                                                      OLMoE source harm βs
+                                                                                                                                                                                             0.01                                                        0.01
+                                  cap                                                                                                                                                        0.00                                                        0.00
+                                                      source s                                                                                                                                      0.55 0.60 0.65 0.70 0.75 0.80 0.85 0.90                     0.7   0.6      0.5      0.4     0.3   0.2
+                                                                                                                                                                                                           frozen routing overlap                                           gradient cosine
+
+Figure 3: Active interference reproduces in a dense
+                                                                                                                                                                             Figure 4: Neither proxy ranks the clean interference.
+model, and its source structure is conserved. Left: the
+                                                                                                                                                                             Clean It←s versus frozen routing overlap (left) and gra-
+dense Qwen2.5-1.5B 6×6 matrix It←s is nonzero (S/N
+                                                                                                                                                                             dient cosine (right) over 30 ordered pairs. Both point
+≈ 8:1) and structured (additive R2 = 0.87). Right:
+                                                                                                                                                                             clouds are essentially trendless; Spearman ρ = −0.23
+per-domain source harmfulness βs is strongly corre-
+                                                                                                                                                                             and −0.24, both below any useful threshold and of un-
+lated between OLMoE and the dense model (Spearman
+                                                                                                                                                                             stable sign.
+ρ = 0.89)—which domains are harmful sources is con-
+served across architectures, even though absolute mag-
+nitudes are ∼3.5× smaller on the dense model.
+                                                                                                                                                                             tion (§3), so the negative result was ambiguous: perhaps
+                                                                                                                                                                             the proxy predicts the clean interference, once dilution
+                                                                                                                                                                             and clipping are removed. §4 gives us exactly that clean
+quire a router?” from “is the detailed OLMoE matrix                                                                                                                          signal, so we can run the fair test.
+architecture-invariant?”, we repeated the full 6-domain
+masked-source-loss matrix on Qwen2.5-1.5B—a dense                                                                                                                            Predictors. We test two low-cost proxies against the
+model from a different family, with a different tokenizer                                                                                                                    clean matrix It←s . (i) Frozen routing overlap: in
+and no router—holding the data and placebo design                                                                                                                            the untouched OLMoE, we run 512 content-token-
+fixed (30 ordered pairs, 2 seeds, 120 steps).                                                                                                                                masked examples per domain through a forward pass,
+   Figure 3 shows the outcome, stated precisely. The                                                                                                                         read the top-8 router probabilities, and build a per-
+dense model has a clearly nonzero active-interference                                                                                                                        domain expert-load distribution ptℓ,e over experts at
+matrix (median Iactive = 0.0046 vs. seed noise 0.0006,                                                                                                                       each layer (probability mass, averaged over content to-
+S/N ≈ 8:1) that is structured, not idiosyncratic (addi-                                                                                                                      kens and examples, prompt tokens excluded). The over-
+tive R2 = 0.87): a dense transformer with no routing                                                                                                                         lap is the histogram Pintersection
+                                                                                                                                                                                                      P          averaged over layers,
+exhibits the same phenomenon under the same placebo,                                                                                                                         Overlap(t, s) = L1 ℓ e min(ptℓ,e , psℓ,e ). (ii) Gradient
+arguing against the “MoE-routing artifact” explana-                                                                                                                          cosine: at the frozen base model we compute the per-
+tion. What conserves is the main-effect structure—                                                                                                                           domain LoRA gradient on a fixed minibatch (all LoRA
+source harmfulness βs correlates at ρ = 0.89 and tar-                                                                                                                        parameters concatenated into one vector), and take the
+get susceptibility αt at ρ = 0.54. What does not con-                                                                                                                        cosine similarity between the two domain gradient vec-
+serve is the fine detail: raw magnitudes are ∼3.5×                                                                                                                           tors, negated to a conflict score. Both proxies are sym-
+smaller, the pair-specific residual is essentially uncor-                                                                                                                    metric, whereas It←s is directed; we therefore test each
+related (ρ = 0.28), and the single most harmful source                                                                                                                       against both the directed entries and the symmetrized
+shifts (math→chat). We therefore do not claim cell-                                                                                                                          matrix, and report the directed result (the symmetrized
+wise reproduction; sign agreement (27/30) is uninfor-                                                                                                                        result is similar). Because cosine discards gradient mag-
+mative because both matrices are almost entirely pos-                                                                                                                        nitude and is symmetric, it is structurally disadvan-
+itive (Cohen’s κ ≈ 0). The honest cross-model result:                                                                                                                        taged against a directed, magnitude-sensitive target; we
+the existence, structure, and source main-effect order-                                                                                                                      return to this in §9.
+ing of active interference are not specific to MoE rout-
+ing, while magnitude and pair-specific detail are model-                                                                                                                     Result. Figure 4 shows both scatters. Neither proxy
+dependent.                                                                                                                                                                   ranks It←s : Spearman ρ = −0.23 for routing overlap
+                                                                                                                                                                             and −0.24 for gradient cosine against the raw matrix,
+    6              Do Cheap Proxies Predict the Clean                                                                                                                        and after removing source/target main effects the cor-
+                                                                                                                                                                             relations with the pair-specific residual are −0.17 and
+                             Interference?                                                                                                                                   +0.16 respectively—near zero and of opposite sign.
+This study began as an attempt to predict pairwise con-                                                                                                                         Because the 30 cells are not independent (they share
+flict before any mixed training, from a forward-only sig-                                                                                                                    targets and sources), a naive 30-point Spearman p-
+nal: the overlap in expert routing that two domains in-                                                                                                                      value would be invalid. We instead run an exact QAP
+duce in a frozen MoE. The motivating intuition—two                                                                                                                           (Mantel) test that respects the matrix dependence: the
+domains routed to the same experts should interfere—is                                                                                                                       predictors are symmetric, so we symmetrize It←s over
+appealing and would, if true, give a cheap pre-training                                                                                                                      the 15 unordered pairs and, for each of the 6! = 720
+conflict probe. Our early pilots found that routing over-                                                                                                                    simultaneous relabelings of the domains, recompute
+lap did not predict the raw single→mixed degradation.                                                                                                                        the Spearman correlation, forming an exact null. On
+But that degradation is contaminated by exposure dilu-                                                                                                                       the symmetrized matrix the observed correlations are
+                                                                                                        Selected-mixture degradation                         Per-target: assay vs grad-cosine
+ρ = −0.19 (routing) and −0.26 (gradient cosine), with                                                                                      capybara
+exact two-sided QAP p = 0.41 and 0.47 (resolution                                            0.04                                           general
+
+                                                                   mean test degradation D
+                                                                                                                                               code
+
+1/720 ≈ 0.0014). Neither statistic is extreme under the                                      0.03
+                                                                                                                                          reasoning
+                                                                                                                                          tinycodes
+                                                                                                                                            chinese
+node-label null. We therefore find no evidence that ei-                                      0.02                                              chat
+                                                                                                                                               math
+ther proxy is aligned with the interference matrix; this                                     0.01                                           mumath
+                                                                                                                                             mmiqc
+is a failure to detect an association, not proof of its ab-                                  0.00
+                                                                                                                                               lima                             5/11 wins, CI[-0.001, 0.019]
+
+                                                                                                                                    rst               0.01 0.00 0.01 0.02 0.03 0.04                   0.05
+                                                                                                    assay ad-cosine       om
+                                                                                                                      rand assay-wo
+sence, and with only six domains the test can rule out                                                   gr                                                  Dgrad − Dassay (>0: assay better)
+
+only associations large enough to be visible at this scale.
+                                                              Figure 5: The assay selects useful mixtures, but does not
+What we do and do not claim. We claim only that               beat a gradient proxy. Left: mean blind-test degrada-
+the two scalar proxies we tested—frozen routing over-         tion D of the mixture each method selects; lower is bet-
+lap and a minibatch gradient cosine—do not usefully           ter. The assay’s selections degrade targets least (0.003),
+rank the measured interference here. We do not claim          below grad-cosine (0.010), random (0.025), and the as-
+interference is unpredictable in general, that “gradient      say’s own worst pick (0.046). Right: per-target paired
+geometry fails,” or that no cheap predictor exists: richer    difference Dgrad − Dassay (positive = assay degrades
+geometry (magnitude-retaining gradient products, pro-         less); the assay wins 5/11 with a CI crossing zero.
+jected first-order target-loss change, layerwise or Fisher
+overlap) is untested and is the obvious next probe. The
+honest summary is a bounded negative—the cheapest,            11 blind targets, assay-selected mixtures degraded tar-
+most intuitive probes that motivated this work do not         gets less than random selection (Drandom − Dassay =
+recover the clean signal, even though that signal is real,    0.022, 10/11 wins, sign p = 0.012, bootstrap 95%
+structured, and reproducible.                                 CI [0.005, 0.049]), and the assay’s best picks strongly
+                                                              beat its worst picks (0.043, 11/11, p < 0.001, CI
+7    From Diagnosis to Selection: Is the Assay                [0.015, 0.087])—its internal ranking is valid. But the
+                  Actionable?                                 assay did not significantly outperform the validation-
+Sections 4–6 establish that the active interference is real   selected best cheap baseline, gradient cosine (Dgrad −
+and structured but is not ranked by two cheap proxies.        Dassay = 0.0075, only 5/11 wins, CI [−0.001, 0.019];
+A natural question remains: is the placebo assay itself       the favorable mean is driven by two large wins, me-
+actionable—can the pairwise Iactive matrix select multi-      dian paired difference ≈ 0). Notably, grad-cosine it-
+source SFT mixtures that degrade a target less than           self did not significantly beat random (8/11, p = 0.23,
+cheap baselines and than random choice? We test this          CI [−0.001, 0.039]): under the pre-registered criterion,
+in a pre-registered, blind protocol.                          the assay is the only tested method whose advantage
+                                                              over random was statistically reliable, while grad-cosine
+Protocol. We expand to 11 domains and, for each tar-          was directionally positive but inconclusive. We stress
+get t, consider   k=3 source mixtures (candidate uni-         that this is not a head-to-head win for the assay over
+           
+verse 10     = 120). We build the pairwise harm matrix        grad-cosine—that comparison is itself inconclusive—
+         3
+ht,s = Iactive at 40 steps on a train_probe/eval_probe        only that the two methods met the random-selection
+split, and aggregate pairwise harms into a subset             bar differently.
+score by target-normalized log-sum-exp pooling Gτt,S =        Two tasks, not a contradiction. It may look paradox-
+      P
+τ log s∈S k1 exp(zt,s /τ ). Each method (the assay and        ical that gradient cosine fails to rank the pairwise in-
+three baselines: frozen routing overlap, gradient cosine,     terference matrix (§6, QAP p = 0.47) yet selects com-
+embedding-centroid similarity) selects, per target, the       petitive mixtures here. It is not: recovering the pairwise
+k=3 subset minimizing G. We train the selected mix-           interference structure and choosing a good k=3 subset
+tures (and random subsets, and a target-only control)         are different tasks. The assay and grad-cosine choose al-
+for 120 steps on disjoint train_mix data, 2 seeds. Degra-     most disjoint subsets (mean Jaccard 0.12, 6/33 shared
+dation is Dt,S = scoret (control) − scoret (mix) (larger      sources), so they reach comparable downstream out-
+= more degraded; negative = beneficial transfer). Cru-        comes through different routes; subset selection needs
+cially, the pooling temperature τ and each baseline’s         only argmin-like behavior (avoid the worst sources), not
+sign are frozen by leave-one-target-out on the valida-        faithful matrix recovery. The honest summary is that
+tion split before the blind eval_test split is read; the      the assay carries a real, blind, downstream selection sig-
+unit of analysis is the target (n=11), paired sign test       nal distinct from grad-cosine’s, but its operational ad-
+plus bootstrap CI. A pre-flight bootstrap confirmed the       vantage over that cheap proxy is not established here.
+assay-best and assay-worst subsets are separable under
+seed noise for all 11 targets (median stable fraction 1.0),   A secondary observation. The leave-one-target-out
+so the selection is not noise.                                procedure selected max-pooling (τ = 0) for all 11 tar-
+                                                              gets, which we initially read as worst-source dominance.
+Result: a pre-registered PARTIAL. The assay clears            A direct held-out check tempers this: ranking each tar-
+the “beats random” bar and the internal sanity check,         get’s trained mixtures by the max vs. the additive (sum)
+but not the “beats the best cheap baseline” bar. On the       of their sources’ pairwise Iactive gives near-identical
+held-out Spearman (0.78 vs. 0.80, additive marginally          scale, under one AdamW/cosine recipe with source
+higher, not significantly), so the two aggregators are         weight effectively 1. It is not a claim that a domain pair
+empirically indistinguishable here. The defensible read-       is intrinsically conflicting under any optimizer, weight-
+ing is positive but weaker than “non-additive”: pair-          ing, or schedule, which is why we say “active source-
+wise interference predicts/ranks held-out multi-source         loss component” rather than “true gradient interfer-
+degradation well by either pooling rule (held-out Spear-       ence.” Relatedly, the source-harmfulness ordering may
+man ≈ 0.8), but our data do not separate additive from         partly reflect gradient magnitude or content-span con-
+max-pooling.                                                   founds: first-order target damage scales with gt⊤ gs =
+                                                               ∥gt ∥ ∥gs ∥ cos(gt , gs ), which our cosine baseline does not
+                  8 Related Work                               capture and whose norm we did not control; and we
+SFT data composition and conflict. Dong et al. (2024)          show a target-side cost only at source weight 1, not
+document that abilities (math, code, general) interfere        that it is unavoidable under oversampling, reweighting,
+at high data volume during instruction tuning and pro-         or longer convergence.
+pose a dual-stage mixture, but treat conflict as an ob-           Statistically, the 30 ordered pairs are not indepen-
+served phenomenon to be scheduled around rather than           dent (they share sources and targets), so we use a
+a quantity to be decomposed. A line of work optimizes          lack-of-fit F test (§4) and an exact QAP test (§6)
+the mixture directly, statically (Li, Liu, and Xing 2025)      that respect the dependence structure; both rest on
+or dynamically (Shin et al. 2025; Shen et al. 2024). Zhou      two seeds and six domains and are corroborating, not
+et al. (2023) argue that a small, curated SFT set suf-         high-precision. The predictor negative covers two scalar
+fices, implicitly a data-composition claim. Our contri-        proxies—magnitude-aware gradient products, projected
+bution is orthogonal to all of these: rather than propos-      first-order target-loss change, and Fisher overlap are
+ing a better mixture, we provide an instrument that            untested, so we do not claim interference is unpre-
+says how much of a given mixture’s damage is dilution          dictable. The cross-model evidence is two models: the
+versus active interference, and characterize the latter.       phenomenon and source main-effect ordering replicate
+                                                               on a dense Qwen2.5-1.5B, but magnitudes are ∼3.5×
+Data mixing from pretraining. DoReMi (Xie et al.               smaller and the pair-specific residual does not transfer
+2023) and RegMix (Liu et al. 2024) optimize pretraining        (ρ = 0.28), so we do not establish a cellwise-invariant
+domain weights via proxy models or regression. These           matrix. Finally, the selection test (§7) pairs over n=11
+methods are known to transfer poorly to SFT; our re-           targets at k=3 on OLMoE—coarse statistics with the
+sults suggest one reason—the SFT damage they would             mean assay-vs-grad advantage driven by a few tar-
+need to model is itself a mixture of a trivial dilution        gets; we establish superiority over random, not over
+term and a structured interference term that low-cost          grad-cosine, and the held-out additive-vs-max compar-
+proxies do not rank.                                           ison was indistinguishable, so we do not claim non-
+Data selection and influence. LESS (Xia et al. 2024)           additivity.
+selects influential examples for a target task via gradi-
+ent features; SMART (Renduchintala, Bhatia, and Ra-                                10    Conclusion
+makrishnan 2024) uses submodular diversity; Bukharin
+and Zhao (2024) trade off quality and diversity. These         “Mixing hurts” conflates two things: spending fewer up-
+target which samples to keep, not whether two domains          dates on the target, and applying other-domain gradi-
+conflict. Our gradient-cosine baseline (§6) is in the spirit   ents that move the model off the target optimum. Our
+of influence methods, and its failure to rank clean in-        masked-source-loss placebo—which keeps the mixed
+terference is itself informative about the limits of cheap     normalization but kills the other-domain gradient—
+first-order geometry here.                                     separates them, isolating an active source-loss compo-
+                                                               nent Iactive . In an open MoE under a fixed recipe, Iactive
+Multi-task gradient conflict. The notion that task gra-        is real and about half the total degradation, is not a
+dients can oppose one another, and the use of cosine           clipping artifact, is structured into source/target main
+similarity or projection to detect and mitigate it (e.g.       effects plus a pair-specific residual, and persists across
+PCGrad (Yu et al. 2020)), is classical in multi-task           40–240 steps; on a dense, router-free model its existence
+learning. Our active component Iactive is the SFT-data-        and source main-effect ordering reproduce (ρ = 0.89)
+mixing analogue measured at the loss level rather than         while magnitude and pair-specific detail do not. The
+asserted at the gradient level, and our finding that gra-      same signal is not ranked by the two cheapest proxies
+dient cosine does not rank it cautions against importing       that motivated the work (frozen routing overlap, gra-
+the multi-task intuition wholesale.                            dient cosine), and in a pre-registered blind test the as-
+                                                               say beats random mixture selection but not a gradient-
+                    9   Limitations                            cosine baseline. The upshot is methodological: work
+We are explicit about scope. The placebo estimates an          that tunes or schedules SFT mixtures implicitly mod-
+operational effect, not an invariant mechanism: Iactive        els Vtotal , a sum of a trivial dilution term and a struc-
+is the additional target-loss change from enabling the         tured interference term that the placebo makes sepa-
+source-domain loss at its native token and gradient            rately measurable at one extra run per condition.
+                      References                            Yang, A.; Yang, B.; Zhang, B.; Hui, B.; et al.
+Bukharin, A.; and Zhao, T. 2024. Data Diversity Mat-        2024. Qwen2.5 Technical Report. arXiv preprint
+ters for Robust Instruction Tuning. In Findings of          arXiv:2412.15115.
+the Association for Computational Linguistics: EMNLP        Yu, T.; Kumar, S.; Gupta, A.; Levine, S.; Hausman, K.;
+2024. ArXiv:2311.14736.                                     and Finn, C. 2020. Gradient Surgery for Multi-Task
+Cobbe, K.; Kosaraju, V.; Bavarian, M.; Chen, M.; Jun,       Learning. Advances in Neural Information Processing
+H.; Kaiser, L.; Plappert, M.; Tworek, J.; Hilton, J.;       Systems. PCGrad, arXiv:2001.06782.
+Nakano, R.; et al. 2021. Training Verifiers to Solve Math   Zhou, C.; Liu, P.; Xu, P.; Iyer, S.; Sun, J.; Mao, Y.; Ma,
+Word Problems. In arXiv preprint arXiv:2110.14168.          X.; Efrat, A.; Yu, P.; Yu, L.; et al. 2023. LIMA: Less Is
+Ding, N.; Chen, Y.; Xu, B.; Qin, Y.; Zheng, Z.; Hu, S.;     More for Alignment. In Advances in Neural Information
+Liu, Z.; Sun, M.; and Zhou, B. 2023. Enhancing Chat         Processing Systems. ArXiv:2305.11206.
+Language Models by Scaling High-quality Instructional
+Conversations. arXiv preprint arXiv:2305.14233.
+Dong, G.; Yuan, H.; Lu, K.; Li, C.; Xue, M.; Liu, D.;
+Wang, W.; Yuan, Z.; Zhou, C.; and Zhou, J. 2024. How
+Abilities in Large Language Models are Affected by Su-
+pervised Fine-tuning Data Composition. In Proceed-
+ings of the 62nd Annual Meeting of the Association for
+Computational Linguistics. ArXiv:2310.05492.
+Hu, E. J.; Shen, Y.; Wallis, P.; Allen-Zhu, Z.; Li, Y.;
+Wang, S.; Wang, L.; and Chen, W. 2022. LoRA:
+Low-Rank Adaptation of Large Language Models. In-
+ternational Conference on Learning Representations.
+ArXiv:2106.09685.
+Li, Y.; Liu, Z.; and Xing, E. 2025. Data Mixing Opti-
+mization for Supervised Fine-Tuning of Large Language
+Models. arXiv preprint arXiv:2508.11953.
+Liu, Q.; Zheng, X.; Muennighoff, N.; Zeng, G.; Dou,
+L.; Pang, T.; Jiang, J.; and Lin, M. 2024. RegMix:
+Data Mixture as Regression for Language Model Pre-
+training. arXiv preprint arXiv:2407.01492.
+Muennighoff, N.; Soldaini, L.; Groeneveld, D.; Lo,
+K.; Morrison, J.; et al. 2024.           OLMoE: Open
+Mixture-of-Experts Language Models. arXiv preprint
+arXiv:2409.02060.
+Renduchintala, H. S. V. N. S. K.; Bhatia, S.; and Ra-
+makrishnan, G. 2024. SMART: Submodular Data Mix-
+ture Strategy for Instruction Tuning. arXiv preprint
+arXiv:2403.08370.
+Shen, S.; Hou, L.; Zhou, Y.; Du, N.; Longpre, S.; Wei,
+J.; Chung, H. W.; Zoph, B.; Fedus, W.; Chen, X.; et al.
+2024. Mixture-of-Experts Meets Instruction Tuning.
+arXiv preprint arXiv:2406.11256.
+Shin, H.; Ji, L.; Liu, X.; Yu, Z.; Chen, Q.; and Gong,
+Y. 2025. DynamixSFT: Dynamic Mixture Optimiza-
+tion of Instruction Tuning Collections. arXiv preprint
+arXiv:2508.12116.
+Xia, M.; Malladi, S.; Gururangan, S.; Arora, S.; and
+Chen, D. 2024. LESS: Selecting Influential Data for
+Targeted Instruction Tuning. In International Confer-
+ence on Machine Learning. ArXiv:2402.04333.
+Xie, S. M.; Pham, H.; Dong, X.; Du, N.; Liu, H.; Lu,
+Y.; Liang, P.; Le, Q. V.; Ma, T.; and Yu, A. W. 2023.
+DoReMi: Optimizing Data Mixtures Speeds Up Lan-
+guage Model Pretraining. In Advances in Neural Infor-
+mation Processing Systems. ArXiv:2305.10429.

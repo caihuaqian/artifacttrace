@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://artifacttrace.local/schemas/judge-output.schema.json",
+  "$defs": {
+    "span": {
+      "type": "object", "additionalProperties": false,
+      "required": ["document_id", "start_line", "end_line", "quote"],
+      "properties": {
+        "document_id": {"type": "string", "minLength": 1},
+        "start_line": {"type": "integer", "minimum": 1},
+        "end_line": {"type": "integer", "minimum": 1},
+        "quote": {"type": "string"}
+      }
+    },
+    "verdict": {
+      "type": "object", "additionalProperties": false,
+      "required": ["prompt_version", "claim_id", "verdict", "cited_document_ids", "supporting_document_ids", "numeric_condition_exact", "spans", "rationale"],
+      "properties": {
+        "prompt_version": {"const": "judge-v1"},
+        "claim_id": {"type": "string", "minLength": 1},
+        "verdict": {"enum": ["supported", "contradicted", "insufficient"]},
+        "cited_document_ids": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "supporting_document_ids": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "numeric_condition_exact": {"type": ["boolean", "null"]},
+        "spans": {"type": "array", "items": {"$ref": "#/$defs/span"}},
+        "rationale": {"type": "string", "minLength": 1}
+      }
+    }
+  },
+  "$ref": "#/$defs/verdict"
+}

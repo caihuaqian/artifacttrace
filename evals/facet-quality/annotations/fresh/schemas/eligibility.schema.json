@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fresh-eligibility-v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["blind_id", "annotator_id", "phase", "source_usable", "epoch_evidence_sufficient", "primary_identifiable", "eligible", "exclusion_reasons", "evidence_refs", "notes"],
+  "properties": {
+    "blind_id": {"type": "string", "minLength": 1},
+    "annotator_id": {"type": "string", "pattern": "^ann-[A-Z0-9]{4,12}$"},
+    "phase": {"const": "A"},
+    "source_usable": {"type": "boolean"},
+    "epoch_evidence_sufficient": {"type": "boolean"},
+    "primary_identifiable": {"type": "boolean"},
+    "eligible": {"type": "boolean"},
+    "exclusion_reasons": {"type": "array", "uniqueItems": true, "items": {"enum": ["missing_snapshot", "ambiguous_epoch", "ambiguous_primary", "corrupt_source", "insufficient_context", "other"]}},
+    "evidence_refs": {"type": "array", "items": {"type": "string"}},
+    "notes": {"type": "string"}
+  }
+}

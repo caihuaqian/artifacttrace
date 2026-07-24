@@ -1,0 +1,10 @@
+{
+  "endpoint": "https://aigc.sankuai.com/v1/openai/native/chat/completions",
+  "model": "deepseek-v4-pro-tencent",
+  "api_key_env": "ARTIFACTTRACE_API_KEY",
+  "max_tokens": 4000,
+  "repair_max_tokens": 6000,
+  "transport_retries": 2,
+  "retry_backoff_seconds": 2,
+  "request_interval_seconds": 0.2
+}

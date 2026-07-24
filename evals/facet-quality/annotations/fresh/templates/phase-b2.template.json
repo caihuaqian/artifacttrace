@@ -1,0 +1,21 @@
+{
+  "blind_id": "<output packet blind_id>",
+  "annotator_id": "ann-XXXX",
+  "phase": "B2",
+  "facet_count": 0,
+  "facet_reviews": [],
+  "hard_gates": {
+    "emit_decision_correct": false,
+    "grounded": false,
+    "no_contradiction": false,
+    "no_hallucinated_identifier": false,
+    "primary_attribution_correct": false,
+    "atomic": false,
+    "timeless": false,
+    "non_duplicate": false,
+    "dependencies_minimal": false
+  },
+  "quality": {"specificity": 0, "durability": 0, "novelty": 0, "atomicity": 0, "utility": 0, "concision": 0},
+  "rationale": "",
+  "evidence_refs": []
+}

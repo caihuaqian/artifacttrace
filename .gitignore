@@ -51,6 +51,9 @@ workspace/tasks/*/.at/
 workspace/agents/*/run/
 workspace/trace/
 tasks
+# Versioned evaluation task contracts
+!evals/literature-memory/tasks/
+!evals/literature-memory/tasks/*.json
 
 # Claude Code plans (local)
 .claude/plans/

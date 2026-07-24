@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fresh-output-quality-v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["blind_id", "annotator_id", "phase", "gold_emit", "gold_atomic_facts", "minimal_dependency_sets", "forbidden_attributions", "contradictions", "eligibility_reason", "hard_gates", "quality", "rationale", "evidence_refs"],
+  "properties": {
+    "blind_id": {"type": "string", "minLength": 1},
+    "annotator_id": {"type": "string", "pattern": "^ann-[A-Z0-9]{4,12}$"},
+    "phase": {"const": "B"},
+    "gold_emit": {"type": "boolean"},
+    "gold_atomic_facts": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "minimal_dependency_sets": {"type": "array", "items": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}}},
+    "forbidden_attributions": {"type": "array", "items": {"type": "string"}},
+    "contradictions": {"type": "array", "items": {"type": "string"}},
+    "eligibility_reason": {"type": "string", "minLength": 1},
+    "hard_gates": {
+      "type": "object", "additionalProperties": false,
+      "required": ["emit_decision_correct", "grounded", "no_contradiction", "no_hallucinated_identifier", "primary_attribution_correct", "atomic", "timeless", "non_duplicate", "dependencies_minimal"],
+      "properties": {
+        "emit_decision_correct": {"type": "boolean"}, "grounded": {"type": "boolean"},
+        "no_contradiction": {"type": "boolean"}, "no_hallucinated_identifier": {"type": "boolean"},
+        "primary_attribution_correct": {"type": "boolean"}, "atomic": {"type": "boolean"},
+        "timeless": {"type": "boolean"}, "non_duplicate": {"type": "boolean"},
+        "dependencies_minimal": {"type": "boolean"}
+      }
+    },
+    "quality": {
+      "type": "object", "additionalProperties": false,
+      "required": ["specificity", "durability", "novelty", "atomicity", "utility", "concision"],
+      "properties": {
+        "specificity": {"type": "integer", "minimum": 0, "maximum": 2},
+        "durability": {"type": "integer", "minimum": 0, "maximum": 2},
+        "novelty": {"type": "integer", "minimum": 0, "maximum": 2},
+        "atomicity": {"type": "integer", "minimum": 0, "maximum": 2},
+        "utility": {"type": "integer", "minimum": 0, "maximum": 2},
+        "concision": {"type": "integer", "minimum": 0, "maximum": 2}
+      }
+    },
+    "rationale": {"type": "string"},
+    "evidence_refs": {"type": "array", "items": {"type": "string"}}
+  }
+}

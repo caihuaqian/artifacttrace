@@ -1,0 +1,32 @@
+[package]
+name = "facet-quality-replay"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[[bin]]
+name = "facet-quality-replay"
+path = "src/main.rs"
+
+[[bin]]
+name = "historical-facet-replay"
+path = "src/historical.rs"
+
+[[bin]]
+name = "single-stage-facet-replay"
+path = "src/single_stage.rs"
+
+[dependencies]
+anyhow.workspace = true
+artifacttrace-core.workspace = true
+artifacttrace-file-memory.workspace = true
+artifacttrace-llm.workspace = true
+async-trait.workspace = true
+clap.workspace = true
+futures.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tempfile = "3"
+tokio.workspace = true

@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://artifacttrace.local/evals/facet-quality/schemas/judge.schema.json",
+  "title": "Facet-quality semantic judge result",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["case_id", "run_id", "hard_gates", "quality", "prompt_version"],
+  "properties": {
+    "case_id": { "$ref": "#/$defs/nonEmptyString" },
+    "run_id": { "$ref": "#/$defs/nonEmptyString" },
+    "hard_gates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["emit_decision_correct", "grounded", "no_contradiction", "no_hallucinated_identifier", "primary_attribution_correct", "atomic", "timeless", "non_duplicate", "dependencies_minimal"],
+      "properties": {
+        "emit_decision_correct": { "type": "boolean" },
+        "grounded": { "type": "boolean" },
+        "no_contradiction": { "type": "boolean" },
+        "no_hallucinated_identifier": { "type": "boolean" },
+        "primary_attribution_correct": { "type": "boolean" },
+        "atomic": { "type": "boolean" },
+        "timeless": { "type": "boolean" },
+        "non_duplicate": { "type": "boolean" },
+        "dependencies_minimal": { "type": "boolean" }
+      }
+    },
+    "quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["specificity", "durability", "novelty", "atomicity", "utility", "concision"],
+      "properties": {
+        "specificity": { "$ref": "#/$defs/score" },
+        "durability": { "$ref": "#/$defs/score" },
+        "novelty": { "$ref": "#/$defs/score" },
+        "atomicity": { "$ref": "#/$defs/score" },
+        "utility": { "$ref": "#/$defs/score" },
+        "concision": { "$ref": "#/$defs/score" }
+      }
+    },
+    "rationale": { "type": "string" },
+    "evidence": { "type": "array", "items": { "type": "string" } },
+    "prompt_version": { "const": "judge-v2" },
+    "model": { "type": "string" }
+  },
+  "$defs": {
+    "nonEmptyString": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "score": { "type": "integer", "minimum": 0, "maximum": 2 }
+  }
+}
