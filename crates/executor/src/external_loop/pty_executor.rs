@@ -1,16 +1,15 @@
 //! PTY Executor - 使用 PTY 执行 shell 命令
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[allow(unused_imports)]
-use portable_pty::{PtySize, CommandBuilder, native_pty_system, ExitStatus, ChildKiller};
+use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, ExitStatus, PtySize};
 
-use crate::error::ExecutorError;
 use crate::bundled_node::build_env_for_external_agent;
+use crate::error::ExecutorError;
 
 use super::types::OutputCallback;
 
@@ -45,7 +44,10 @@ pub async fn execute_with_pty(
         Ok(p) => p,
         Err(e) => {
             tracing::error!("execute_with_pty: failed to openpty: {}", e);
-            return Err(ExecutorError::IoError(format!("Failed to create PTY: {}", e)));
+            return Err(ExecutorError::IoError(format!(
+                "Failed to create PTY: {}",
+                e
+            )));
         }
     };
 
@@ -64,7 +66,10 @@ pub async fn execute_with_pty(
         if let Some((path, node_path)) = build_env_for_external_agent(workspace_dir) {
             cmd.env("PATH", path);
             cmd.env("NODE_PATH", node_path);
-            tracing::info!("execute_with_pty: set bundled PATH and NODE_PATH (workspace_dir={:?})", workspace_dir);
+            tracing::info!(
+                "execute_with_pty: set bundled PATH and NODE_PATH (workspace_dir={:?})",
+                workspace_dir
+            );
         }
     }
 
@@ -80,7 +85,10 @@ pub async fn execute_with_pty(
         if let Some((path, node_path)) = build_env_for_external_agent(workspace_dir) {
             cmd.env("PATH", path);
             cmd.env("NODE_PATH", node_path);
-            tracing::info!("execute_with_pty: set bundled PATH and NODE_PATH (workspace_dir={:?})", workspace_dir);
+            tracing::info!(
+                "execute_with_pty: set bundled PATH and NODE_PATH (workspace_dir={:?})",
+                workspace_dir
+            );
         }
     }
 
@@ -88,17 +96,26 @@ pub async fn execute_with_pty(
         Ok(c) => c,
         Err(e) => {
             tracing::error!("execute_with_pty: failed to spawn command: {}", e);
-            return Err(ExecutorError::IoError(format!("Failed to spawn command: {}", e)));
+            return Err(ExecutorError::IoError(format!(
+                "Failed to spawn command: {}",
+                e
+            )));
         }
     };
 
-    tracing::info!("execute_with_pty: child spawned with pid={:?}", child.process_id());
+    tracing::info!(
+        "execute_with_pty: child spawned with pid={:?}",
+        child.process_id()
+    );
 
     let mut reader = match pair.master.try_clone_reader() {
         Ok(r) => r,
         Err(e) => {
             tracing::error!("execute_with_pty: failed to clone reader: {}", e);
-            return Err(ExecutorError::IoError(format!("Failed to clone PTY reader: {}", e)));
+            return Err(ExecutorError::IoError(format!(
+                "Failed to clone PTY reader: {}",
+                e
+            )));
         }
     };
 
@@ -148,7 +165,14 @@ pub async fn execute_with_pty(
 
                         if let Ok(s) = std::str::from_utf8(data) {
                             if let Some(cb) = &callback_clone {
-                                cb(&run_id_clone, &agent_id_clone, &task_id_clone, &call_id_clone, s, "text");
+                                cb(
+                                    &run_id_clone,
+                                    &agent_id_clone,
+                                    &task_id_clone,
+                                    &call_id_clone,
+                                    s,
+                                    "text",
+                                );
                             }
                         }
                     }
@@ -173,7 +197,8 @@ pub async fn execute_with_pty(
                     }
                 }
             }
-        }).await;
+        })
+        .await;
     });
 
     let timeout_dur = Duration::from_secs(timeout_secs);
@@ -226,7 +251,10 @@ pub async fn execute_with_pty(
             if let Ok(mut c) = child_mutex.lock() {
                 let _ = c.kill();
             }
-            return Err(ExecutorError::IoError(format!("Timeout after {}s", start_wait.elapsed().as_secs())));
+            return Err(ExecutorError::IoError(format!(
+                "Timeout after {}s",
+                start_wait.elapsed().as_secs()
+            )));
         }
 
         match tokio::time::timeout(Duration::from_millis(100), &mut completion_rx).await {

@@ -8,16 +8,16 @@
 //! - Streaming support
 
 use async_trait::async_trait;
-use futures::{Stream, StreamExt, stream};
+use futures::{stream, Stream, StreamExt};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use crate::{
-    ChatMessage, LlmError, LlmProvider, LlmResponse, LlmStreamChunk,
-    ToolCallRequest, ToolDefinition,
+    ChatMessage, LlmError, LlmProvider, LlmResponse, LlmStreamChunk, ToolCallRequest,
+    ToolDefinition,
 };
 
 /// OpenAI-compatible LLM Provider.
@@ -29,6 +29,8 @@ pub struct OpenAiProvider {
     api_key: String,
     model: String,
     timeout: Duration,
+    max_tokens: Option<u64>,
+    reasoning_effort: Option<String>,
 }
 
 impl OpenAiProvider {
@@ -47,11 +49,18 @@ impl OpenAiProvider {
             api_key,
             model,
             timeout: Duration::from_secs(600), // Used for non-streaming only
+            max_tokens: None,
+            reasoning_effort: None,
         }
     }
 
     /// Create with custom timeout (for non-streaming requests).
-    pub fn with_timeout(base_url: String, api_key: String, model: String, timeout_secs: u64) -> Self {
+    pub fn with_timeout(
+        base_url: String,
+        api_key: String,
+        model: String,
+        timeout_secs: u64,
+    ) -> Self {
         let timeout = Duration::from_secs(timeout_secs);
         Self {
             client: Client::builder()
@@ -63,12 +72,28 @@ impl OpenAiProvider {
             api_key,
             model,
             timeout,
+            max_tokens: None,
+            reasoning_effort: None,
         }
     }
 
     /// Create with default OpenAI base URL.
     pub fn with_openai(api_key: String, model: String) -> Self {
         Self::new("https://api.openai.com/v1".to_string(), api_key, model)
+    }
+
+    /// Set an optional generation limit for streaming and non-streaming calls.
+    /// `None` preserves the previous request shape.
+    pub fn with_max_tokens(mut self, max_tokens: Option<u64>) -> Self {
+        self.max_tokens = max_tokens;
+        self
+    }
+
+    /// Set an optional reasoning effort accepted by compatible APIs.
+    /// `None` preserves the previous request shape.
+    pub fn with_reasoning_effort(mut self, reasoning_effort: Option<String>) -> Self {
+        self.reasoning_effort = reasoning_effort;
+        self
     }
 
     /// Build the request body.
@@ -78,31 +103,51 @@ impl OpenAiProvider {
         tools: &[ToolDefinition],
         stream: bool,
     ) -> OpenAiRequest {
-        let openai_messages: Vec<OpenAiMessage> = messages
-            .iter()
-            .map(OpenAiMessage::from)
-            .collect();
+        let openai_messages: Vec<OpenAiMessage> =
+            messages.iter().map(OpenAiMessage::from).collect();
 
         let tool_definitions = if tools.is_empty() {
             None
         } else {
-            Some(tools.iter().map(|t| OpenAiTool {
-                r#type: "function".to_string(),
-                function: OpenAiFunction {
-                    name: t.name.clone(),
-                    description: t.description.clone(),
-                    parameters: t.parameters.clone(),
-                },
-            }).collect())
+            Some(
+                tools
+                    .iter()
+                    .map(|t| OpenAiTool {
+                        r#type: "function".to_string(),
+                        function: OpenAiFunction {
+                            name: t.name.clone(),
+                            description: t.description.clone(),
+                            parameters: t.parameters.clone(),
+                        },
+                    })
+                    .collect(),
+            )
         };
 
         OpenAiRequest {
             model: self.model.clone(),
             messages: openai_messages,
             tools: tool_definitions,
-            tool_choice: if tools.is_empty() { None } else { Some("auto".to_string()) },
+            tool_choice: if tools.is_empty() {
+                None
+            } else {
+                Some("auto".to_string())
+            },
             stream: if stream { Some(true) } else { None },
-            stream_options: if stream { Some(OpenAiStreamOptions { include_usage: true }) } else { None },
+            stream_options: if stream {
+                Some(OpenAiStreamOptions {
+                    include_usage: true,
+                })
+            } else {
+                None
+            },
+            max_tokens: self.max_tokens,
+            reasoning: self
+                .reasoning_effort
+                .as_ref()
+                .map(|effort| OpenAiReasoning {
+                    effort: effort.clone(),
+                }),
         }
     }
 
@@ -130,29 +175,14 @@ impl LlmProvider for OpenAiProvider {
         let request = self.build_request(messages, tools, false);
         let url = format!("{}/chat/completions", self.base_url);
 
-        // Log request
-        tracing::info!("=== LLM Request ===");
-        tracing::info!("URL: {}", url);
-        tracing::info!("Model: {}", self.model);
-        tracing::info!("Messages count: {}", messages.len());
-        for (i, m) in messages.iter().enumerate() {
-            let content_str = m.content.as_deref().unwrap_or("");
-            let content_preview = if content_str.chars().count() > 200 {
-                format!("{}... ({} chars)", content_str.chars().take(200).collect::<String>(), content_str.chars().count())
-            } else {
-                content_str.to_string()
-            };
-            tracing::info!("  [{}] role={}, content={}", i, m.role, content_preview);
-        }
-        tracing::info!("Tools count: {}", tools.len());
-        if !tools.is_empty() {
-            let tool_names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
-            tracing::info!("  Tool names: {:?}", tool_names);
-        }
-        tracing::info!("===================");
+        let request_chars = serde_json::to_string(&request)
+            .map(|value| value.chars().count())
+            .unwrap_or_default();
+        tracing::info!(model = %self.model, message_count = messages.len(), tool_count = tools.len(), request_chars, "LLM request");
 
         // Send request
-        let response = self.client
+        let response = self
+            .client
             .post(&url)
             .header("Authorization", format!("Bearer {}", self.api_key))
             .header("Content-Type", "application/json")
@@ -202,61 +232,51 @@ impl LlmProvider for OpenAiProvider {
             }
 
             if status.as_u16() >= 500 {
-                return Err(LlmError::ExecutionFailed(format!("Server error: {}", error_msg)));
+                return Err(LlmError::ExecutionFailed(format!(
+                    "Server error: {}",
+                    error_msg
+                )));
             }
 
             return Err(LlmError::ExecutionFailed(error_msg));
         }
 
         // Parse response
-        let openai_response: OpenAiResponse = response
-            .json()
-            .await
-            .map_err(|e| LlmError::InvalidResponse {
-                reason: format!("Failed to parse response: {}", e),
-            })?;
+        let openai_response: OpenAiResponse =
+            response
+                .json()
+                .await
+                .map_err(|e| LlmError::InvalidResponse {
+                    reason: format!("Failed to parse response: {}", e),
+                })?;
 
-        // Extract usage info
-        let usage = openai_response.usage.unwrap_or_else(|| {
-            tracing::warn!("OpenAI API response has no usage field, defaulting to 0");
-            OpenAiUsage {
-                prompt_tokens: 0,
-                completion_tokens: 0,
-                total_tokens: 0,
-            }
-        });
-
-        tracing::info!("=== Token Usage ===");
-        tracing::info!("  Prompt tokens: {}", usage.prompt_tokens);
-        tracing::info!("  Completion tokens: {}", usage.completion_tokens);
-        tracing::info!("  Total tokens: {}", usage.total_tokens);
+        let usage = openai_response.usage;
+        if usage.is_none() {
+            tracing::warn!(model = %self.model, "OpenAI API response has no usage field");
+        }
 
         // Parse response
-        let choice = openai_response.choices.first()
-            .ok_or_else(|| LlmError::InvalidResponse {
-                reason: "No choices in response".to_string(),
-            })?;
+        let choice = openai_response
+            .choices
+            .first()
+            .ok_or(LlmError::EmptyResponse)?;
 
-        // Log response
-        tracing::info!("=== LLM Response Received ===");
-        if let Some(content) = &choice.message.content {
-            let content_preview = if content.chars().count() > 500 {
-                format!("{}... (truncated, {} chars)", content.chars().take(500).collect::<String>(), content.chars().count())
-            } else {
-                content.clone()
-            };
-            tracing::info!("Content: {}", content_preview);
-        }
+        tracing::info!(
+            model = %self.model,
+            response_chars = choice.message.content.as_deref().map(str::chars).map(Iterator::count).unwrap_or_default(),
+            input_tokens = usage.as_ref().map(|value| value.prompt_tokens),
+            output_tokens = usage.as_ref().map(|value| value.completion_tokens),
+            finish_reason = choice.finish_reason.as_deref(),
+            "LLM response"
+        );
 
-        // Log usage info
-        tracing::info!("Usage: prompt_tokens={}, completion_tokens={}", usage.prompt_tokens, usage.completion_tokens);
-
-        // Log finish reason
-        if let Some(ref finish_reason) = choice.finish_reason {
-            tracing::info!("Finish reason: {}", finish_reason);
-        }
-        tracing::info!("=============================");
-
+        let token_usage = usage.map(|value| crate::TokenUsage {
+            input: value.prompt_tokens,
+            output: value.completion_tokens,
+            reasoning: value
+                .completion_tokens_details
+                .and_then(|details| details.reasoning_tokens),
+        });
         // Check for tool calls
         if let Some(tool_calls) = &choice.message.tool_calls {
             let calls: Vec<ToolCallRequest> = tool_calls
@@ -272,18 +292,22 @@ impl LlmProvider for OpenAiProvider {
                 })
                 .collect();
 
-            Ok(LlmResponse::tool_calls_with_usage(
-                calls,
-                choice.message.content.clone(),
-                usage.prompt_tokens,
-                usage.completion_tokens,
-            ))
+            Ok(LlmResponse {
+                content: crate::LlmResponseContent::ToolCalls {
+                    calls,
+                    content: choice.message.content.clone(),
+                },
+                token_usage,
+                finish_reason: choice.finish_reason.clone(),
+            })
         } else {
-            Ok(LlmResponse::text_with_usage(
-                choice.message.content.clone().unwrap_or_default(),
-                usage.prompt_tokens,
-                usage.completion_tokens,
-            ))
+            Ok(LlmResponse {
+                content: crate::LlmResponseContent::Text(
+                    choice.message.content.clone().unwrap_or_default(),
+                ),
+                token_usage,
+                finish_reason: choice.finish_reason.clone(),
+            })
         }
     }
 
@@ -301,14 +325,14 @@ impl LlmProvider for OpenAiProvider {
         tracing::info!("Messages count: {}", messages.len());
         tracing::info!("Tools count: {}", tools.len());
 
-        // Print formatted request JSON for debugging
-        let request_json = serde_json::to_string_pretty(&request)
-            .unwrap_or_else(|e| format!("Failed to serialize request: {}", e));
-        tracing::info!("Request JSON:\n{}", request_json);
-        tracing::info!("=============================");
+        let request_chars = serde_json::to_string(&request)
+            .map(|value| value.chars().count())
+            .unwrap_or_default();
+        tracing::info!(model = %self.model, request_chars, "LLM streaming request");
 
         // Send request
-        let response = self.client
+        let response = self
+            .client
             .post(&url)
             .header("Authorization", format!("Bearer {}", self.api_key))
             .header("Content-Type", "application/json")
@@ -349,19 +373,25 @@ impl LlmProvider for OpenAiProvider {
         // SSE events may be split across multiple bytes chunks, so we need to buffer incomplete lines
         let sse_buffer = Arc::new(Mutex::new(String::new()));
         let usage_tracker = Arc::new(Mutex::new(None::<OpenAiUsage>));
-        let stream = response.bytes_stream()
+        let finish_reason_tracker = Arc::new(Mutex::new(None::<String>));
+        let completion_seen = Arc::new(Mutex::new(false));
+        let completion_seen_in_stream = completion_seen.clone();
+        let usage_tracker_in_stream = usage_tracker.clone();
+        let finish_reason_tracker_in_stream = finish_reason_tracker.clone();
+        let stream = response
+            .bytes_stream()
             .map(move |chunk_result| {
                 let sse_buffer = sse_buffer.clone();
-                let usage_tracker = usage_tracker.clone();
+                let usage_tracker = usage_tracker_in_stream.clone();
+                let finish_reason_tracker = finish_reason_tracker_in_stream.clone();
+                let completion_seen = completion_seen_in_stream.clone();
                 let mut chunks: Vec<LlmStreamChunk> = Vec::new();
 
                 match chunk_result {
                     Ok(bytes) => {
                         let text = String::from_utf8_lossy(&bytes);
 
-                        // Log raw bytes for debugging (first 200 chars)
-                        let preview: String = text.chars().take(200).collect();
-                        tracing::trace!("Received {} bytes: {}", bytes.len(), preview);
+                        tracing::trace!(bytes = bytes.len(), "received streaming response chunk");
 
                         // Add to buffer
                         {
@@ -389,12 +419,20 @@ impl LlmProvider for OpenAiProvider {
                             if let Some(json_str) = line.strip_prefix("data: ") {
                                 if json_str == "[DONE]" {
                                     tracing::info!("SSE stream [DONE]");
-                                    // Get usage from tracker
+                                    *completion_seen.lock().unwrap() = true;
                                     let usage = usage_tracker.lock().unwrap().clone();
-                                    let response = if let Some(u) = usage {
-                                        LlmResponse::text_with_usage(String::new(), u.prompt_tokens, u.completion_tokens)
-                                    } else {
-                                        LlmResponse::text(String::new())
+                                    let finish_reason =
+                                        finish_reason_tracker.lock().unwrap().clone();
+                                    let response = LlmResponse {
+                                        content: crate::LlmResponseContent::Text(String::new()),
+                                        token_usage: usage.map(|value| crate::TokenUsage {
+                                            input: value.prompt_tokens,
+                                            output: value.completion_tokens,
+                                            reasoning: value
+                                                .completion_tokens_details
+                                                .and_then(|details| details.reasoning_tokens),
+                                        }),
+                                        finish_reason,
                                     };
                                     chunks.push(LlmStreamChunk::Done { response });
                                     continue;
@@ -404,7 +442,11 @@ impl LlmProvider for OpenAiProvider {
                                     Ok(chunk) => {
                                         // Track usage if present (comes in a separate chunk after finish_reason)
                                         if let Some(usage) = &chunk.usage {
-                                            tracing::info!("Stream usage received: prompt={}, completion={}", usage.prompt_tokens, usage.completion_tokens);
+                                            tracing::info!(
+                                                "Stream usage received: prompt={}, completion={}",
+                                                usage.prompt_tokens,
+                                                usage.completion_tokens
+                                            );
                                             let mut tracker = usage_tracker.lock().unwrap();
                                             *tracker = Some(usage.clone());
                                         }
@@ -414,7 +456,9 @@ impl LlmProvider for OpenAiProvider {
                                             if let Some(delta) = &choice.delta {
                                                 if let Some(content) = &delta.content {
                                                     if !content.is_empty() {
-                                                        chunks.push(LlmStreamChunk::TextDelta(content.clone()));
+                                                        chunks.push(LlmStreamChunk::TextDelta(
+                                                            content.clone(),
+                                                        ));
                                                     }
                                                 }
 
@@ -422,29 +466,42 @@ impl LlmProvider for OpenAiProvider {
                                                 if let Some(tool_calls) = &delta.tool_calls {
                                                     for tc in tool_calls {
                                                         let id = tc.id.clone().unwrap_or_default();
-                                                        let name = tc.function.name.clone().unwrap_or_default();
-                                                        let args_delta = tc.function.arguments.clone().unwrap_or_default();
-                                                        chunks.push(LlmStreamChunk::ToolCallDelta {
-                                                            id,
-                                                            name,
-                                                            arguments_delta: args_delta,
-                                                        });
+                                                        let name = tc
+                                                            .function
+                                                            .name
+                                                            .clone()
+                                                            .unwrap_or_default();
+                                                        let args_delta = tc
+                                                            .function
+                                                            .arguments
+                                                            .clone()
+                                                            .unwrap_or_default();
+                                                        chunks.push(
+                                                            LlmStreamChunk::ToolCallDelta {
+                                                                id,
+                                                                name,
+                                                                arguments_delta: args_delta,
+                                                            },
+                                                        );
                                                     }
                                                 }
                                             }
 
-                                            // Check finish reason - log but don't send Done yet (usage comes after)
+                                            // Preserve the provider finish reason; completion is
+                                            // emitted only after the terminal marker so usage can
+                                            // still arrive in a later SSE event.
                                             if let Some(finish_reason) = &choice.finish_reason {
-                                                tracing::info!("Stream finish_reason: {}", finish_reason);
-                                                // Don't send Done here - wait for [DONE] or usage chunk
+                                                tracing::info!(
+                                                    "Stream finish_reason: {}",
+                                                    finish_reason
+                                                );
+                                                *finish_reason_tracker.lock().unwrap() =
+                                                    Some(finish_reason.clone());
                                             }
                                         }
                                     }
                                     Err(e) => {
-                                        // Log parse error with more context (char-safe truncation)
-                                        let truncated: String = json_str.chars().take(100).collect();
-                                        tracing::warn!("Failed to parse SSE JSON (len={}): {}. Error: {}",
-                                            json_str.len(), truncated, e);
+                                        tracing::warn!(length = json_str.len(), error = %e, "failed to parse SSE JSON");
                                     }
                                 }
                             }
@@ -453,8 +510,12 @@ impl LlmProvider for OpenAiProvider {
                     Err(e) => {
                         // Log more detailed error context
                         tracing::error!("Stream error: {}", e);
-                        tracing::error!("Stream error is_timeout: {}, is_connect: {}, is_body: {}",
-                            e.is_timeout(), e.is_connect(), e.is_body());
+                        tracing::error!(
+                            "Stream error is_timeout: {}, is_connect: {}, is_body: {}",
+                            e.is_timeout(),
+                            e.is_connect(),
+                            e.is_body()
+                        );
                         if e.is_body() {
                             tracing::error!("Stream body error: {:?}", e.to_string());
                         }
@@ -466,11 +527,9 @@ impl LlmProvider for OpenAiProvider {
                                 tracing::error!("Stream error source2: {}", source2);
                             }
                         }
-                        // Log current buffer state for debugging
                         {
                             let buffer = sse_buffer.lock().unwrap();
-                            let buffer_preview: String = buffer.chars().take(500).collect();
-                            tracing::error!("SSE buffer at error (len={}, preview): {}", buffer.len(), buffer_preview);
+                            tracing::error!(buffer_length = buffer.len(), "SSE buffer retained at error");
                         }
                         chunks.push(LlmStreamChunk::Error(e.to_string()));
                     }
@@ -479,6 +538,41 @@ impl LlmProvider for OpenAiProvider {
                 stream::iter(chunks)
             })
             .flatten();
+        let completion_seen_after_stream = completion_seen.clone();
+        let usage_after_stream = usage_tracker.clone();
+        let finish_reason_after_stream = finish_reason_tracker.clone();
+        let terminal_check = stream::once(async move {
+            if *completion_seen_after_stream.lock().unwrap() {
+                return None;
+            }
+            let finish_reason = finish_reason_after_stream.lock().unwrap().clone();
+            if finish_reason.is_none() {
+                return Some(LlmStreamChunk::Error(
+                    "OpenAI-compatible SSE stream ended before a completion marker".into(),
+                ));
+            }
+            let token_usage =
+                usage_after_stream
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .map(|value| crate::TokenUsage {
+                        input: value.prompt_tokens,
+                        output: value.completion_tokens,
+                        reasoning: value
+                            .completion_tokens_details
+                            .and_then(|details| details.reasoning_tokens),
+                    });
+            Some(LlmStreamChunk::Done {
+                response: LlmResponse {
+                    content: crate::LlmResponseContent::Text(String::new()),
+                    token_usage,
+                    finish_reason,
+                },
+            })
+        })
+        .filter_map(|chunk| async move { chunk });
+        let stream = stream.chain(terminal_check);
 
         Ok(Box::pin(stream))
     }
@@ -502,6 +596,77 @@ struct OpenAiRequest {
     stream: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stream_options: Option<OpenAiStreamOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning: Option<OpenAiReasoning>,
+}
+
+#[derive(Debug, Serialize)]
+struct OpenAiReasoning {
+    effort: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn max_tokens_is_omitted_by_default() {
+        let provider = OpenAiProvider::new("http://localhost".into(), "key".into(), "model".into());
+        let request = provider.build_request(&[ChatMessage::user("hello")], &[], false);
+        let json = serde_json::to_value(request).expect("serialize request");
+        assert!(json.get("max_tokens").is_none());
+        assert!(json.get("reasoning").is_none());
+        assert!(json.get("enable_thinking").is_none());
+    }
+
+    #[test]
+    fn max_tokens_is_included_without_overriding_thinking_defaults() {
+        let provider = OpenAiProvider::new("http://localhost".into(), "key".into(), "model".into())
+            .with_max_tokens(Some(32_768));
+        let request = provider.build_request(&[ChatMessage::user("hello")], &[], true);
+        let json = serde_json::to_value(request).expect("serialize request");
+        assert_eq!(
+            json.get("max_tokens").and_then(serde_json::Value::as_u64),
+            Some(32_768)
+        );
+        assert!(json.get("reasoning").is_none());
+        assert!(json.get("enable_thinking").is_none());
+    }
+
+    #[test]
+    fn parses_optional_reasoning_token_usage() {
+        let usage: OpenAiUsage = serde_json::from_value(serde_json::json!({
+            "prompt_tokens": 10,
+            "completion_tokens": 20,
+            "total_tokens": 30,
+            "completion_tokens_details": {"reasoning_tokens": 7}
+        }))
+        .expect("parse usage");
+        assert_eq!(
+            usage
+                .completion_tokens_details
+                .and_then(|details| details.reasoning_tokens),
+            Some(7)
+        );
+        let old_usage: OpenAiUsage = serde_json::from_value(serde_json::json!({
+            "prompt_tokens": 10,
+            "completion_tokens": 20,
+            "total_tokens": 30
+        }))
+        .expect("parse old usage");
+        assert!(old_usage.completion_tokens_details.is_none());
+    }
+
+    #[test]
+    fn reasoning_effort_is_nested_when_configured() {
+        let provider = OpenAiProvider::new("http://localhost".into(), "key".into(), "model".into())
+            .with_reasoning_effort(Some("low".into()));
+        let request = provider.build_request(&[ChatMessage::user("hello")], &[], false);
+        let json = serde_json::to_value(request).expect("serialize request");
+        assert_eq!(json["reasoning"]["effort"], "low");
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -533,7 +698,7 @@ struct OpenAiToolCallForMessage {
 #[derive(Debug, Serialize)]
 struct OpenAiToolCallFunctionForMessage {
     name: String,
-    arguments: String,  // JSON string
+    arguments: String, // JSON string
 }
 
 impl From<&crate::ToolCallRequest> for OpenAiToolCallForMessage {
@@ -543,7 +708,8 @@ impl From<&crate::ToolCallRequest> for OpenAiToolCallForMessage {
             r#type: "function".to_string(),
             function: OpenAiToolCallFunctionForMessage {
                 name: tc.name.clone(),
-                arguments: serde_json::to_string(&tc.arguments).unwrap_or_else(|_| "{}".to_string()),
+                arguments: serde_json::to_string(&tc.arguments)
+                    .unwrap_or_else(|_| "{}".to_string()),
             },
         }
     }
@@ -554,7 +720,10 @@ impl From<&crate::ChatMessage> for OpenAiMessage {
         Self {
             role: msg.role.clone(),
             content: msg.content.clone(),
-            tool_calls: msg.tool_calls.as_ref().map(|tcs| tcs.iter().map(OpenAiToolCallForMessage::from).collect()),
+            tool_calls: msg
+                .tool_calls
+                .as_ref()
+                .map(|tcs| tcs.iter().map(OpenAiToolCallForMessage::from).collect()),
             tool_call_id: msg.tool_call_id.clone(),
             name: msg.name.clone(),
         }
@@ -586,6 +755,14 @@ struct OpenAiUsage {
     prompt_tokens: u32,
     completion_tokens: u32,
     total_tokens: u32,
+    #[serde(default)]
+    completion_tokens_details: Option<OpenAiCompletionTokensDetails>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct OpenAiCompletionTokensDetails {
+    #[serde(default)]
+    reasoning_tokens: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]

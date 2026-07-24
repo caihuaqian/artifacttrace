@@ -1,8 +1,9 @@
 //! Settings 相关方法实现
 
+use crate::config::{get_settings, get_workspace_root, reload_settings};
+
 use crate::ws::message::*;
-use crate::config::{get_settings, reload_settings, get_workspace_root};
-use artifacttrace_core::Settings;
+use artifacttrace_core::{FileMemoryProfile, Settings};
 use serde::Deserialize;
 
 // ============================================================================
@@ -20,6 +21,8 @@ struct SettingsUpdateParams {
     #[serde(rename = "mcpServers")]
     mcp_servers: Option<serde_json::Value>,
     trace: Option<TraceConfigUpdate>,
+    #[serde(rename = "fileMemory")]
+    file_memory: Option<FileMemoryConfigUpdate>,
     #[serde(rename = "compactKeepRecent")]
     compact_keep_recent: Option<usize>,
     // 多智能体调度配置
@@ -45,6 +48,17 @@ struct TraceConfigUpdate {
     tool_trunc: Option<usize>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FileMemoryConfigUpdate {
+    enabled: Option<bool>,
+    facets: Option<bool>,
+    profile: Option<FileMemoryProfile>,
+    model: Option<String>,
+    max_facets: Option<usize>,
+    max_recent: Option<usize>,
+}
+
 // ============================================================================
 // 方法处理
 // ============================================================================
@@ -54,7 +68,12 @@ pub async fn handle_settings(msg: &ClientMessage) -> ServerMessage {
     match msg.msg_type.as_str() {
         MSG_SETTINGS_GET => handle_settings_get(msg),
         MSG_SETTINGS_UPDATE => handle_settings_update(msg),
-        _ => ServerMessage::error_str(&msg.msg_type, msg.id.clone(), ErrorCode::MethodNotFound.as_str(), "Unknown settings method"),
+        _ => ServerMessage::error_str(
+            &msg.msg_type,
+            msg.id.clone(),
+            ErrorCode::MethodNotFound.as_str(),
+            "Unknown settings method",
+        ),
     }
 }
 
@@ -79,10 +98,15 @@ fn handle_settings_get(msg: &ClientMessage) -> ServerMessage {
             let mcp_status = get_mcp_status();
 
             tracing::info!("settings.get: sending success response");
-            ServerMessage::success(&msg.msg_type, msg.id.clone(), serde_json::json!({
+            ServerMessage::success(
+                &msg.msg_type,
+                msg.id.clone(),
+                serde_json::json!({
                 "settings": settings_to_json(&settings),
-                "mcp_status": mcp_status
-            }))
+                    "mcp_status": mcp_status,
+                    "fileMemoryRestartRequiredOnUpdate": true
+                }),
+            )
         }
         Err(e) => {
             tracing::error!("settings.get: failed to load settings from file: {}", e);
@@ -90,9 +114,9 @@ fn handle_settings_get(msg: &ClientMessage) -> ServerMessage {
                 &msg.msg_type,
                 msg.id.clone(),
                 ErrorCode::WorkspaceError,
-                &format!("Failed to load settings: {}", e)
+                &format!("Failed to load settings: {}", e),
             )
-        },
+        }
     }
 }
 
@@ -102,15 +126,18 @@ fn handle_settings_update(msg: &ClientMessage) -> ServerMessage {
 
     match params {
         Ok(p) => {
+            let restart_required = restart_required(&p);
             // 获取当前 settings
             let mut settings = match get_settings() {
                 Some(s) => s,
-                None => return ServerMessage::error(
-                    &msg.msg_type,
-                    msg.id.clone(),
-                    ErrorCode::WorkspaceNotInitialized,
-                    "Settings not initialized"
-                ),
+                None => {
+                    return ServerMessage::error(
+                        &msg.msg_type,
+                        msg.id.clone(),
+                        ErrorCode::WorkspaceNotInitialized,
+                        "Settings not initialized",
+                    )
+                }
             };
 
             // 应用更新
@@ -148,6 +175,18 @@ fn handle_settings_update(msg: &ClientMessage) -> ServerMessage {
                 }
             }
 
+            if let Some(file_memory) = p.file_memory {
+                apply_file_memory_update(&mut settings.file_memory, file_memory);
+                if let Err(error) = validate_file_memory_config(&settings.file_memory) {
+                    return ServerMessage::error(
+                        &msg.msg_type,
+                        msg.id.clone(),
+                        ErrorCode::InvalidParams,
+                        &error,
+                    );
+                }
+            }
+
             if let Some(compact_keep_recent) = p.compact_keep_recent {
                 settings.compact_keep_recent = compact_keep_recent;
             }
@@ -176,7 +215,7 @@ fn handle_settings_update(msg: &ClientMessage) -> ServerMessage {
                             &msg.msg_type,
                             msg.id.clone(),
                             ErrorCode::WorkspaceError,
-                            &format!("Failed to save settings: {}", e)
+                            &format!("Failed to save settings: {}", e),
                         );
                     }
                 }
@@ -185,27 +224,34 @@ fn handle_settings_update(msg: &ClientMessage) -> ServerMessage {
                         &msg.msg_type,
                         msg.id.clone(),
                         ErrorCode::InternalError,
-                        &format!("Failed to serialize settings: {}", e)
+                        &format!("Failed to serialize settings: {}", e),
                     );
                 }
             }
 
-            // 触发热更新
+            // Reload settings used by components that support it. The existing
+            // file-memory service intentionally keeps its startup snapshot.
             if let Err(e) = reload_settings() {
                 tracing::error!("Failed to reload settings after update: {}", e);
                 // 不返回错误，因为文件已保存成功
             }
+            if restart_required {
+                tracing::warn!(
+                    "fileMemory or modelProviders settings were saved but require a service restart to take effect"
+                );
+            }
 
-            ServerMessage::success(&msg.msg_type, msg.id.clone(), serde_json::json!({
-                "settings": settings_to_json(&settings),
-                "success": true
-            }))
+            ServerMessage::success(
+                &msg.msg_type,
+                msg.id.clone(),
+                settings_update_payload(&settings, restart_required),
+            )
         }
         Err(_) => ServerMessage::error(
             &msg.msg_type,
             msg.id.clone(),
             ErrorCode::InvalidParams,
-            "Invalid parameters"
+            "Invalid parameters",
         ),
     }
 }
@@ -213,6 +259,51 @@ fn handle_settings_update(msg: &ClientMessage) -> ServerMessage {
 // ============================================================================
 // 辅助函数
 // ============================================================================
+
+fn restart_required(update: &SettingsUpdateParams) -> bool {
+    update.file_memory.is_some() || update.model_providers.is_some()
+}
+
+fn validate_file_memory_config(
+    config: &artifacttrace_core::FileMemoryConfig,
+) -> Result<(), String> {
+    if config.max_recent == 0 {
+        return Err("fileMemory.maxRecent must be at least 1".to_string());
+    }
+    Ok(())
+}
+
+fn apply_file_memory_update(
+    config: &mut artifacttrace_core::FileMemoryConfig,
+    update: FileMemoryConfigUpdate,
+) {
+    if let Some(value) = update.enabled {
+        config.enabled = value;
+    }
+    if let Some(value) = update.facets {
+        config.facets = value;
+    }
+    if let Some(value) = update.profile {
+        config.profile = value;
+    }
+    if let Some(value) = update.model {
+        config.model = value;
+    }
+    if let Some(value) = update.max_facets {
+        config.max_facets = value;
+    }
+    if let Some(value) = update.max_recent {
+        config.max_recent = value;
+    }
+}
+
+fn settings_update_payload(settings: &Settings, restart_required: bool) -> serde_json::Value {
+    serde_json::json!({
+        "settings": settings_to_json(settings),
+        "success": true,
+        "restartRequired": restart_required
+    })
+}
 
 /// Settings 转 JSON（不再隐藏 API Key）
 /// 用户自己粘贴的 Key，没必要遮蔽
@@ -225,11 +316,96 @@ fn settings_to_json(settings: &Settings) -> serde_json::Value {
         "modelProviders": settings.model_providers,
         "mcpServers": settings.mcp_servers,
         "trace": settings.trace,
+        "fileMemory": settings.file_memory,
         "compactKeepRecent": settings.compact_keep_recent,
         "maxAgentDepth": settings.max_agent_depth,
         "maxCallagentPerRun": settings.max_callagent_per_run,
         "runTimeoutSeconds": settings.run_timeout_seconds
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_memory_update_is_partial() {
+        let mut config = artifacttrace_core::FileMemoryConfig::default();
+        apply_file_memory_update(
+            &mut config,
+            FileMemoryConfigUpdate {
+                enabled: Some(true),
+                facets: None,
+                profile: Some(FileMemoryProfile::Literature),
+                model: Some("local/summary".into()),
+                max_facets: None,
+                max_recent: Some(3),
+            },
+        );
+        assert!(config.enabled);
+        assert!(config.facets);
+        assert_eq!(config.profile, FileMemoryProfile::Literature);
+        assert_eq!(config.model, "local/summary");
+        assert_eq!(config.max_facets, 8);
+        assert_eq!(config.max_recent, 3);
+    }
+
+    #[test]
+    fn file_memory_update_rejects_zero_recent_window() {
+        let update: FileMemoryConfigUpdate =
+            serde_json::from_value(serde_json::json!({ "maxRecent": 0 })).unwrap();
+        let mut config = artifacttrace_core::FileMemoryConfig::default();
+        apply_file_memory_update(&mut config, update);
+        assert!(validate_file_memory_config(&config).is_err());
+    }
+
+    #[test]
+    fn manual_settings_json_contains_file_memory_contract() {
+        let mut settings = Settings::default();
+        settings.file_memory.enabled = true;
+        settings.file_memory.profile = FileMemoryProfile::Literature;
+        settings.file_memory.model = "local/summary".into();
+        let json = settings_to_json(&settings);
+        assert_eq!(json["fileMemory"]["enabled"], true);
+        assert_eq!(json["fileMemory"]["profile"], "literature");
+        assert_eq!(json["fileMemory"]["model"], "local/summary");
+        assert!(json["fileMemory"].get("reasoningEffort").is_none());
+        assert_eq!(json["fileMemory"]["maxRecent"], 16);
+        assert!(json["fileMemory"].get("summaryMaxTokens").is_none());
+    }
+
+    #[test]
+    fn startup_snapshot_updates_require_restart() {
+        let file_memory: SettingsUpdateParams = serde_json::from_value(serde_json::json!({
+            "fileMemory": { "maxFacets": 2 }
+        }))
+        .unwrap();
+        let model_providers: SettingsUpdateParams = serde_json::from_value(serde_json::json!({
+            "modelProviders": {}
+        }))
+        .unwrap();
+        let live_update: SettingsUpdateParams = serde_json::from_value(serde_json::json!({
+            "compactKeepRecent": 3
+        }))
+        .unwrap();
+
+        assert!(restart_required(&file_memory));
+        assert!(restart_required(&model_providers));
+        assert!(!restart_required(&live_update));
+    }
+
+    #[test]
+    fn settings_update_payload_reports_restart_requirement() {
+        let settings = Settings::default();
+        assert_eq!(
+            settings_update_payload(&settings, true)["restartRequired"],
+            true
+        );
+        assert_eq!(
+            settings_update_payload(&settings, false)["restartRequired"],
+            false
+        );
+    }
 }
 
 /// 获取 MCP servers 状态

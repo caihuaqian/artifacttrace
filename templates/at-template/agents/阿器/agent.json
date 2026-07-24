@@ -34,6 +34,7 @@
       "localweb_browser_wait_for",
       "copy_file",
       "read_file",
+      "read_summary",
       "write_file",
       "search_file",
       "http",

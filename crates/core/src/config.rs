@@ -60,9 +60,15 @@ pub struct McpServerConfig {
     pub timeout_seconds: u64,
 }
 
-fn default_true() -> bool { true }
-fn default_init_timeout() -> u64 { 60 }
-fn default_mcp_timeout() -> u64 { 30 }
+fn default_true() -> bool {
+    true
+}
+fn default_init_timeout() -> u64 {
+    60
+}
+fn default_mcp_timeout() -> u64 {
+    30
+}
 
 // ============================================================================
 // Persistent Services Configuration (常驻服务配置)
@@ -242,6 +248,66 @@ impl Default for PersistentServicesConfig {
 }
 
 // ============================================================================
+// File Memory Configuration
+// ============================================================================
+
+/// Content profile used by persistent file memory.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum FileMemoryProfile {
+    Code,
+    Literature,
+}
+
+impl FileMemoryProfile {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Code => "code",
+            Self::Literature => "literature",
+        }
+    }
+}
+
+impl Default for FileMemoryProfile {
+    fn default() -> Self {
+        Self::Code
+    }
+}
+
+/// Configuration for persistent, repository-scoped file memory.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FileMemoryConfig {
+    pub enabled: bool,
+    pub facets: bool,
+    /// Explicit content profile; never inferred from file names or extensions.
+    pub profile: FileMemoryProfile,
+    /// Model key in `provider/modelId` format. Required when enabled.
+    pub model: String,
+    pub max_facets: usize,
+    pub max_recent: usize,
+}
+
+impl FileMemoryConfig {
+    pub fn facet_limit(&self) -> usize {
+        self.max_facets
+    }
+}
+
+impl Default for FileMemoryConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            facets: true,
+            profile: FileMemoryProfile::Code,
+            model: String::new(),
+            max_facets: 8,
+            max_recent: 16,
+        }
+    }
+}
+
+// ============================================================================
 // Settings Configuration
 // ============================================================================
 
@@ -274,8 +340,11 @@ pub struct Settings {
     #[serde(rename = "trace", default)]
     pub trace: TraceConfig,
 
-    // ========== 多智能体调度配置 ==========
+    /// Persistent file-memory configuration. Changes take effect on the next service restart.
+    #[serde(rename = "fileMemory", default)]
+    pub file_memory: FileMemoryConfig,
 
+    // ========== 多智能体调度配置 ==========
     /// 最大 agent 委托深度 (default: 10)
     /// 防止无限委托链
     #[serde(rename = "maxAgentDepth", default = "default_max_agent_depth")]
@@ -283,7 +352,10 @@ pub struct Settings {
 
     /// 每个 run 最多调用的 call_agent 次数 (default: 5)
     /// 防止单个 run 消耗过多资源
-    #[serde(rename = "maxCallagentPerRun", default = "default_max_callagent_per_run")]
+    #[serde(
+        rename = "maxCallagentPerRun",
+        default = "default_max_callagent_per_run"
+    )]
     pub max_callagent_per_run: u32,
 
     /// Run 超时时间（秒）(default: 600 = 10 minutes)
@@ -297,17 +369,26 @@ pub struct Settings {
     pub tool_timeout_seconds: u64,
 
     // ========== History Compact 配置 ==========
-
     /// Compact 时保留最近的 run 数量 (default: 5)
     #[serde(rename = "compactKeepRecent", default = "default_compact_keep_recent")]
     pub compact_keep_recent: usize,
 }
 
-fn default_max_agent_depth() -> u32 { 4 }
-fn default_max_callagent_per_run() -> u32 { 4 }
-fn default_run_timeout() -> u64 { 600 }
-fn default_tool_timeout() -> u64 { 60 }
-fn default_compact_keep_recent() -> usize { 5 }
+fn default_max_agent_depth() -> u32 {
+    4
+}
+fn default_max_callagent_per_run() -> u32 {
+    4
+}
+fn default_run_timeout() -> u64 {
+    600
+}
+fn default_tool_timeout() -> u64 {
+    60
+}
+fn default_compact_keep_recent() -> usize {
+    5
+}
 
 /// Trace 配置
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -321,8 +402,12 @@ pub struct TraceConfig {
     pub tool_trunc: usize,
 }
 
-fn default_text_trunc() -> usize { 200_000 }
-fn default_tool_trunc() -> usize { 100_000 }
+fn default_text_trunc() -> usize {
+    200_000
+}
+fn default_tool_trunc() -> usize {
+    100_000
+}
 
 impl Default for TraceConfig {
     fn default() -> Self {
@@ -361,6 +446,7 @@ impl Default for Settings {
             model_providers: HashMap::new(),
             mcp_servers: Vec::new(),
             trace: TraceConfig::default(),
+            file_memory: FileMemoryConfig::default(),
             max_agent_depth: default_max_agent_depth(),
             max_callagent_per_run: default_max_callagent_per_run(),
             run_timeout_seconds: default_run_timeout(),
@@ -452,36 +538,31 @@ impl Default for ModelCost {
 impl Settings {
     /// 从文件加载配置
     pub fn from_file(path: &Path) -> Result<Self, crate::error::CoreError> {
-        let content = std::fs::read_to_string(path)
-            .map_err(|e| crate::error::CoreError::Validation(
-                format!("Failed to read settings file: {}", e)
-            ))?;
+        let content = std::fs::read_to_string(path).map_err(|e| {
+            crate::error::CoreError::Validation(format!("Failed to read settings file: {}", e))
+        })?;
 
-        let settings: Settings = serde_json::from_str(&content)
-            .map_err(|e| crate::error::CoreError::Validation(
-                format!("Failed to parse settings file: {}", e)
-            ))?;
+        let settings: Settings = serde_json::from_str(&content).map_err(|e| {
+            crate::error::CoreError::Validation(format!("Failed to parse settings file: {}", e))
+        })?;
 
         Ok(settings)
     }
 
     /// 从 JSON 字符串加载配置
     pub fn from_json(json: &str) -> Result<Self, crate::error::CoreError> {
-        let settings: Settings = serde_json::from_str(json)
-            .map_err(|e| crate::error::CoreError::Validation(
-                format!("Failed to parse settings JSON: {}", e)
-            ))?;
+        let settings: Settings = serde_json::from_str(json).map_err(|e| {
+            crate::error::CoreError::Validation(format!("Failed to parse settings JSON: {}", e))
+        })?;
 
         Ok(settings)
     }
 
     /// 初始化全局配置
     pub fn init(settings: Settings) -> Result<(), crate::error::CoreError> {
-        CONFIG
-            .set(RwLock::new(settings))
-            .map_err(|_| crate::error::CoreError::Validation(
-                "Global settings already initialized".to_string()
-            ))
+        CONFIG.set(RwLock::new(settings)).map_err(|_| {
+            crate::error::CoreError::Validation("Global settings already initialized".to_string())
+        })
     }
 
     /// 从文件初始化全局配置
@@ -505,9 +586,10 @@ impl Settings {
     /// 获取全局配置（如果未初始化则 panic）
     pub fn global_or_init(path: &Path) -> Settings {
         if CONFIG.get().is_none() {
-            let settings = Self::from_file(path)
-                .expect("Failed to load settings");
-            CONFIG.set(RwLock::new(settings)).expect("Failed to set global settings");
+            let settings = Self::from_file(path).expect("Failed to load settings");
+            CONFIG
+                .set(RwLock::new(settings))
+                .expect("Failed to set global settings");
         }
         CONFIG.get().unwrap().read().unwrap().clone()
     }
@@ -515,15 +597,16 @@ impl Settings {
     /// 重新加载全局配置
     pub fn reload(new_settings: Settings) -> Result<(), crate::error::CoreError> {
         if let Some(guard) = CONFIG.get() {
-            let mut write_guard = guard.write()
-                .map_err(|_| crate::error::CoreError::Validation(
-                    "Failed to acquire write lock on CONFIG".to_string()
-                ))?;
+            let mut write_guard = guard.write().map_err(|_| {
+                crate::error::CoreError::Validation(
+                    "Failed to acquire write lock on CONFIG".to_string(),
+                )
+            })?;
             *write_guard = new_settings;
             Ok(())
         } else {
             Err(crate::error::CoreError::Validation(
-                "Global settings not initialized".to_string()
+                "Global settings not initialized".to_string(),
             ))
         }
     }
@@ -539,11 +622,16 @@ impl Settings {
     }
 
     /// 获取模型定义
-    pub fn get_model(&self, provider_name: &str, model_id: &str) -> Option<(&ModelProvider, &ModelDefinition)> {
+    pub fn get_model(
+        &self,
+        provider_name: &str,
+        model_id: &str,
+    ) -> Option<(&ModelProvider, &ModelDefinition)> {
         self.model_providers
             .get(provider_name)
             .and_then(|provider| {
-                provider.models
+                provider
+                    .models
                     .iter()
                     .find(|m| m.id == model_id)
                     .map(|model| (provider, model))
@@ -555,7 +643,8 @@ impl Settings {
         self.model_providers
             .iter()
             .flat_map(|(provider_name, provider)| {
-                provider.models
+                provider
+                    .models
                     .iter()
                     .map(move |model| (provider_name.as_str(), model))
             })
@@ -572,9 +661,7 @@ impl Settings {
 
     /// 获取指定名称的 MCP Server 配置
     pub fn get_mcp_server(&self, name: &str) -> Option<&McpServerConfig> {
-        self.mcp_servers
-            .iter()
-            .find(|server| server.name == name)
+        self.mcp_servers.iter().find(|server| server.name == name)
     }
 }
 
@@ -641,7 +728,9 @@ mod tests {
         assert_eq!(settings.api.host, "127.0.0.1");
         assert_eq!(settings.api.port, 8080);
 
-        let provider = settings.get_provider("test_provider").expect("Provider not found");
+        let provider = settings
+            .get_provider("test_provider")
+            .expect("Provider not found");
         assert_eq!(provider.base_url, "https://api.example.com/v1");
         assert_eq!(provider.models.len(), 1);
         assert_eq!(provider.models[0].id, "gpt-4");
@@ -717,7 +806,9 @@ mod tests {
         let settings = Settings::from_json(json).expect("Failed to parse settings");
 
         // Found
-        let (provider, model) = settings.get_model("openai", "gpt-4").expect("Model not found");
+        let (provider, model) = settings
+            .get_model("openai", "gpt-4")
+            .expect("Model not found");
         assert_eq!(model.name, "GPT-4");
         assert!(model.reasoning);
 
@@ -790,7 +881,9 @@ mod tests {
 
         assert_eq!(settings.mcp_servers.len(), 1);
 
-        let server = settings.get_mcp_server("filesystem").expect("Server not found");
+        let server = settings
+            .get_mcp_server("filesystem")
+            .expect("Server not found");
         assert_eq!(server.name, "filesystem");
         assert!(server.enabled);
 
@@ -799,7 +892,10 @@ mod tests {
                 assert_eq!(command, "npx");
                 assert_eq!(args.len(), 3);
                 assert_eq!(args[0], "-y");
-                assert_eq!(env.get("NODE_OPTIONS").unwrap(), "--max-old-space-size=4096");
+                assert_eq!(
+                    env.get("NODE_OPTIONS").unwrap(),
+                    "--max-old-space-size=4096"
+                );
             }
             _ => panic!("Expected Stdio transport"),
         }
@@ -941,10 +1037,68 @@ mod tests {
         }"#;
 
         let settings = Settings::from_json(json).expect("Failed to parse settings");
-        let server = settings.get_mcp_server("localweb").expect("Server not found");
+        let server = settings
+            .get_mcp_server("localweb")
+            .expect("Server not found");
 
         // Custom values
         assert_eq!(server.init_timeout_seconds, 120);
         assert_eq!(server.timeout_seconds, 45);
+    }
+
+    #[test]
+    fn test_file_memory_defaults_and_custom_values() {
+        let default_json = r#"{
+            "token": "test",
+            "workspacePath": ".",
+            "api": { "host": "127.0.0.1", "port": 8080 },
+            "modelProviders": {}
+        }"#;
+        let defaults = Settings::from_json(default_json).expect("Failed to parse settings");
+        assert_eq!(defaults.file_memory, FileMemoryConfig::default());
+        assert!(!defaults.file_memory.enabled);
+        assert_eq!(defaults.file_memory.profile, FileMemoryProfile::Code);
+
+        let custom_json = r#"{
+            "token": "test",
+            "workspacePath": ".",
+            "api": { "host": "127.0.0.1", "port": 8080 },
+            "modelProviders": {},
+            "fileMemory": {
+                "enabled": true,
+                "facets": false,
+                "profile": "literature",
+                "model": "local/summary-model",
+                "maxFacets": 99,
+                "maxRecent": 4,
+                "observationMin": 120,
+                "summaryMaxTokens": 700,
+                "summaryContentChars": 12000
+            }
+        }"#;
+        let custom = Settings::from_json(custom_json).expect("Failed to parse settings");
+        assert!(custom.file_memory.enabled);
+        assert!(!custom.file_memory.facets);
+        assert_eq!(custom.file_memory.profile, FileMemoryProfile::Literature);
+        assert_eq!(custom.file_memory.model, "local/summary-model");
+        assert_eq!(custom.file_memory.facet_limit(), 99);
+        assert_eq!(custom.file_memory.max_recent, 4);
+        let serialized = serde_json::to_value(&custom.file_memory).unwrap();
+        assert!(serialized.get("summaryMaxTokens").is_none());
+        assert!(serialized.get("summaryContentChars").is_none());
+        assert!(serialized.get("observationMin").is_none());
+    }
+
+    #[test]
+    fn test_file_memory_profile_serde_and_validation() {
+        assert_eq!(
+            serde_json::to_string(&FileMemoryProfile::Literature).unwrap(),
+            "\"literature\""
+        );
+        assert_eq!(
+            serde_json::from_str::<FileMemoryProfile>("\"code\"").unwrap(),
+            FileMemoryProfile::Code
+        );
+        assert!(serde_json::from_str::<FileMemoryProfile>("\"documentation\"").is_err());
     }
 }

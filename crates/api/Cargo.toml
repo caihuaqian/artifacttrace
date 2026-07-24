@@ -11,6 +11,7 @@ artifacttrace-trace.workspace = true
 artifacttrace-llm.workspace = true
 artifacttrace-indexer.workspace = true
 artifacttrace-memory.workspace = true
+artifacttrace-file-memory.workspace = true
 actix-web.workspace = true
 actix-ws.workspace = true
 actix-files.workspace = true

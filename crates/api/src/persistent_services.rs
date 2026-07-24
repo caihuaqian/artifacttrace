@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::{OnceLock, RwLock};
 
 use artifacttrace_core::config::{
-    PersistentServiceConfig, PersistentServicesConfig, PersistentServiceType,
+    PersistentServiceConfig, PersistentServiceType, PersistentServicesConfig,
 };
 
 /// 全局配置实例
@@ -66,7 +66,10 @@ pub fn save_persistent_services(config: &PersistentServicesConfig) -> Result<(),
     std::fs::write(&path, content)
         .map_err(|e| format!("Failed to write persistent_services.json: {}", e))?;
 
-    tracing::info!("Saved persistent_services.json with {} services", config.services.len());
+    tracing::info!(
+        "Saved persistent_services.json with {} services",
+        config.services.len()
+    );
 
     // 更新缓存
     if let Some(guard) = PERSISTENT_SERVICES.get() {
@@ -168,19 +171,30 @@ pub fn migrate_from_settings() -> Result<bool, String> {
         return Ok(false);
     }
 
-    tracing::info!("Migrating {} MCP servers from settings.json to persistent_services.json", mcp_servers.len());
+    tracing::info!(
+        "Migrating {} MCP servers from settings.json to persistent_services.json",
+        mcp_servers.len()
+    );
 
     // 转换为 PersistentServiceConfig
     let services: Vec<PersistentServiceConfig> = mcp_servers
         .iter()
         .map(|s| {
             let (service_type, command, args, env, url) = match &s.transport {
-                artifacttrace_core::config::McpTransportConfig::Stdio { command, args, env } => {
-                    (PersistentServiceType::McpStdio, Some(command.clone()), args.clone(), env.clone(), None)
-                }
-                artifacttrace_core::config::McpTransportConfig::Http { url } => {
-                    (PersistentServiceType::McpHttp, None, Vec::new(), std::collections::HashMap::new(), Some(url.clone()))
-                }
+                artifacttrace_core::config::McpTransportConfig::Stdio { command, args, env } => (
+                    PersistentServiceType::McpStdio,
+                    Some(command.clone()),
+                    args.clone(),
+                    env.clone(),
+                    None,
+                ),
+                artifacttrace_core::config::McpTransportConfig::Http { url } => (
+                    PersistentServiceType::McpHttp,
+                    None,
+                    Vec::new(),
+                    std::collections::HashMap::new(),
+                    Some(url.clone()),
+                ),
             };
 
             PersistentServiceConfig {
@@ -210,7 +224,10 @@ pub fn migrate_from_settings() -> Result<bool, String> {
 
     save_persistent_services(&config)?;
 
-    tracing::info!("Migration completed: {} MCP servers migrated", config.services.len());
+    tracing::info!(
+        "Migration completed: {} MCP servers migrated",
+        config.services.len()
+    );
     Ok(true)
 }
 
@@ -287,7 +304,11 @@ fn get_service_runtime_status(name: &str) -> (String, Option<u32>, Option<String
         let contexts = reg.list_running();
         for ctx in contexts {
             if ctx.persistent_name.as_ref() == Some(&name.to_string()) {
-                return ("running".to_string(), ctx.pid, Some(ctx.tool_context_id.clone()));
+                return (
+                    "running".to_string(),
+                    ctx.pid,
+                    Some(ctx.tool_context_id.clone()),
+                );
             }
         }
     }
@@ -345,13 +366,13 @@ pub async fn add_service_handler(body: web::Json<PersistentServiceConfig>) -> Ht
                 "success": true,
                 "name": service.name
             }))
-        },
+        }
         Err(e) => {
             tracing::error!("Failed to add service '{}': {}", service.name, e);
             HttpResponse::BadRequest().json(serde_json::json!({
                 "error": e
             }))
-        },
+        }
     }
 }
 
@@ -403,19 +424,24 @@ pub async fn start_service_handler(name: web::Path<String>) -> HttpResponse {
 
     match start_service(&name).await {
         Ok((tool_context_id, pid)) => {
-            tracing::info!("Service '{}' started successfully: tool_context_id={}, pid={:?}", name, tool_context_id, pid);
+            tracing::info!(
+                "Service '{}' started successfully: tool_context_id={}, pid={:?}",
+                name,
+                tool_context_id,
+                pid
+            );
             HttpResponse::Ok().json(serde_json::json!({
                 "success": true,
                 "toolContextId": tool_context_id,
                 "pid": pid
             }))
-        },
+        }
         Err(e) => {
             tracing::error!("Failed to start service '{}': {}", name, e);
             HttpResponse::BadRequest().json(serde_json::json!({
                 "error": e
             }))
-        },
+        }
     }
 }
 
@@ -440,8 +466,7 @@ pub async fn stop_service_handler(name: web::Path<String>) -> HttpResponse {
 
 /// 启动服务 - 调度到下游模块
 pub async fn start_service(name: &str) -> Result<(String, Option<u32>), String> {
-    let config = get_service(name)
-        .ok_or_else(|| format!("Service '{}' not found", name))?;
+    let config = get_service(name).ok_or_else(|| format!("Service '{}' not found", name))?;
 
     tracing::info!("Starting service: {} (type: {})", name, config.service_type);
 
@@ -456,13 +481,21 @@ pub async fn start_service(name: &str) -> Result<(String, Option<u32>), String> 
 
 /// 启动 Daemon/Script 服务 - 使用 PTY 执行，关联 taskId
 async fn start_daemon(config: &PersistentServiceConfig) -> Result<(String, Option<u32>), String> {
-    tracing::info!("start_daemon: name={}, command={:?}, path={:?}, workdir={:?}, task_id={:?}",
-        config.name, config.command, config.path, config.workdir, config.task_id);
+    tracing::info!(
+        "start_daemon: name={}, command={:?}, path={:?}, workdir={:?}, task_id={:?}",
+        config.name,
+        config.command,
+        config.path,
+        config.workdir,
+        config.task_id
+    );
 
     let workspace_root = crate::config::get_workspace_root();
 
     // 确定 command：优先使用 command 字段，否则用 path
-    let command = config.command.clone()
+    let command = config
+        .command
+        .clone()
         .or(config.path.clone())
         .ok_or_else(|| "Daemon service requires 'command' or 'path' field".to_string())?;
 
@@ -474,7 +507,9 @@ async fn start_daemon(config: &PersistentServiceConfig) -> Result<(String, Optio
     };
 
     // taskId: 优先使用显式 taskId，否则从 workdir 提取
-    let task_id = config.task_id.clone()
+    let task_id = config
+        .task_id
+        .clone()
         .or_else(|| extract_task_id_from_workdir(&config.workdir));
 
     // 构建完整命令路径（如果 command 是相对路径）
@@ -491,11 +526,15 @@ async fn start_daemon(config: &PersistentServiceConfig) -> Result<(String, Optio
     };
 
     // 构建 shell 命令
-    let args_str = config.args.iter()
-        .map(|a| if a.contains(' ') || a.contains('"') {
-            format!("\"{}\"", a.replace('"', "\\\""))
-        } else {
-            a.clone()
+    let args_str = config
+        .args
+        .iter()
+        .map(|a| {
+            if a.contains(' ') || a.contains('"') {
+                format!("\"{}\"", a.replace('"', "\\\""))
+            } else {
+                a.clone()
+            }
         })
         .collect::<Vec<_>>()
         .join(" ");
@@ -506,13 +545,17 @@ async fn start_daemon(config: &PersistentServiceConfig) -> Result<(String, Optio
         format!("{} {}", full_command, args_str)
     };
 
-    tracing::info!("start_daemon: shell_cmd={}, working_dir={}, task_id={:?}",
-        shell_cmd, working_dir.display(), task_id);
+    tracing::info!(
+        "start_daemon: shell_cmd={}, working_dir={}, task_id={:?}",
+        shell_cmd,
+        working_dir.display(),
+        task_id
+    );
 
     // 使用 PTY 执行（像 ShellTool）
     use artifacttrace_executor::external_loop::execute_with_pty;
-    use artifacttrace_executor::tool_context::{ToolContext, ProcessSourceType};
     use artifacttrace_executor::get_tool_context_registry;
+    use artifacttrace_executor::tool_context::{ProcessSourceType, ToolContext};
     use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
 
@@ -531,7 +574,8 @@ async fn start_daemon(config: &PersistentServiceConfig) -> Result<(String, Optio
         &tool_context_id,
         None, // output_callback
         Arc::clone(&cancel_flag),
-    ).await;
+    )
+    .await;
 
     match result {
         Ok(Some(_status)) => {
@@ -568,6 +612,9 @@ async fn start_daemon(config: &PersistentServiceConfig) -> Result<(String, Optio
                     total_output_bytes: std::sync::Mutex::new(0),
                     error: std::sync::Mutex::new(None),
                     result: std::sync::Mutex::new(None),
+                    input_file_refs: std::sync::Mutex::new(Vec::new()),
+                    output_file_refs: std::sync::Mutex::new(Vec::new()),
+                    modified_file_refs: std::sync::Mutex::new(Vec::new()),
                     command: Some(shell_cmd.clone()),
                     arguments: Some(serde_json::json!({"args": config.args})),
                     permit: None,
@@ -585,15 +632,18 @@ async fn start_daemon(config: &PersistentServiceConfig) -> Result<(String, Optio
                     event_callback: None,
                 };
                 let ctx_arc = reg.register_sync(ctx);
-                tracing::info!("start_daemon: registered to ToolContextRegistry: id={}, task_id={:?}",
-                    ctx_arc.id, task_id);
+                tracing::info!(
+                    "start_daemon: registered to ToolContextRegistry: id={}, task_id={:?}",
+                    ctx_arc.id,
+                    task_id
+                );
             }
             Ok((tool_context_id, None))
-        },
+        }
         Ok(None) => {
             tracing::warn!("start_daemon: PTY process exited immediately");
             Err("Daemon exited immediately".to_string())
-        },
+        }
         Err(e) => {
             tracing::error!("start_daemon: PTY execution failed: {}", e);
             Err(format!("Daemon execution failed: {}", e))
@@ -616,7 +666,9 @@ fn extract_task_id_from_workdir(workdir: &Option<String>) -> Option<String> {
 }
 
 /// 启动 MCP stdio 服务 - 调用 McpManager
-async fn start_mcp_stdio(config: &PersistentServiceConfig) -> Result<(String, Option<u32>), String> {
+async fn start_mcp_stdio(
+    config: &PersistentServiceConfig,
+) -> Result<(String, Option<u32>), String> {
     use artifacttrace_core::config::{McpServerConfig, McpTransportConfig};
     use artifacttrace_executor::mcp::get_mcp_manager;
 
@@ -649,7 +701,10 @@ async fn start_mcp_stdio(config: &PersistentServiceConfig) -> Result<(String, Op
     // 获取运行状态
     let (_status, pid, tool_context_id) = get_service_runtime_status(&config.name);
 
-    Ok((tool_context_id.unwrap_or_else(|| format!("mcp_stdio_{}", uuid::Uuid::new_v4())), pid))
+    Ok((
+        tool_context_id.unwrap_or_else(|| format!("mcp_stdio_{}", uuid::Uuid::new_v4())),
+        pid,
+    ))
 }
 
 /// 启动 MCP HTTP 服务（无进程）- 调用 McpManager
@@ -689,7 +744,8 @@ async fn start_chrome(config: &PersistentServiceConfig) -> Result<(String, Optio
     let chrome_path_override = config.command.as_deref();
 
     // 调用 chrome 模块的启动逻辑
-    let (tool_context_id, _initial_pid) = crate::chrome::start_chrome_process(port, &workspace_root, chrome_path_override)?;
+    let (tool_context_id, _initial_pid) =
+        crate::chrome::start_chrome_process(port, &workspace_root, chrome_path_override)?;
 
     // 等待 Chrome 启动并检测端口 (最多等待 3 秒)
     let mut is_running = false;
@@ -708,9 +764,9 @@ async fn start_chrome(config: &PersistentServiceConfig) -> Result<(String, Optio
         let detected_pid = crate::chrome::get_chrome_pid(port).await;
 
         // 注册到 ToolContextRegistry
-        use artifacttrace_executor::tool_context::{ToolContext, ProcessSourceType};
         use artifacttrace_executor::get_tool_context_registry;
-        use std::sync::{Mutex, Arc};
+        use artifacttrace_executor::tool_context::{ProcessSourceType, ToolContext};
+        use std::sync::{Arc, Mutex};
 
         let registry = get_tool_context_registry();
         if let Some(reg) = registry {
@@ -750,12 +806,16 @@ async fn start_chrome(config: &PersistentServiceConfig) -> Result<(String, Optio
                     .as_millis() as u64,
                 cancel_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 switch_to_background_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                cancel_callback: detected_pid.map(|_p| Arc::clone(&cancel_cb) as Arc<dyn Fn(u32) + Send + Sync>),
+                cancel_callback: detected_pid
+                    .map(|_p| Arc::clone(&cancel_cb) as Arc<dyn Fn(u32) + Send + Sync>),
                 output_head: Mutex::new(String::new()),
                 output_tail: Mutex::new(std::collections::VecDeque::new()),
                 total_output_bytes: Mutex::new(0),
                 error: Mutex::new(None),
                 result: Mutex::new(None),
+                input_file_refs: Mutex::new(Vec::new()),
+                output_file_refs: Mutex::new(Vec::new()),
+                modified_file_refs: Mutex::new(Vec::new()),
                 command: None,
                 arguments: None,
                 permit: None,
@@ -773,7 +833,11 @@ async fn start_chrome(config: &PersistentServiceConfig) -> Result<(String, Optio
                 event_callback: None,
             };
             let ctx_arc = reg.register_sync(ctx);
-            tracing::info!("Registered Chrome '{}' to ToolContextRegistry: id={}", config.name, ctx_arc.id);
+            tracing::info!(
+                "Registered Chrome '{}' to ToolContextRegistry: id={}",
+                config.name,
+                ctx_arc.id
+            );
         }
 
         Ok((tool_context_id, detected_pid))
@@ -826,7 +890,12 @@ pub async fn auto_start_services() {
             let result = start_service(&name).await;
             match result {
                 Ok((tool_context_id, pid)) => {
-                    tracing::info!("Auto-started service '{}' (tool_context_id={}, pid={:?})", name, tool_context_id, pid);
+                    tracing::info!(
+                        "Auto-started service '{}' (tool_context_id={}, pid={:?})",
+                        name,
+                        tool_context_id,
+                        pid
+                    );
                 }
                 Err(e) => {
                     tracing::error!("Failed to auto-start service '{}': {}", name, e);

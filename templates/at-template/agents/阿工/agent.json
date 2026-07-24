@@ -15,6 +15,7 @@
       "list_dir",
       "move_file",
       "read_file",
+      "read_summary",
       "search_file",
       "shell",
       "write_file",

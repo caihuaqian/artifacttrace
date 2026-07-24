@@ -10,6 +10,9 @@ members = [
     "crates/api",
     "crates/cli",
     "crates/indexer",
+    "crates/file-memory",
+    "evals/facet-quality/replay",
+    "evals/literature-memory/runner",
 ]
 
 [workspace.package]
@@ -74,6 +77,9 @@ glob = "0.3"
 # Directory walking
 walkdir = "2"
 
+# SQLite
+rusqlite = { version = "0.32", features = ["bundled"] }
+
 # URL parsing
 url = "2"
 
@@ -92,3 +98,4 @@ artifacttrace-trace = { path = "crates/trace" }
 artifacttrace-memory = { path = "crates/memory" }
 artifacttrace-api = { path = "crates/api" }
 artifacttrace-indexer = { path = "crates/indexer" }
+artifacttrace-file-memory = { path = "crates/file-memory" }

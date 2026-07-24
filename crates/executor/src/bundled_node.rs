@@ -3,8 +3,8 @@
 //! 查找打包的 Node.js 和 Playwright 库路径
 //! 支持 CLI/打包部署结构，兼容已有 PATH/NODE_PATH
 
-use std::path::PathBuf;
 use std::env;
+use std::path::PathBuf;
 
 /// 打包的 Node.js 和 Playwright 路径信息
 #[derive(Debug, Clone)]
@@ -33,16 +33,24 @@ fn get_node_subdir_for_platform() -> &'static str {
     #[cfg(target_os = "macos")]
     {
         #[cfg(target_arch = "aarch64")]
-        { "node-darwin-arm64" }
+        {
+            "node-darwin-arm64"
+        }
         #[cfg(target_arch = "x86_64")]
-        { "node-darwin-x64" }
+        {
+            "node-darwin-x64"
+        }
     }
     #[cfg(target_os = "linux")]
     {
         #[cfg(target_arch = "aarch64")]
-        { "node-linux-arm64" }
+        {
+            "node-linux-arm64"
+        }
         #[cfg(target_arch = "x86_64")]
-        { "node-linux-x64" }
+        {
+            "node-linux-x64"
+        }
     }
     #[cfg(target_os = "windows")]
     {
@@ -57,9 +65,13 @@ fn get_node_subdir_for_platform() -> &'static str {
 /// 获取路径分隔符（Windows 用分号，其他用冒号）
 pub fn get_path_separator() -> &'static str {
     #[cfg(target_os = "windows")]
-    { ";" }
+    {
+        ";"
+    }
     #[cfg(not(target_os = "windows"))]
-    { ":" }
+    {
+        ":"
+    }
 }
 
 /// 查找打包的 Node.js 和 Playwright
@@ -87,19 +99,29 @@ pub fn find_bundled_node_playwright() -> BundledNodeInfo {
 ///
 /// 如果提供了 workspace_root，优先从 workspace_root/node_playwright 查找
 /// 否则从可执行文件目录查找
-pub fn find_bundled_node_playwright_with_workspace(workspace_root: Option<PathBuf>) -> BundledNodeInfo {
-    tracing::info!("[bundled_node] find_bundled_node_playwright_with_workspace called, workspace_root: {:?}", workspace_root);
+pub fn find_bundled_node_playwright_with_workspace(
+    workspace_root: Option<PathBuf>,
+) -> BundledNodeInfo {
+    tracing::info!(
+        "[bundled_node] find_bundled_node_playwright_with_workspace called, workspace_root: {:?}",
+        workspace_root
+    );
 
     // 1. 优先使用 workspace_root
     let node_playwright = if let Some(root) = workspace_root {
         let path = root.join("node_playwright");
         tracing::info!("[bundled_node] Checking workspace root path: {:?}", path);
         if path.exists() {
-            tracing::info!("[bundled_node] Found node_playwright at workspace root: {:?}", path);
+            tracing::info!(
+                "[bundled_node] Found node_playwright at workspace root: {:?}",
+                path
+            );
             path
         } else {
             // 如果 workspace_root 下没有，fallback 到 exe_dir
-            tracing::info!("[bundled_node] node_playwright NOT found at workspace root, fallback to exe_dir");
+            tracing::info!(
+                "[bundled_node] node_playwright NOT found at workspace root, fallback to exe_dir"
+            );
             get_exe_node_playwright()
         }
     } else {
@@ -107,10 +129,16 @@ pub fn find_bundled_node_playwright_with_workspace(workspace_root: Option<PathBu
         get_exe_node_playwright()
     };
 
-    tracing::info!("[bundled_node] Final node_playwright path to check: {:?}", node_playwright);
+    tracing::info!(
+        "[bundled_node] Final node_playwright path to check: {:?}",
+        node_playwright
+    );
 
     if !node_playwright.exists() {
-        tracing::warn!("[bundled_node] node_playwright NOT found at {:?}", node_playwright);
+        tracing::warn!(
+            "[bundled_node] node_playwright NOT found at {:?}",
+            node_playwright
+        );
         return BundledNodeInfo {
             node_bin: PathBuf::from("node"),
             node_bin_dir: PathBuf::new(),
@@ -123,7 +151,10 @@ pub fn find_bundled_node_playwright_with_workspace(workspace_root: Option<PathBu
         };
     }
 
-    tracing::info!("[bundled_node] Found node_playwright at {:?}", node_playwright);
+    tracing::info!(
+        "[bundled_node] Found node_playwright at {:?}",
+        node_playwright
+    );
     build_bundled_info_from_node_playwright(&node_playwright)
 }
 
@@ -140,7 +171,6 @@ fn get_exe_node_playwright() -> PathBuf {
 
 /// 从 node_playwright 目录构建 BundledNodeInfo
 fn build_bundled_info_from_node_playwright(node_playwright: &PathBuf) -> BundledNodeInfo {
-
     // 3. 根据平台选择 node 目录
     let node_subdir = get_node_subdir_for_platform();
     let node_dir = node_playwright.join(node_subdir);
@@ -175,7 +205,10 @@ fn build_bundled_info_from_node_playwright(node_playwright: &PathBuf) -> Bundled
     // 4. Playwright 库路径
     let playwright_path = node_playwright.join("dependentlib").join("playwright");
     if !playwright_path.exists() {
-        tracing::warn!("[bundled_node] Playwright not found at {:?}", playwright_path);
+        tracing::warn!(
+            "[bundled_node] Playwright not found at {:?}",
+            playwright_path
+        );
     }
 
     // 5. MCP CLI 路径
@@ -185,23 +218,48 @@ fn build_bundled_info_from_node_playwright(node_playwright: &PathBuf) -> Bundled
     }
 
     // 6. TencentDB-Agent-Memory 库路径
-    let memory_tencentdb_path = node_playwright.join("dependentlib").join("TencentDB-Agent-Memory");
+    let memory_tencentdb_path = node_playwright
+        .join("dependentlib")
+        .join("TencentDB-Agent-Memory");
     // Gateway 入口是 TypeScript 源码，需要用 npx tsx 运行
-    let memory_gateway_entry = memory_tencentdb_path.join("src").join("gateway").join("server.ts");
-    let memory_gateway_ctl = memory_tencentdb_path.join("scripts").join("memory-tencentdb-ctl.sh");
+    let memory_gateway_entry = memory_tencentdb_path
+        .join("src")
+        .join("gateway")
+        .join("server.ts");
+    let memory_gateway_ctl = memory_tencentdb_path
+        .join("scripts")
+        .join("memory-tencentdb-ctl.sh");
 
-    tracing::info!("[bundled_node] TencentDB-Agent-Memory path: {:?}", memory_tencentdb_path);
-    tracing::info!("[bundled_node] Memory Gateway entry path: {:?}", memory_gateway_entry);
+    tracing::info!(
+        "[bundled_node] TencentDB-Agent-Memory path: {:?}",
+        memory_tencentdb_path
+    );
+    tracing::info!(
+        "[bundled_node] Memory Gateway entry path: {:?}",
+        memory_gateway_entry
+    );
 
     if memory_tencentdb_path.exists() {
-        tracing::info!("[bundled_node] TencentDB-Agent-Memory EXISTS at {:?}", memory_tencentdb_path);
+        tracing::info!(
+            "[bundled_node] TencentDB-Agent-Memory EXISTS at {:?}",
+            memory_tencentdb_path
+        );
         if memory_gateway_entry.exists() {
-            tracing::info!("[bundled_node] Memory Gateway entry EXISTS at {:?}", memory_gateway_entry);
+            tracing::info!(
+                "[bundled_node] Memory Gateway entry EXISTS at {:?}",
+                memory_gateway_entry
+            );
         } else {
-            tracing::warn!("[bundled_node] Memory Gateway entry NOT found at {:?}", memory_gateway_entry);
+            tracing::warn!(
+                "[bundled_node] Memory Gateway entry NOT found at {:?}",
+                memory_gateway_entry
+            );
         }
     } else {
-        tracing::warn!("[bundled_node] TencentDB-Agent-Memory NOT found at {:?}", memory_tencentdb_path);
+        tracing::warn!(
+            "[bundled_node] TencentDB-Agent-Memory NOT found at {:?}",
+            memory_tencentdb_path
+        );
     }
 
     BundledNodeInfo {
@@ -261,8 +319,11 @@ pub fn build_compatible_node_path(bundled_info: &BundledNodeInfo) -> String {
 /// `workspace_root`: 外部智能体的 workspace 根目录（即放置 node_playwright 的目录）。
 /// 优先从 `workspace_root/node_playwright` 查找打包的 Node/Playwright；
 /// 为 `None` 时回退到可执行文件同目录。
-pub fn build_env_for_external_agent(workspace_root: Option<&std::path::Path>) -> Option<(String, String)> {
-    let bundled_info = find_bundled_node_playwright_with_workspace(workspace_root.map(|p| p.to_path_buf()));
+pub fn build_env_for_external_agent(
+    workspace_root: Option<&std::path::Path>,
+) -> Option<(String, String)> {
+    let bundled_info =
+        find_bundled_node_playwright_with_workspace(workspace_root.map(|p| p.to_path_buf()));
     if !bundled_info.found {
         return None;
     }
@@ -296,6 +357,9 @@ mod tests {
             node_bin_dir: PathBuf::from("/test/bin"),
             playwright_path: PathBuf::from("/test/playwright"),
             mcp_cli: PathBuf::from("/test/mcp.js"),
+            memory_tencentdb_path: PathBuf::new(),
+            memory_gateway_entry: PathBuf::new(),
+            memory_gateway_ctl: PathBuf::new(),
             found: true,
         };
         // This test uses actual PATH env var, so just check format

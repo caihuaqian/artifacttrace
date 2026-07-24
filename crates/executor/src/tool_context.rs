@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use artifacttrace_core::{ToolCallStatus, ToolCallInfo, InjectionPlan};
+use artifacttrace_core::{InjectionPlan, ToolCallInfo, ToolCallStatus};
 
 /// Helper macro to handle poisoned Mutex locks.
 /// When a thread panics while holding a lock, the lock becomes "poisoned".
@@ -30,7 +30,8 @@ const OUTPUT_TAIL_SIZE: usize = 256 * 1024;
 pub const MAX_OUTPUT_BUFFER_SIZE: usize = 8 * 1024;
 
 /// Tool context event callback type.
-pub type ToolContextEventCallback = Box<dyn Fn(ToolContextEventType, &serde_json::Value) + Send + Sync>;
+pub type ToolContextEventCallback =
+    Box<dyn Fn(ToolContextEventType, &serde_json::Value) + Send + Sync>;
 
 /// Tool context event types.
 #[derive(Debug, Clone, Copy)]
@@ -60,7 +61,6 @@ pub enum ProcessSourceType {
 /// Tool execution context.
 pub struct ToolContext {
     // === 执行状态 (Mutex for &self mutability) ===
-
     pub id: String,
     pub tool_call_id: String,
     pub tool_name: String,
@@ -80,12 +80,18 @@ pub struct ToolContext {
     pub total_output_bytes: Mutex<usize>,
     pub error: Mutex<Option<String>>,
     pub result: Mutex<Option<serde_json::Value>>,
+    /// File refs are mutex-protected because tools execute in spawned tasks.
+    #[doc(hidden)]
+    pub input_file_refs: Mutex<Vec<String>>,
+    #[doc(hidden)]
+    pub output_file_refs: Mutex<Vec<String>>,
+    #[doc(hidden)]
+    pub modified_file_refs: Mutex<Vec<String>>,
     pub command: Option<String>,
     pub arguments: Option<serde_json::Value>,
     pub permit: Option<Arc<tokio::sync::OwnedSemaphorePermit>>,
 
     // === Run 信息 ===
-
     pub run_id: String,
     pub agent_id: String,
     pub task_id: Option<String>,
@@ -93,7 +99,6 @@ pub struct ToolContext {
     pub task_dir: Option<PathBuf>,
 
     // === Agent depth ===
-
     pub depth: u32,
     pub max_agent_depth: u32,
     pub root_run_id: Option<String>,
@@ -103,11 +108,9 @@ pub struct ToolContext {
     pub injection_plan: Option<Arc<InjectionPlan>>,
 
     // === 事件 ===
-
     pub event_callback: Option<Arc<ToolContextEventCallback>>,
 
     // === 进程分类 ===
-
     /// 是否为常驻服务（persistent service）
     pub persistent: bool,
     /// 常驻服务名称（可选）
@@ -134,6 +137,9 @@ impl Clone for ToolContext {
             total_output_bytes: Mutex::new(*lock_unwrap!(self.total_output_bytes)),
             error: Mutex::new(lock_unwrap!(self.error).clone()),
             result: Mutex::new(lock_unwrap!(self.result).clone()),
+            input_file_refs: Mutex::new(lock_unwrap!(self.input_file_refs).clone()),
+            output_file_refs: Mutex::new(lock_unwrap!(self.output_file_refs).clone()),
+            modified_file_refs: Mutex::new(lock_unwrap!(self.modified_file_refs).clone()),
             command: self.command.clone(),
             arguments: self.arguments.clone(),
             permit: None, // permit cannot be cloned, always None for cloned contexts
@@ -169,7 +175,10 @@ impl ToolContext {
     pub fn emit_output(&self, stream: &str, data: &str) {
         // 累加总输出字节数
         {
-            let mut total = self.total_output_bytes.lock().unwrap_or_else(|e| e.into_inner());
+            let mut total = self
+                .total_output_bytes
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             *total += data.len();
         }
 
@@ -189,23 +198,26 @@ impl ToolContext {
             let mut tail = self.output_tail.lock().unwrap_or_else(|e| e.into_inner());
             for b in data.bytes() {
                 if tail.len() >= OUTPUT_TAIL_SIZE {
-                    tail.pop_front();  // 移除最老的字节
+                    tail.pop_front(); // 移除最老的字节
                 }
                 tail.push_back(b);
             }
         }
 
         if let Some(callback) = &self.event_callback {
-            callback(ToolContextEventType::OutputChunk, &serde_json::json!({
-                "tool_context_id": self.id,
-                "tool_call_id": self.tool_call_id,
-                "run_id": self.run_id,
-                "task_id": self.task_id,
-                "agent_id": self.agent_id,
-                "tool_name": self.tool_name,
-                "stream": stream,
-                "data": data,
-            }));
+            callback(
+                ToolContextEventType::OutputChunk,
+                &serde_json::json!({
+                    "tool_context_id": self.id,
+                    "tool_call_id": self.tool_call_id,
+                    "run_id": self.run_id,
+                    "task_id": self.task_id,
+                    "agent_id": self.agent_id,
+                    "tool_name": self.tool_name,
+                    "stream": stream,
+                    "data": data,
+                }),
+            );
         }
     }
 
@@ -214,7 +226,10 @@ impl ToolContext {
     pub fn emit_output_raw(&self, stream: &str, data: &[u8]) {
         // 累加总输出字节数
         {
-            let mut total = self.total_output_bytes.lock().unwrap_or_else(|e| e.into_inner());
+            let mut total = self
+                .total_output_bytes
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             *total += data.len();
         }
 
@@ -244,16 +259,19 @@ impl ToolContext {
         }
 
         if let Some(callback) = &self.event_callback {
-            callback(ToolContextEventType::OutputChunk, &serde_json::json!({
-                "tool_context_id": self.id,
-                "tool_call_id": self.tool_call_id,
-                "run_id": self.run_id,
-                "task_id": self.task_id,
-                "agent_id": self.agent_id,
-                "tool_name": self.tool_name,
-                "stream": stream,
-                "data": ansi_string,
-            }));
+            callback(
+                ToolContextEventType::OutputChunk,
+                &serde_json::json!({
+                    "tool_context_id": self.id,
+                    "tool_call_id": self.tool_call_id,
+                    "run_id": self.run_id,
+                    "task_id": self.task_id,
+                    "agent_id": self.agent_id,
+                    "tool_name": self.tool_name,
+                    "stream": stream,
+                    "data": ansi_string,
+                }),
+            );
         }
     }
 
@@ -276,7 +294,7 @@ impl ToolContext {
         let total = *lock_unwrap!(self.total_output_bytes);
 
         if offset >= total {
-            return None;  // 没有新内容
+            return None; // 没有新内容
         }
 
         if offset < OUTPUT_HEAD_SIZE {
@@ -326,17 +344,58 @@ impl ToolContext {
 
     pub fn emit_progress(&self, message: &str, percent: Option<u8>) {
         if let Some(callback) = &self.event_callback {
-            callback(ToolContextEventType::Progress, &serde_json::json!({
-                "tool_context_id": self.id,
-                "message": message,
-                "percent": percent,
-            }));
+            callback(
+                ToolContextEventType::Progress,
+                &serde_json::json!({
+                    "tool_context_id": self.id,
+                    "message": message,
+                    "percent": percent,
+                }),
+            );
         }
     }
 
     pub fn update_pid(&self, pid: u32) {
         let mut p = lock_unwrap!(self.pid);
         *p = Some(pid);
+    }
+
+    fn record_file_ref(refs: &Mutex<Vec<String>>, path: impl Into<String>) {
+        let path = path.into();
+        let mut refs = lock_unwrap!(refs);
+        if !refs.contains(&path) {
+            refs.push(path);
+        }
+    }
+
+    /// Record an input file used by this tool call, preserving first-seen order.
+    pub fn record_input_file_ref(&self, path: impl Into<String>) {
+        Self::record_file_ref(&self.input_file_refs, path);
+    }
+
+    /// Record a file created by this tool call, preserving first-seen order.
+    pub fn record_output_file_ref(&self, path: impl Into<String>) {
+        Self::record_file_ref(&self.output_file_refs, path);
+    }
+
+    /// Record a file modified by this tool call, preserving first-seen order.
+    pub fn record_modified_file_ref(&self, path: impl Into<String>) {
+        Self::record_file_ref(&self.modified_file_refs, path);
+    }
+
+    /// Return a snapshot of files used as input by this tool call.
+    pub fn input_file_refs(&self) -> Vec<String> {
+        lock_unwrap!(self.input_file_refs).clone()
+    }
+
+    /// Return a snapshot of files created by this tool call.
+    pub fn output_file_refs(&self) -> Vec<String> {
+        lock_unwrap!(self.output_file_refs).clone()
+    }
+
+    /// Return a snapshot of files modified by this tool call.
+    pub fn modified_file_refs(&self) -> Vec<String> {
+        lock_unwrap!(self.modified_file_refs).clone()
     }
 
     pub fn complete(&self, result: serde_json::Value) {
@@ -373,14 +432,17 @@ impl ToolContext {
         };
 
         if let Some(callback) = &self.event_callback {
-            callback(ToolContextEventType::Completed, &serde_json::json!({
-                "tool_context_id": self.id,
-                "run_id": self.run_id,
-                "task_id": self.task_id,
-                "agent_id": self.agent_id,
-                "result": final_result,
-                "duration_ms": self.duration_ms(),
-            }));
+            callback(
+                ToolContextEventType::Completed,
+                &serde_json::json!({
+                    "tool_context_id": self.id,
+                    "run_id": self.run_id,
+                    "task_id": self.task_id,
+                    "agent_id": self.agent_id,
+                    "result": final_result,
+                    "duration_ms": self.duration_ms(),
+                }),
+            );
         }
     }
 
@@ -396,15 +458,18 @@ impl ToolContext {
 
         // Emit event for frontend
         if let Some(callback) = &self.event_callback {
-            callback(ToolContextEventType::OutputChunk, &serde_json::json!({
-                "tool_context_id": self.id,
-                "run_id": self.run_id,
-                "task_id": self.task_id,
-                "agent_id": self.agent_id,
-                "tool_name": self.tool_name,
-                "stream": "status",
-                "data": serde_json::to_string(&info).unwrap_or_default(),
-            }));
+            callback(
+                ToolContextEventType::OutputChunk,
+                &serde_json::json!({
+                    "tool_context_id": self.id,
+                    "run_id": self.run_id,
+                    "task_id": self.task_id,
+                    "agent_id": self.agent_id,
+                    "tool_name": self.tool_name,
+                    "stream": "status",
+                    "data": serde_json::to_string(&info).unwrap_or_default(),
+                }),
+            );
         }
     }
 
@@ -433,15 +498,18 @@ impl ToolContext {
         let output = self.get_output();
 
         if let Some(callback) = &self.event_callback {
-            callback(ToolContextEventType::Failed, &serde_json::json!({
-                "tool_context_id": self.id,
-                "run_id": self.run_id,
-                "task_id": self.task_id,
-                "agent_id": self.agent_id,
-                "error": error,
-                "output_buffer": output,
-                "duration_ms": self.duration_ms(),
-            }));
+            callback(
+                ToolContextEventType::Failed,
+                &serde_json::json!({
+                    "tool_context_id": self.id,
+                    "run_id": self.run_id,
+                    "task_id": self.task_id,
+                    "agent_id": self.agent_id,
+                    "error": error,
+                    "output_buffer": output,
+                    "duration_ms": self.duration_ms(),
+                }),
+            );
         }
     }
 
@@ -458,11 +526,19 @@ impl ToolContext {
 
     /// Internal cancel implementation.
     fn cancel_internal(&self, emit_event: bool) {
-        tracing::info!("cancel_internal called for tool_context_id={}, emit_event={}", self.id, emit_event);
+        tracing::info!(
+            "cancel_internal called for tool_context_id={}, emit_event={}",
+            self.id,
+            emit_event
+        );
         {
             let mut status = lock_unwrap!(self.status);
             if *status != ToolCallStatus::Running {
-                tracing::info!("Tool context {} already not running (status={:?})", self.id, *status);
+                tracing::info!(
+                    "Tool context {} already not running (status={:?})",
+                    self.id,
+                    *status
+                );
                 return;
             }
             *status = ToolCallStatus::Cancelled;
@@ -476,7 +552,11 @@ impl ToolContext {
         if let Some(callback) = &self.cancel_callback {
             let pid = lock_unwrap!(self.pid);
             if let Some(p) = *pid {
-                tracing::info!("Tool context {} calling cancel_callback with pid={}", self.id, p);
+                tracing::info!(
+                    "Tool context {} calling cancel_callback with pid={}",
+                    self.id,
+                    p
+                );
                 callback(p);
             } else {
                 tracing::info!("Tool context {} has cancel_callback but no pid", self.id);
@@ -490,29 +570,35 @@ impl ToolContext {
             let output = self.get_output();
 
             if let Some(callback) = &self.event_callback {
-                callback(ToolContextEventType::Cancelled, &serde_json::json!({
-                    "tool_context_id": self.id,
-                    "run_id": self.run_id,
-                    "task_id": self.task_id,
-                    "agent_id": self.agent_id,
-                    "output_buffer": output,
-                    "duration_ms": self.duration_ms(),
-                }));
+                callback(
+                    ToolContextEventType::Cancelled,
+                    &serde_json::json!({
+                        "tool_context_id": self.id,
+                        "run_id": self.run_id,
+                        "task_id": self.task_id,
+                        "agent_id": self.agent_id,
+                        "output_buffer": output,
+                        "duration_ms": self.duration_ms(),
+                    }),
+                );
             }
         }
     }
 
     pub fn resolve_path(&self, path: &str) -> PathBuf {
         if path.starts_with("workspace://") {
-            self.workspace_root.join(path.trim_start_matches("workspace://"))
+            self.workspace_root
+                .join(path.trim_start_matches("workspace://"))
         } else if path.starts_with("task://") {
-            self.task_dir.as_ref()
+            self.task_dir
+                .as_ref()
                 .map(|d| d.join(path.trim_start_matches("task://")))
                 .unwrap_or_else(|| self.workspace_root.join(path.trim_start_matches("task://")))
         } else if std::path::Path::new(path).is_absolute() {
             PathBuf::from(path)
         } else {
-            self.task_dir.as_ref()
+            self.task_dir
+                .as_ref()
                 .map(|d| d.join(path))
                 .unwrap_or_else(|| self.workspace_root.join(path))
         }
@@ -525,14 +611,19 @@ impl ToolContext {
         let _task_id = self.task_id.as_ref()?;
 
         // Get the relative path
-        let relative_path = if path.starts_with("workspace://") ||
-                             path.starts_with("task://") ||
-                             path.starts_with("run://") ||
-                             std::path::Path::new(path).is_absolute() {
+        let relative_path = if path.starts_with("workspace://")
+            || path.starts_with("task://")
+            || path.starts_with("run://")
+            || std::path::Path::new(path).is_absolute()
+        {
             // For absolute paths, check if it's within the task directory
             let resolved = self.resolve_path(path);
             if let Some(task_dir) = &self.task_dir {
-                resolved.strip_prefix(task_dir).ok()?.to_string_lossy().to_string()
+                resolved
+                    .strip_prefix(task_dir)
+                    .ok()?
+                    .to_string_lossy()
+                    .to_string()
             } else {
                 return None; // Not within task directory
             }
@@ -543,9 +634,10 @@ impl ToolContext {
         // Check using the global artifact registry
         // This uses a blocking call to check the artifact status
         // For async context, we use try_read to avoid blocking
-        let is_artifact = artifacttrace_workspace::ArtifactRegistry::new(
-            self.task_dir.as_ref()?.clone()
-        ).ok()?.is_artifact(&relative_path);
+        let is_artifact =
+            artifacttrace_workspace::ArtifactRegistry::new(self.task_dir.as_ref()?.clone())
+                .ok()?
+                .is_artifact(&relative_path);
 
         if is_artifact {
             Some(relative_path)
@@ -585,6 +677,9 @@ impl ToolContext {
             total_output_bytes: Mutex::new(0),
             error: Mutex::new(None),
             result: Mutex::new(None),
+            input_file_refs: Mutex::new(Vec::new()),
+            output_file_refs: Mutex::new(Vec::new()),
+            modified_file_refs: Mutex::new(Vec::new()),
             command: Some(command.to_string()),
             arguments: Some(serde_json::json!(args)),
             permit: None,
@@ -602,18 +697,14 @@ impl ToolContext {
             injection_plan: None,
             event_callback: None, // MCP doesn't need event callback
             persistent: true,
-            persistent_name: Some(server_name.to_string()),  // 直接用 server_name，与 persistent_services.json 一致
+            persistent_name: Some(server_name.to_string()), // 直接用 server_name，与 persistent_services.json 一致
             source_type: ProcessSourceType::McpStdio,
         }
     }
 
     /// Create a ToolContext for Chrome browser (CDP debugging).
     /// Chrome is managed via Chrome DevTools Protocol, not PTY.
-    pub fn new_for_chrome(
-        port: u16,
-        pid: Option<u32>,
-        workspace_root: Option<PathBuf>,
-    ) -> Self {
+    pub fn new_for_chrome(port: u16, pid: Option<u32>, workspace_root: Option<PathBuf>) -> Self {
         use std::time::SystemTime;
 
         Self {
@@ -635,6 +726,9 @@ impl ToolContext {
             total_output_bytes: Mutex::new(0),
             error: Mutex::new(None),
             result: Mutex::new(None),
+            input_file_refs: Mutex::new(Vec::new()),
+            output_file_refs: Mutex::new(Vec::new()),
+            modified_file_refs: Mutex::new(Vec::new()),
             command: Some(format!("chrome --remote-debugging-port={}", port)),
             arguments: Some(serde_json::json!({"port": port})),
             permit: None,
@@ -657,6 +751,54 @@ impl ToolContext {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn new_for_test(workspace_root: PathBuf) -> Self {
+        use std::time::SystemTime;
+
+        Self {
+            id: "test_context".to_string(),
+            tool_call_id: "test_tool_call".to_string(),
+            tool_name: "test_tool".to_string(),
+            status: Mutex::new(ToolCallStatus::Running),
+            start_time: Instant::now(),
+            start_timestamp_ms: SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64,
+            cancel_flag: Arc::new(AtomicBool::new(false)),
+            switch_to_background_flag: Arc::new(AtomicBool::new(false)),
+            cancel_callback: None,
+            pid: Mutex::new(None),
+            output_head: Mutex::new(String::new()),
+            output_tail: Mutex::new(VecDeque::new()),
+            total_output_bytes: Mutex::new(0),
+            error: Mutex::new(None),
+            result: Mutex::new(None),
+            input_file_refs: Mutex::new(Vec::new()),
+            output_file_refs: Mutex::new(Vec::new()),
+            modified_file_refs: Mutex::new(Vec::new()),
+            command: None,
+            arguments: None,
+            permit: None,
+            run_id: "test_run".to_string(),
+            agent_id: "test_agent".to_string(),
+            task_id: None,
+            workspace_root,
+            task_dir: None,
+            depth: 0,
+            max_agent_depth: 4,
+            root_run_id: None,
+            history_mode: None,
+            ui_context: None,
+            mode: None,
+            injection_plan: None,
+            event_callback: None,
+            persistent: false,
+            persistent_name: None,
+            source_type: ProcessSourceType::Shell,
+        }
+    }
+
     pub fn to_info(&self) -> ToolCallInfo {
         let pid = *lock_unwrap!(self.pid);
         ToolCallInfo::background(
@@ -675,7 +817,7 @@ impl ToolContext {
 
 /// Base64 encode raw bytes (for PTY output)
 fn base64_encode(data: &[u8]) -> String {
-    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
     STANDARD.encode(data)
 }
 
@@ -697,8 +839,10 @@ fn append_with_limit(buffer: &mut String, data: &str) {
 
 /// Stream output helper.
 pub async fn stream_output<S>(stream: S, ctx: Arc<ToolContext>, stream_name: &'static str)
-where S: tokio::io::AsyncRead + Unpin + Send {
-    use tokio::io::{BufReader, AsyncReadExt};
+where
+    S: tokio::io::AsyncRead + Unpin + Send,
+{
+    use tokio::io::{AsyncReadExt, BufReader};
     use tokio::time::{timeout, Duration, Instant};
 
     const CHUNK_SIZE: usize = 100;
@@ -719,7 +863,12 @@ where S: tokio::io::AsyncRead + Unpin + Send {
             break;
         }
 
-        match timeout(Duration::from_millis(FLUSH_INTERVAL_MS), reader.read(&mut byte_buf)).await {
+        match timeout(
+            Duration::from_millis(FLUSH_INTERVAL_MS),
+            reader.read(&mut byte_buf),
+        )
+        .await
+        {
             Ok(Ok(0)) => {
                 if !chunk_buf.is_empty() {
                     ctx.emit_output(stream_name, &String::from_utf8_lossy(&chunk_buf));
@@ -742,7 +891,9 @@ where S: tokio::io::AsyncRead + Unpin + Send {
                 break;
             }
             Err(_) => {
-                if !chunk_buf.is_empty() && last_flush.elapsed() >= Duration::from_millis(FLUSH_INTERVAL_MS) {
+                if !chunk_buf.is_empty()
+                    && last_flush.elapsed() >= Duration::from_millis(FLUSH_INTERVAL_MS)
+                {
                     ctx.emit_output(stream_name, &String::from_utf8_lossy(&chunk_buf));
                     chunk_buf.clear();
                     last_flush = Instant::now();

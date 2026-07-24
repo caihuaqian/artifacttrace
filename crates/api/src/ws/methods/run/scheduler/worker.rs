@@ -6,23 +6,22 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use artifacttrace_core::{TraceEvent, DpmlHead, RunStatus};
-use artifacttrace_executor::{
-    ToolRegistry,
-    register_builtin_tools,
-    BlobStore, IndexRecord, CommitType,
-};
+use artifacttrace_core::{DpmlHead, RunStatus, TraceEvent};
 use artifacttrace_executor::mcp::manager::get_mcp_manager;
+use artifacttrace_executor::{
+    register_builtin_tools, BlobStore, CommitType, IndexRecord, ToolRegistry,
+};
+use artifacttrace_file_memory::FileMemoryService;
 use artifacttrace_trace::FileTracer;
 use tokio::sync::{broadcast, mpsc, Notify};
 
-use crate::run_registry::{get_run_registry, QueuedRunRequest};
-use crate::history::get_history_manager;
 use crate::config::get_workspace_root;
+use crate::history::get_history_manager;
+use crate::run_registry::{get_run_registry, QueuedRunRequest};
 
 use super::super::utils;
 use super::events::create_event_forwarding_callback;
-use super::history::{parse_request_params, create_return_run};
+use super::history::{create_return_run, parse_request_params};
 use super::prompt_utils::{build_full_prompt, build_messages_from_result};
 use super::retry::handle_retry_after_compact;
 
@@ -40,27 +39,29 @@ pub async fn execute_run_worker(
     agent_id: String,
     _event_tx: broadcast::Sender<TraceEvent>,
     cancelled_flag: Arc<AtomicBool>,
-    _tracer: Arc<FileTracer>,  // tracer 已在预注册时创建，由 registry 管理
+    _tracer: Arc<FileTracer>, // tracer 已在预注册时创建，由 registry 管理
     notify: Arc<Notify>,
+    file_memory: Option<Arc<FileMemoryService>>,
 ) {
     let request = queued_request.request;
 
     // 解析参数获取 working_dir
     let mode = request.mode.as_deref().unwrap_or("task");
-    let working_dir = match parse_request_params(&workspace_root, &request, mode, &task_id, &agent_id) {
-        Ok(dir) => dir,
-        Err(e) => {
-            tracing::error!("Failed to parse request params: {}", e);
-            // 发送失败事件
-            let fail_event = TraceEvent::run_failed(&run_id, &agent_id, e.clone())
-                .with_task_id(&task_id);
-            let registry = get_run_registry();
-            registry.publish(&task_id, &agent_id, fail_event).await;
-            registry.unregister(&task_id, &agent_id).await;
-            notify.notify_one();
-            return;
-        }
-    };
+    let working_dir =
+        match parse_request_params(&workspace_root, &request, mode, &task_id, &agent_id) {
+            Ok(dir) => dir,
+            Err(e) => {
+                tracing::error!("Failed to parse request params: {}", e);
+                // 发送失败事件
+                let fail_event =
+                    TraceEvent::run_failed(&run_id, &agent_id, e.clone()).with_task_id(&task_id);
+                let registry = get_run_registry();
+                registry.publish(&task_id, &agent_id, fail_event).await;
+                registry.unregister(&task_id, &agent_id).await;
+                notify.notify_one();
+                return;
+            }
+        };
 
     // 确定 run 目录
     let run_dir = if utils::is_agent_mode(&task_id) {
@@ -76,8 +77,8 @@ pub async fn execute_run_worker(
     if !run_dir.exists() {
         if let Err(e) = std::fs::create_dir_all(&run_dir) {
             tracing::error!("Failed to create run dir: {}", e);
-            let fail_event = TraceEvent::run_failed(&run_id, &agent_id, e.to_string())
-                .with_task_id(&task_id);
+            let fail_event =
+                TraceEvent::run_failed(&run_id, &agent_id, e.to_string()).with_task_id(&task_id);
             let registry = get_run_registry();
             registry.publish(&task_id, &agent_id, fail_event).await;
             registry.unregister(&task_id, &agent_id).await;
@@ -89,8 +90,7 @@ pub async fn execute_run_worker(
     // 已在调度器中预注册，不需要再次调用 register()
     // 发送 run_started 事件
     let registry = get_run_registry();
-    let start_event = TraceEvent::run_started(&run_id, &agent_id)
-        .with_task_id(&task_id);
+    let start_event = TraceEvent::run_started(&run_id, &agent_id).with_task_id(&task_id);
     registry.publish(&task_id, &agent_id, start_event).await;
 
     // 加载 Agent
@@ -98,8 +98,8 @@ pub async fn execute_run_worker(
         Ok(a) => a,
         Err(e) => {
             tracing::error!("Failed to load agent: {}", e);
-            let fail_event = TraceEvent::run_failed(&run_id, &agent_id, e.clone())
-                .with_task_id(&task_id);
+            let fail_event =
+                TraceEvent::run_failed(&run_id, &agent_id, e.clone()).with_task_id(&task_id);
             registry.publish(&task_id, &agent_id, fail_event).await;
             registry.unregister(&task_id, &agent_id).await;
             notify.notify_one();
@@ -109,23 +109,27 @@ pub async fn execute_run_worker(
     let agent_dir = workspace_root.join("agents").join(&agent_id);
 
     // 提取用户消息（用于 Layer 6 用户提及加分）
-    let user_message = utils::extract_user_message(&request.inputs.clone().unwrap_or(serde_json::Value::Null));
+    let user_message =
+        utils::extract_user_message(&request.inputs.clone().unwrap_or(serde_json::Value::Null));
 
     // 读取 injection_plan.json (如果存在)
-    let mut injection_plan: Option<artifacttrace_core::InjectionPlan> = request.injection_plan.clone().or_else(|| {
-        // 尝试从 run_dir/input/injection_plan.json 读取
-        let run_dir = working_dir.join("runs").join(&run_id);
-        let plan_path = run_dir.join("input").join("injection_plan.json");
-        if plan_path.exists() {
-            if let Ok(content) = std::fs::read_to_string(&plan_path) {
-                if let Ok(plan) = serde_json::from_str::<artifacttrace_core::InjectionPlan>(&content) {
-                    tracing::info!("Loaded injection_plan.json from {}", plan_path.display());
-                    return Some(plan);
+    let mut injection_plan: Option<artifacttrace_core::InjectionPlan> =
+        request.injection_plan.clone().or_else(|| {
+            // 尝试从 run_dir/input/injection_plan.json 读取
+            let run_dir = working_dir.join("runs").join(&run_id);
+            let plan_path = run_dir.join("input").join("injection_plan.json");
+            if plan_path.exists() {
+                if let Ok(content) = std::fs::read_to_string(&plan_path) {
+                    if let Ok(plan) =
+                        serde_json::from_str::<artifacttrace_core::InjectionPlan>(&content)
+                    {
+                        tracing::info!("Loaded injection_plan.json from {}", plan_path.display());
+                        return Some(plan);
+                    }
                 }
             }
-        }
-        None
-    });
+            None
+        });
 
     // 合并 injected_files 到 injection_plan.working_items
     if let Some(ref files) = request.injected_files {
@@ -135,7 +139,8 @@ pub async fn execute_run_worker(
             plan.add_injected_files(files, &working_dir);
             tracing::info!(
                 "Merged {} injected_files into injection_plan.working_items for run {}",
-                files.len(), run_id
+                files.len(),
+                run_id
             );
         }
     }
@@ -154,11 +159,12 @@ pub async fn execute_run_worker(
         &request,
         user_message_ref,
         injection_plan.as_ref(),
-    ).await;
+    )
+    .await;
 
     // 获取工具定义
     let tools = Arc::new(ToolRegistry::new());
-    register_builtin_tools(&tools);
+    register_builtin_tools(&tools, file_memory.clone());
 
     // 注册 MCP 工具
     let mcp_manager = get_mcp_manager();
@@ -169,7 +175,9 @@ pub async fn execute_run_worker(
     let tool_definitions = tools.get_definitions();
     tracing::info!(
         "Total {} tool definitions registered for agent {} (mode={:?})",
-        tool_definitions.len(), agent_id, agent.tool_permissions.mode
+        tool_definitions.len(),
+        agent_id,
+        agent.tool_permissions.mode
     );
 
     // 构建完整 messages 数组 (8层架构)
@@ -182,13 +190,13 @@ pub async fn execute_run_worker(
         original_messages_count, run_id, prompt_result.layer_team_context.is_some(), has_subdir_task_mds, has_related_files
     );
 
-// 创建 LLM provider（优先使用 agent 的 default_model）
+    // 创建 LLM provider（优先使用 agent 的 default_model）
     let llm = match utils::create_llm_provider(&workspace_root, Some(&agent)) {
         Ok(l) => l,
         Err(e) => {
             tracing::error!("Failed to create LLM provider: {}", e);
-            let fail_event = TraceEvent::run_failed(&run_id, &agent_id, e.clone())
-                .with_task_id(&task_id);
+            let fail_event =
+                TraceEvent::run_failed(&run_id, &agent_id, e.clone()).with_task_id(&task_id);
             registry.publish(&task_id, &agent_id, fail_event).await;
             registry.unregister(&task_id, &agent_id).await;
             notify.notify_one();
@@ -201,18 +209,15 @@ pub async fn execute_run_worker(
     let (event_forward_tx, mut event_forward_rx) = mpsc::channel::<TraceEvent>(256);
 
     // 事件回调：发送到转发通道（同步，适合在闭包中调用）
-    let event_callback = create_event_forwarding_callback(
-        event_forward_tx.clone(),
-        &run_id,
-        &agent_id,
-        &task_id,
-    );
+    let event_callback =
+        create_event_forwarding_callback(event_forward_tx.clone(), &run_id, &agent_id, &task_id);
 
     // streaming_callback 已删除 - PTY 输出通过 Terminal WebSocket 专用通道推送
     // tools.list_running API 提供 output_buffer 缓存供 ToolOutputStatusBar 使用
 
     // 执行 - 同时处理事件转发以保证顺序
     let executor = artifacttrace_executor::RunExecutor::new(llm, tools)
+        .with_file_memory(file_memory.clone())
         .with_event_callback(event_callback);
 
     // 启动事件转发任务（使用 join 保所有事件处理完再继续）
@@ -222,42 +227,49 @@ pub async fn execute_run_worker(
 
     let forwarder_handle = tokio::spawn(async move {
         while let Some(evt) = event_forward_rx.recv().await {
-            registry_clone.publish(&task_id_forward, &agent_id_forward, evt).await;
+            registry_clone
+                .publish(&task_id_forward, &agent_id_forward, evt)
+                .await;
         }
     });
 
-    let result = executor.execute_with_messages(
-        &run_id,
-        &task_id,
-        &agent_id,
-        messages,
-        Some(working_dir.clone()),
-        workspace_root.clone(),
-        agent.tool_permissions.clone(),
-        Some(cancelled_flag),
-        // Multi-agent scheduling parameters from request and settings
-        request.depth,
-        request.root_run_id.clone(),
-        request.parent_run_id.clone(),
-        // Get from global settings, use defaults if not available
-        artifacttrace_core::settings()
-            .map(|s| s.max_agent_depth)
-            .unwrap_or(4),
-        artifacttrace_core::settings()
-            .map(|s| s.max_callagent_per_run)
-            .unwrap_or(4),
-        // Call source parameters
-        request.run_mode.clone(),
-        request.parent_agent_id.clone(),
-        // Inheritance parameters (for call_agent)
-        request.history_mode.clone(),
-        request.context.clone(),
-        request.mode.clone(),
-        // User message (for version tracking commit_message)
-        Some(user_message.clone()),
-        // Injection plan
-        request.injection_plan.clone().map(|p| std::sync::Arc::new(p)),
-    ).await;
+    let result = executor
+        .execute_with_messages(
+            &run_id,
+            &task_id,
+            &agent_id,
+            messages,
+            Some(working_dir.clone()),
+            workspace_root.clone(),
+            agent.tool_permissions.clone(),
+            Some(cancelled_flag),
+            // Multi-agent scheduling parameters from request and settings
+            request.depth,
+            request.root_run_id.clone(),
+            request.parent_run_id.clone(),
+            // Get from global settings, use defaults if not available
+            artifacttrace_core::settings()
+                .map(|s| s.max_agent_depth)
+                .unwrap_or(4),
+            artifacttrace_core::settings()
+                .map(|s| s.max_callagent_per_run)
+                .unwrap_or(4),
+            // Call source parameters
+            request.run_mode.clone(),
+            request.parent_agent_id.clone(),
+            // Inheritance parameters (for call_agent)
+            request.history_mode.clone(),
+            request.context.clone(),
+            request.mode.clone(),
+            // User message (for version tracking commit_message)
+            Some(user_message.clone()),
+            // Injection plan
+            request
+                .injection_plan
+                .clone()
+                .map(|p| std::sync::Arc::new(p)),
+        )
+        .await;
 
     // 先 drop executor，这样 callback 中的 sender clone 会被释放
     // 然后通道才能关闭，forwarder 才能退出
@@ -270,11 +282,32 @@ pub async fn execute_run_worker(
     let _ = forwarder_handle.await;
 
     // 处理结果
-    let (mut status, mut output, mut error_msg, mut tool_steps, mut input_tokens, mut output_tokens) = match result {
-        Ok(r) => (r.status, r.output, r.error, r.tool_steps, r.total_input_tokens, r.total_output_tokens),
+    let (
+        mut status,
+        mut output,
+        mut error_msg,
+        mut tool_steps,
+        mut input_tokens,
+        mut output_tokens,
+    ) = match result {
+        Ok(r) => (
+            r.status,
+            r.output,
+            r.error,
+            r.tool_steps,
+            r.total_input_tokens,
+            r.total_output_tokens,
+        ),
         Err(e) => {
             tracing::error!("Run {} failed: {}", run_id, e);
-            (RunStatus::Failed, String::new(), Some(e.to_string()), vec![], 0, 0)
+            (
+                RunStatus::Failed,
+                String::new(),
+                Some(e.to_string()),
+                vec![],
+                0,
+                0,
+            )
         }
     };
 
@@ -294,7 +327,10 @@ pub async fn execute_run_worker(
             &error_msg,
             registry.clone(),
             &agent,
-        ).await {
+            file_memory.clone(),
+        )
+        .await
+        {
             status = retry_result.0;
             output = retry_result.1;
             error_msg = retry_result.2;
@@ -311,12 +347,16 @@ pub async fn execute_run_worker(
         let end_event = if status == RunStatus::Completed {
             TraceEvent::run_completed(&run_id, &agent_id)
                 .with_task_id(&task_id)
-                .with_head(DpmlHead::success().with_token_usage(input_tokens as u32, output_tokens as u32))
+                .with_head(
+                    DpmlHead::success().with_token_usage(input_tokens as u32, output_tokens as u32),
+                )
         } else {
             TraceEvent::run_failed(&run_id, &agent_id, error_msg.clone().unwrap_or_default())
                 .with_task_id(&task_id)
-                .with_head(DpmlHead::failed(error_msg.clone().unwrap_or_default())
-                    .with_token_usage(input_tokens as u32, output_tokens as u32))
+                .with_head(
+                    DpmlHead::failed(error_msg.clone().unwrap_or_default())
+                        .with_token_usage(input_tokens as u32, output_tokens as u32),
+                )
         };
         registry.publish(&task_id, &agent_id, end_event).await;
     }
@@ -349,16 +389,20 @@ pub async fn execute_run_worker(
     if !utils::is_agent_mode(&task_id) {
         let history_manager = get_history_manager();
         let stats = history_manager.get_history_stats(&task_id).await;
-        registry.publish_history_stats(
-            &task_id,
-            stats.history_summary_tokens,
-            stats.history_messages_tokens,
-            stats.has_summary,
-            stats.recent_messages_count,
-        ).await;
+        registry
+            .publish_history_stats(
+                &task_id,
+                stats.history_summary_tokens,
+                stats.history_messages_tokens,
+                stats.has_summary,
+                stats.recent_messages_count,
+            )
+            .await;
         tracing::debug!(
             "Published history stats for task {}: summary={}, messages={}",
-            task_id, stats.history_summary_tokens, stats.history_messages_tokens
+            task_id,
+            stats.history_summary_tokens,
+            stats.history_messages_tokens
         );
     }
 
@@ -371,13 +415,15 @@ pub async fn execute_run_worker(
             if let Err(e) = create_return_run(
                 &task_id,
                 parent_agent_id,
-                &agent_id,  // 子智能体 ID
+                &agent_id, // 子智能体 ID
                 &run_id,
                 &queue_id,
                 &request,
                 &output,
                 status,
-            ).await {
+            )
+            .await
+            {
                 tracing::error!("Failed to create return run: {}", e);
             }
         }
@@ -412,7 +458,12 @@ fn check_and_commit_side_effect_files(task_id: &str, run_id: &str, user_message:
         .and_then(|entries| {
             entries
                 .filter_map(|e| e.ok())
-                .filter(|e| e.path().extension().map(|ext| ext == "jsonl").unwrap_or(false))
+                .filter(|e| {
+                    e.path()
+                        .extension()
+                        .map(|ext| ext == "jsonl")
+                        .unwrap_or(false)
+                })
                 .map(|e| e.path())
                 .collect::<Vec<_>>()
                 .into()
@@ -443,7 +494,10 @@ fn check_and_commit_side_effect_files(task_id: &str, run_id: &str, user_message:
         if current_hash != last_blob_id {
             tracing::info!(
                 "Side effect detected for {}: old={}, new={}, user_message={:?}",
-                path, last_blob_id, current_hash, user_message
+                path,
+                last_blob_id,
+                current_hash,
+                user_message
             );
             if let Err(e) = store.commit(
                 &path,

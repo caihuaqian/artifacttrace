@@ -14,6 +14,8 @@ export interface Settings {
   modelProviders: Record<string, ModelProvider>;
   mcpServers?: McpServerConfig[];
   trace?: TraceConfig;
+  /** File-memory changes take effect after the service restarts. */
+  fileMemory?: FileMemoryConfig;
   // History Compact 配置
   compactKeepRecent?: number;
   autoCompact?: AutoCompactConfig;
@@ -75,6 +77,19 @@ export interface TraceConfig {
   toolTrunc: number;
 }
 
+export type FileMemoryProfile = 'code' | 'literature';
+
+export interface FileMemoryConfig {
+  enabled: boolean;
+  facets: boolean;
+  /** Explicit content profile; never inferred from a file name or extension. */
+  profile: FileMemoryProfile;
+  /** Model key in provider/modelId format. Required when enabled. */
+  model: string;
+  maxFacets: number;
+  maxRecent: number;
+}
+
 // ============================================================================
 // Agent (agent.json)
 // ============================================================================
@@ -108,6 +123,8 @@ export interface AgentMetadata {
 export interface SettingsGetResponse {
   settings: Settings;
   mcp_status?: Record<string, 'connected' | 'disconnected' | 'error'>;
+  /** Updating fileMemory requires restarting the service. */
+  fileMemoryRestartRequiredOnUpdate?: boolean;
 }
 
 export interface SettingsUpdateParams {
@@ -116,6 +133,7 @@ export interface SettingsUpdateParams {
   modelProviders?: Record<string, ModelProvider>;
   mcpServers?: McpServerConfig[];
   trace?: Partial<TraceConfig>;
+  fileMemory?: Partial<FileMemoryConfig>;
   compactKeepRecent?: number;
   autoCompact?: Partial<AutoCompactConfig>;
   // 多智能体调度配置
@@ -127,6 +145,8 @@ export interface SettingsUpdateParams {
 export interface SettingsUpdateResponse {
   settings: Settings;
   success: boolean;
+  /** True when fileMemory was included; restart before relying on the new values. */
+  restartRequired?: boolean;
 }
 
 export interface AgentUpdateParams {

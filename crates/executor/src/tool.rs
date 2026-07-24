@@ -1,13 +1,13 @@
 //! Tool trait and types.
 
-use std::time::Duration;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-use artifacttrace_llm::ToolDefinition;
 use crate::tool_context::ToolContext;
+use artifacttrace_llm::ToolDefinition;
 
 /// Error type for tool execution.
 #[derive(Debug, Clone, thiserror::Error)]
@@ -124,13 +124,12 @@ pub trait Tool: Send + Sync {
 // Helper functions for parameter extraction
 
 pub fn require_str<'a>(params: &'a serde_json::Value, name: &str) -> Result<&'a str, ToolError> {
-    params
-        .get(name)
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| ToolError::InvalidParameters(format!(
+    params.get(name).and_then(|v| v.as_str()).ok_or_else(|| {
+        ToolError::InvalidParameters(format!(
             "Missing required parameter '{}'. Please provide the '{}' parameter.",
             name, name
-        )))
+        ))
+    })
 }
 
 pub fn optional_str<'a>(params: &'a serde_json::Value, name: &str) -> Option<&'a str> {
@@ -141,12 +140,9 @@ pub fn require_param<'a>(
     params: &'a serde_json::Value,
     name: &str,
 ) -> Result<&'a serde_json::Value, ToolError> {
-    params
-        .get(name)
-        .ok_or_else(|| ToolError::InvalidParameters(format!(
-            "Missing required parameter '{}'.",
-            name
-        )))
+    params.get(name).ok_or_else(|| {
+        ToolError::InvalidParameters(format!("Missing required parameter '{}'.", name))
+    })
 }
 
 pub fn soft_error_param(message: impl Into<String>) -> ToolOutput {

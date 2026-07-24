@@ -12,7 +12,11 @@ use std::sync::Arc;
 
 /// 获取 task 下的 .at/run 目录路径
 pub fn get_task_at_run_dir(workspace_root: &PathBuf, task_id: &str) -> PathBuf {
-    workspace_root.join("tasks").join(task_id).join(".at").join("run")
+    workspace_root
+        .join("tasks")
+        .join(task_id)
+        .join(".at")
+        .join("run")
 }
 
 /// 获取指定 run 的目录路径（task 模式）
@@ -52,7 +56,11 @@ pub fn parse_agent_from_task_id(task_id: &str) -> Option<&str> {
 pub fn generate_run_id() -> String {
     let uuid_str = uuid::Uuid::new_v4().to_string();
     let random_suffix = uuid_str.split('-').next().unwrap_or("0000");
-    format!("run_{}_{}", chrono::Utc::now().format("%Y%m%d_%H%M%S"), &random_suffix[..4])
+    format!(
+        "run_{}_{}",
+        chrono::Utc::now().format("%Y%m%d_%H%M%S"),
+        &random_suffix[..4]
+    )
 }
 
 /// 从 inputs 中提取 prompt 摘要
@@ -108,7 +116,10 @@ pub fn extract_user_message(inputs: &serde_json::Value) -> String {
 
 /// 加载 Agent
 pub fn load_agent(workspace_root: &PathBuf, agent_id: &str) -> Result<Agent, String> {
-    let agent_json = workspace_root.join("agents").join(agent_id).join("agent.json");
+    let agent_json = workspace_root
+        .join("agents")
+        .join(agent_id)
+        .join("agent.json");
     tracing::info!("load_agent: reading from {:?}", agent_json);
 
     if !agent_json.exists() {
@@ -118,18 +129,57 @@ pub fn load_agent(workspace_root: &PathBuf, agent_id: &str) -> Result<Agent, Str
     let content = std::fs::read_to_string(&agent_json)
         .map_err(|e| format!("Failed to read agent.json: {}", e))?;
 
-    let agent: Agent = serde_json::from_str(&content)
-        .map_err(|e| format!("Failed to parse agent.json: {}", e))?;
+    let agent: Agent =
+        serde_json::from_str(&content).map_err(|e| format!("Failed to parse agent.json: {}", e))?;
 
-    tracing::info!("load_agent: agent {} defaultModel={:?}", agent_id, agent.default_model);
+    tracing::info!(
+        "load_agent: agent {} defaultModel={:?}",
+        agent_id,
+        agent.default_model
+    );
 
     Ok(agent)
+}
+
+/// Create a provider for an explicit `provider/modelId` key.
+pub fn create_provider_for_model(
+    settings: &artifacttrace_core::Settings,
+    model_key: &str,
+    max_tokens: Option<u64>,
+    reasoning_effort: Option<String>,
+) -> Result<Arc<dyn LlmProvider>, String> {
+    let (provider_name, model_id) = model_key
+        .split_once('/')
+        .filter(|(provider, model)| !provider.is_empty() && !model.is_empty())
+        .ok_or_else(|| {
+            format!(
+                "Invalid model format: {}. Expected: provider/modelId",
+                model_key
+            )
+        })?;
+
+    let (provider, _model_def) = settings
+        .get_model(provider_name, model_id)
+        .ok_or_else(|| format!("Model {}/{} not found in settings", provider_name, model_id))?;
+
+    let llm = OpenAiProvider::new(
+        provider.base_url.clone(),
+        provider.api_key.clone(),
+        model_id.to_string(),
+    )
+    .with_max_tokens(max_tokens)
+    .with_reasoning_effort(reasoning_effort);
+
+    Ok(Arc::new(llm))
 }
 
 /// 创建 LLM Provider
 ///
 /// 优先使用 agent 的 default_model，如果没有则使用全局 settings.default_model
-pub fn create_llm_provider(workspace_root: &PathBuf, agent: Option<&Agent>) -> Result<Arc<dyn LlmProvider>, String> {
+pub fn create_llm_provider(
+    workspace_root: &PathBuf,
+    agent: Option<&Agent>,
+) -> Result<Arc<dyn LlmProvider>, String> {
     use artifacttrace_core::Settings;
 
     // settings.json 应该在 workspace_root/.at/ 目录下
@@ -144,28 +194,55 @@ pub fn create_llm_provider(workspace_root: &PathBuf, agent: Option<&Agent>) -> R
     // 优先使用 agent 的 default_model（非空字符串）
     let model_key = agent
         .and_then(|a| a.default_model.as_ref())
-        .filter(|m| !m.is_empty())  // 过滤空字符串
+        .filter(|m| !m.is_empty()) // 过滤空字符串
         .or(settings.default_model.as_ref())
         .ok_or("No default model configured (neither agent nor settings)")?;
 
-    let parts: Vec<&str> = model_key.splitn(2, '/').collect();
-    if parts.len() != 2 {
-        return Err(format!("Invalid model format: {}. Expected: provider/modelId", model_key));
+    create_provider_for_model(&settings, model_key, None, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use artifacttrace_core::{ModelCost, ModelDefinition, ModelProvider, Settings};
+
+    fn settings() -> Settings {
+        let mut settings = Settings::default();
+        settings.model_providers.insert(
+            "local".into(),
+            ModelProvider {
+                base_url: "http://localhost/v1".into(),
+                api_key: "test-key".into(),
+                api: "openai-completions".into(),
+                models: vec![ModelDefinition {
+                    id: "summary".into(),
+                    name: "Summary".into(),
+                    api: "openai-completions".into(),
+                    reasoning: false,
+                    input: vec!["text".into()],
+                    cost: ModelCost::default(),
+                    context_window: 4096,
+                    max_tokens: 512,
+                }],
+            },
+        );
+        settings
     }
 
-    let provider_name = parts[0];
-    let model_id = parts[1];
+    #[test]
+    fn creates_provider_for_explicit_model_without_network() {
+        let provider =
+            create_provider_for_model(&settings(), "local/summary", Some(256), Some("low".into()))
+                .expect("provider should be created");
+        assert_eq!(provider.model_name(), "summary");
+    }
 
-    let (provider, _model_def) = settings.get_model(provider_name, model_id)
-        .ok_or_else(|| format!("Model {}/{} not found in settings", provider_name, model_id))?;
-
-    let llm = OpenAiProvider::new(
-        provider.base_url.clone(),
-        provider.api_key.clone(),
-        model_id.to_string(),
-    );
-
-    Ok(Arc::new(llm))
+    #[test]
+    fn rejects_invalid_or_unknown_model_keys() {
+        let settings = settings();
+        assert!(create_provider_for_model(&settings, "summary", None, None).is_err());
+        assert!(create_provider_for_model(&settings, "local/missing", None, None).is_err());
+    }
 }
 
 /// 生成 SUMMARY.txt
@@ -193,14 +270,17 @@ pub fn generate_summary(
     };
 
     let mut summary = format!(
-r#"════════════════════════════════════════════════════════════
+        r#"════════════════════════════════════════════════════════════
 Run: {}
 Agent: {} | Status: {} {}
 ════════════════════════════════════════════════════════════
 
 {} {}
 "#,
-        run_id, agent_id, status_icon, format!("{:?}", status),
+        run_id,
+        agent_id,
+        status_icon,
+        format!("{:?}", status),
         caller_label,
         if user_message.chars().count() > 500 {
             format!("{}...", user_message.chars().take(500).collect::<String>())
@@ -221,7 +301,10 @@ Agent: {} | Status: {} {}
     if !output.is_empty() {
         summary.push_str("\n[Assistant]\n");
         if output.chars().count() > 2000 {
-            summary.push_str(&format!("{}...\n", output.chars().take(2000).collect::<String>()));
+            summary.push_str(&format!(
+                "{}...\n",
+                output.chars().take(2000).collect::<String>()
+            ));
         } else {
             summary.push_str(output);
             summary.push('\n');

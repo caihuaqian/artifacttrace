@@ -4,7 +4,7 @@
 //! 业务操作通过 WebSocket 实现
 
 use crate::callagent_handler::init_call_agent_handler;
-use crate::config::get_workspace_root;
+use crate::config::{get_settings, get_workspace_root};
 use crate::file_watcher::{start_file_watcher, EventDispatcher};
 use crate::history::init_history_manager;
 use crate::run_registry::init_run_registry;
@@ -15,6 +15,8 @@ use actix_web::{get, web, App, HttpRequest, HttpResponse, HttpServer, Responder}
 use artifacttrace_core::TraceEvent;
 use artifacttrace_executor::mcp::manager::get_mcp_manager;
 use artifacttrace_executor::{get_tool_context_registry, init_tool_context_registry};
+use artifacttrace_file_memory::{FileMemoryService, LlmSummaryGenerator};
+use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -179,17 +181,41 @@ pub fn create_app(
         // Templates API - 模板列表
         .route("/api/templates", web::get().to(crate::http::list_templates))
         // OAuth API - 认证状态和注销
-        .route("/api/oauth/status", web::get().to(crate::http::oauth_status))
-        .route("/api/oauth/logout", web::delete().to(crate::http::oauth_logout))
-        .route("/api/oauth/web_token", web::post().to(crate::http::set_web_token))
-        .route("/api/oauth/refresh_web_token", web::post().to(crate::http::refresh_web_token))
+        .route(
+            "/api/oauth/status",
+            web::get().to(crate::http::oauth_status),
+        )
+        .route(
+            "/api/oauth/logout",
+            web::delete().to(crate::http::oauth_logout),
+        )
+        .route(
+            "/api/oauth/web_token",
+            web::post().to(crate::http::set_web_token),
+        )
+        .route(
+            "/api/oauth/refresh_web_token",
+            web::post().to(crate::http::refresh_web_token),
+        )
         // OAuth callback - Web OAuth 认证回调
         .route("/auth/callback", web::get().to(crate::http::oauth_callback))
         // Knowledge API - 知识库同步
-        .route("/api/knowledge/list", web::get().to(crate::http::knowledge_list))
-        .route("/api/knowledge/status", web::get().to(crate::http::knowledge_status))
-        .route("/api/knowledge/sync", web::post().to(crate::http::knowledge_sync))
-        .route("/api/knowledge/refresh_token", web::post().to(crate::http::knowledge_refresh_token))
+        .route(
+            "/api/knowledge/list",
+            web::get().to(crate::http::knowledge_list),
+        )
+        .route(
+            "/api/knowledge/status",
+            web::get().to(crate::http::knowledge_status),
+        )
+        .route(
+            "/api/knowledge/sync",
+            web::post().to(crate::http::knowledge_sync),
+        )
+        .route(
+            "/api/knowledge/refresh_token",
+            web::post().to(crate::http::knowledge_refresh_token),
+        )
         // Artifacts API - artifacts 列表和管理 (用 .service() 注册 #[get]/#[post] 宏标注的 handler)
         .service(crate::http::artifacts_list)
         .service(crate::http::artifacts_filters)
@@ -233,6 +259,64 @@ pub fn create_app(
             HttpResponse::NotFound().body("Frontend not bundled. Use /ws for WebSocket API.")
         }))
     }
+}
+
+async fn create_file_memory_service(
+    workspace_root: &PathBuf,
+) -> io::Result<Option<Arc<FileMemoryService>>> {
+    let settings = get_settings().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "settings are not initialized")
+    })?;
+    let config = settings.file_memory.clone();
+    if !config.enabled {
+        return Ok(None);
+    }
+    if config.max_recent == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "fileMemory maxRecent must be at least 1",
+        ));
+    }
+    if config.model.trim().is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "fileMemory.model is required when file memory is enabled",
+        ));
+    }
+
+    // Validate the configured model at startup, then recreate a provider for
+    // every generation with the fixed AIGC omitted-default compatibility
+    // ceiling. This is not a user-tunable summary/extractor business budget.
+    crate::ws::methods::run::utils::create_provider_for_model(
+        &settings,
+        &config.model,
+        Some(artifacttrace_file_memory::AIGC_COMPAT_MAX_TOKENS),
+        None,
+    )
+    .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    let provider_settings = settings.clone();
+    let provider_model = config.model.clone();
+    let generator = Arc::new(LlmSummaryGenerator::new(
+        move || {
+            crate::ws::methods::run::utils::create_provider_for_model(
+                &provider_settings,
+                &provider_model,
+                Some(artifacttrace_file_memory::AIGC_COMPAT_MAX_TOKENS),
+                None,
+            )
+            .map_err(artifacttrace_file_memory::FileMemoryError::Llm)
+        },
+        config.model.clone(),
+    ));
+    let service = FileMemoryService::new(
+        workspace_root,
+        workspace_root.join(".at/file-memory.sqlite3"),
+        config,
+        generator,
+    )
+    .await
+    .map_err(|error| io::Error::other(error.to_string()))?;
+    Ok(Some(Arc::new(service)))
 }
 
 /// 启动 API 服务器（带优雅关闭）
@@ -285,8 +369,10 @@ pub async fn run_server(host: &str, port: u16) -> std::io::Result<()> {
         );
     }
 
+    let file_memory = create_file_memory_service(&workspace_root).await?;
+
     // Initialize Run scheduler
-    init_scheduler(workspace_root.clone());
+    init_scheduler(workspace_root.clone(), file_memory);
 
     // Initialize CallAgent handler for multi-agent scheduling
     init_call_agent_handler();

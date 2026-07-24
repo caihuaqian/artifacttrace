@@ -3,12 +3,12 @@
 //! V5: Uses ToolContext for execution, ToolContextRegistry for background management.
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use artifacttrace_llm::ToolCallRequest;
 use artifacttrace_core::ToolCallStatus;
+use artifacttrace_llm::ToolCallRequest;
 
 use super::types::{AgenticLoop, ToolCallResult};
 use crate::context::RunnerContext;
@@ -42,7 +42,9 @@ impl AgenticLoop {
                 continue;
             }
 
-            let result = self.execute_single_tool_with_trace(call, ctx, step_id).await;
+            let result = self
+                .execute_single_tool_with_trace(call, ctx, step_id)
+                .await;
 
             if matches!(&result.result, Err(ToolError::Cancelled)) {
                 results.push(result);
@@ -80,7 +82,10 @@ impl AgenticLoop {
                 id: tool_call_id.clone(),
                 name: tool_name.clone(),
                 arguments: args.clone(),
-                result: Err(ToolError::InvalidParameters(format!("Unknown tool: {}", tool_name))),
+                result: Err(ToolError::InvalidParameters(format!(
+                    "Unknown tool: {}",
+                    tool_name
+                ))),
                 input_files: vec![],
                 output_files: vec![],
                 modified_files: vec![],
@@ -88,6 +93,26 @@ impl AgenticLoop {
             };
         }
         let tool = tool.unwrap();
+
+        if !ctx
+            .tool_permissions
+            .is_tool_allowed(tool.name(), tool.source())
+        {
+            return ToolCallResult {
+                id: tool_call_id,
+                name: tool_name.clone(),
+                arguments: args,
+                result: Err(ToolError::PermissionDenied(format!(
+                    "tool '{}' from '{}' is not allowed",
+                    tool.name(),
+                    tool.source()
+                ))),
+                input_files: vec![],
+                output_files: vec![],
+                modified_files: vec![],
+                duration_ms: start.elapsed().as_millis() as u64,
+            };
+        }
 
         // Create ToolContext from RunnerContext
         let tool_ctx = self.create_tool_context(call, ctx, step_id, &tool);
@@ -103,7 +128,9 @@ impl AgenticLoop {
         self.emit_tool_call_started(&tool_call_id, &tool_name, &args, ctx, &tool_ctx.id);
 
         // Execute
-        let result = self.execute_tool_with_context(call, tool, &tool_ctx, start).await;
+        let result = self
+            .execute_tool_with_context(call, tool, &tool_ctx, start)
+            .await;
 
         // Build result
         let duration_ms = start.elapsed().as_millis() as u64;
@@ -111,18 +138,40 @@ impl AgenticLoop {
         // Emit completion event - handle SwitchedToBackground specially
         match &result {
             Ok(output) => {
-                self.emit_tool_call_completed(&tool_call_id, &tool_name, &output.result, duration_ms, ctx, Some(&tool_ctx.id), "success");
+                self.emit_tool_call_completed(
+                    &tool_call_id,
+                    &tool_name,
+                    &output.result,
+                    duration_ms,
+                    ctx,
+                    Some(&tool_ctx.id),
+                    "success",
+                );
             }
             Err(ToolError::SwitchedToBackground(tc_id)) => {
                 // Switched to background - emit completed with status=switched_to_background
-                self.emit_tool_call_completed(&tool_call_id, &tool_name, &serde_json::json!({
-                    "status": "switched_to_background",
-                    "tool_context_id": tc_id,
-                    "message": "Tool is now running in background.",
-                }), duration_ms, ctx, Some(tc_id), "switched_to_background");
+                self.emit_tool_call_completed(
+                    &tool_call_id,
+                    &tool_name,
+                    &serde_json::json!({
+                        "status": "switched_to_background",
+                        "tool_context_id": tc_id,
+                        "message": "Tool is now running in background.",
+                    }),
+                    duration_ms,
+                    ctx,
+                    Some(tc_id),
+                    "switched_to_background",
+                );
             }
             Err(e) => {
-                self.emit_tool_call_failed(&tool_call_id, &tool_name, e.to_string(), ctx, Some(&tool_ctx.id));
+                self.emit_tool_call_failed(
+                    &tool_call_id,
+                    &tool_name,
+                    e.to_string(),
+                    ctx,
+                    Some(&tool_ctx.id),
+                );
             }
         }
 
@@ -131,9 +180,9 @@ impl AgenticLoop {
             name: tool_name,
             arguments: args,
             result,
-            input_files: vec![],  // TODO: track from ctx
-            output_files: vec![], // TODO: track from ctx
-            modified_files: vec![], // TODO: track from ctx
+            input_files: tool_ctx.input_file_refs(),
+            output_files: tool_ctx.output_file_refs(),
+            modified_files: tool_ctx.modified_file_refs(),
             duration_ms,
         }
     }
@@ -167,6 +216,9 @@ impl AgenticLoop {
             total_output_bytes: Mutex::new(0),
             error: Mutex::new(None),
             result: Mutex::new(None),
+            input_file_refs: Mutex::new(Vec::new()),
+            output_file_refs: Mutex::new(Vec::new()),
+            modified_file_refs: Mutex::new(Vec::new()),
             command: Some(call.name.clone()),
             arguments: Some(call.arguments.clone()),
             permit: None,
@@ -258,7 +310,12 @@ impl AgenticLoop {
                         let result = ctx.result.lock().unwrap().clone();
                         let error = ctx.error.lock().unwrap().clone();
 
-                        tracing::info!("Tool {} completed: result={:?}, error={:?}", call.name, result, error);
+                        tracing::info!(
+                            "Tool {} completed: result={:?}, error={:?}",
+                            call.name,
+                            result,
+                            error
+                        );
 
                         if let Some(e) = error {
                             return Err(ToolError::ExecutionFailed(e));
@@ -268,7 +325,9 @@ impl AgenticLoop {
                             return Ok(ToolOutput::success(r, start.elapsed()));
                         }
 
-                        return Err(ToolError::ExecutionFailed("Tool completed without result".to_string()));
+                        return Err(ToolError::ExecutionFailed(
+                            "Tool completed without result".to_string(),
+                        ));
                     }
                     Err(e) => {
                         if e.is_cancelled() {
@@ -301,47 +360,82 @@ impl AgenticLoop {
     }
 
     // Event emission helpers
-    fn emit_tool_call_started(&self, id: &str, name: &str, args: &serde_json::Value, ctx: &RunnerContext, tool_context_id: &str) {
+    fn emit_tool_call_started(
+        &self,
+        id: &str,
+        name: &str,
+        args: &serde_json::Value,
+        ctx: &RunnerContext,
+        tool_context_id: &str,
+    ) {
         if let Some(callback) = &self.event_callback {
-            callback("tool_call_started", &serde_json::json!({
-                "tool_call_id": id,
-                "tool_name": name,
-                "arguments": args,
-                "run_id": ctx.run_id,
-                "agent_id": ctx.agent_id,
-                "task_id": ctx.task_id,
-                "tool_context_id": tool_context_id,
-            }).to_string());
+            callback(
+                "tool_call_started",
+                &serde_json::json!({
+                    "tool_call_id": id,
+                    "tool_name": name,
+                    "arguments": args,
+                    "run_id": ctx.run_id,
+                    "agent_id": ctx.agent_id,
+                    "task_id": ctx.task_id,
+                    "tool_context_id": tool_context_id,
+                })
+                .to_string(),
+            );
         }
     }
 
-    fn emit_tool_call_completed(&self, id: &str, name: &str, result: &serde_json::Value, duration_ms: u64, ctx: &RunnerContext, tool_context_id: Option<&str>, status: &str) {
+    fn emit_tool_call_completed(
+        &self,
+        id: &str,
+        name: &str,
+        result: &serde_json::Value,
+        duration_ms: u64,
+        ctx: &RunnerContext,
+        tool_context_id: Option<&str>,
+        status: &str,
+    ) {
         if let Some(callback) = &self.event_callback {
-            callback("tool_call_completed", &serde_json::json!({
-                "tool_call_id": id,
-                "tool_name": name,
-                "result": result,
-                "duration_ms": duration_ms,
-                "run_id": ctx.run_id,
-                "agent_id": ctx.agent_id,
-                "task_id": ctx.task_id,
-                "status": status,
-                "tool_context_id": tool_context_id,
-            }).to_string());
+            callback(
+                "tool_call_completed",
+                &serde_json::json!({
+                    "tool_call_id": id,
+                    "tool_name": name,
+                    "result": result,
+                    "duration_ms": duration_ms,
+                    "run_id": ctx.run_id,
+                    "agent_id": ctx.agent_id,
+                    "task_id": ctx.task_id,
+                    "status": status,
+                    "tool_context_id": tool_context_id,
+                })
+                .to_string(),
+            );
         }
     }
 
-    fn emit_tool_call_failed(&self, id: &str, name: &str, error: String, ctx: &RunnerContext, tool_context_id: Option<&str>) {
+    fn emit_tool_call_failed(
+        &self,
+        id: &str,
+        name: &str,
+        error: String,
+        ctx: &RunnerContext,
+        tool_context_id: Option<&str>,
+    ) {
         if let Some(callback) = &self.event_callback {
-            callback("tool_call_failed", &serde_json::json!({
-                "tool_call_id": id,
-                "tool_name": name,
-                "error": error,
-                "run_id": ctx.run_id,
-                "agent_id": ctx.agent_id,
-                "task_id": ctx.task_id,
-                "tool_context_id": tool_context_id,
-            }).to_string());
+            callback(
+                "tool_call_failed",
+                &serde_json::json!({
+                    "tool_call_id": id,
+                    "tool_name": name,
+                    "error": error,
+                    "run_id": ctx.run_id,
+                    "agent_id": ctx.agent_id,
+                    "task_id": ctx.task_id,
+                    "tool_context_id": tool_context_id,
+                })
+                .to_string(),
+            );
         }
     }
 }

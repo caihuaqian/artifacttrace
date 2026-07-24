@@ -45,5 +45,14 @@
   "trace": {
     "textTrunc": 200000,
     "toolTrunc": 100000
+  },
+  "fileMemoryRestartNote": "Changes to fileMemory take effect after restarting the service; empty, malformed, truncated, or content-filtered responses fail closed without retry.",
+  "fileMemory": {
+    "enabled": false,
+    "facets": true,
+    "profile": "code",
+    "model": "",
+    "maxFacets": 8,
+    "maxRecent": 16
   }
 }

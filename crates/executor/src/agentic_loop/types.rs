@@ -4,7 +4,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-
 /// Event callback type for streaming events
 pub type EventCallback = Box<dyn Fn(&str, &str) + Send + Sync>;
 
@@ -24,7 +23,12 @@ pub struct ToolStep {
 impl ToolStep {
     /// Create a new tool step.
     pub fn new(id: String, name: String, arguments: serde_json::Value, result: String) -> Self {
-        Self { tool_call_id: id, tool_name: name, arguments, result }
+        Self {
+            tool_call_id: id,
+            tool_name: name,
+            arguments,
+            result,
+        }
     }
 }
 
@@ -80,7 +84,13 @@ pub struct LoopExecutionSummary {
 impl LoopExecutionSummary {
     /// Create a new summary with the given outcome.
     pub fn new(outcome: LoopOutcome, tool_steps: Vec<ToolStep>, iterations: usize) -> Self {
-        Self { outcome, tool_steps, iterations, total_input_tokens: 0, total_output_tokens: 0 }
+        Self {
+            outcome,
+            tool_steps,
+            iterations,
+            total_input_tokens: 0,
+            total_output_tokens: 0,
+        }
     }
 
     /// Create a summary with token usage.
@@ -141,7 +151,7 @@ impl Default for LoopConfig {
             tool_timeout: Duration::from_secs(60),
             max_content_trunc: 100_000,
             tool_result_warn_threshold: 40_000,     // ~10K tokens
-            tool_result_persist_threshold: 100_000,  // ~25K tokens
+            tool_result_persist_threshold: 100_000, // ~25K tokens
         }
     }
 }
@@ -150,6 +160,7 @@ impl Default for LoopConfig {
 pub struct AgenticLoop {
     pub(super) llm: Arc<dyn artifacttrace_llm::LlmProvider>,
     pub(super) tools: Arc<crate::registry::ToolRegistry>,
+    pub(super) file_memory: Option<Arc<artifacttrace_file_memory::FileMemoryService>>,
     pub(super) config: LoopConfig,
     /// Event callback for main events (tool_call_started/completed, etc.)
     /// Goes through mpsc channel → forwarder → registry.publish()
@@ -163,15 +174,28 @@ pub struct AgenticLoop {
 
 impl AgenticLoop {
     /// Create a new agentic loop runner.
-    pub fn new(llm: Arc<dyn artifacttrace_llm::LlmProvider>, tools: Arc<crate::registry::ToolRegistry>) -> Self {
+    pub fn new(
+        llm: Arc<dyn artifacttrace_llm::LlmProvider>,
+        tools: Arc<crate::registry::ToolRegistry>,
+    ) -> Self {
         Self {
             llm,
             tools,
+            file_memory: None,
             config: LoopConfig::default(),
             event_callback: None,
             streaming_callback: None,
             cancelled: None,
         }
+    }
+
+    /// Set the file-memory service shared by this run's tools and observation hooks.
+    pub fn with_file_memory(
+        mut self,
+        file_memory: Option<Arc<artifacttrace_file_memory::FileMemoryService>>,
+    ) -> Self {
+        self.file_memory = file_memory;
+        self
     }
 
     /// Set the configuration.
@@ -187,7 +211,10 @@ impl AgenticLoop {
     }
 
     /// Set streaming callback for tool output (independent path).
-    pub fn with_streaming_callback(mut self, callback: Arc<crate::tool_context::ToolContextEventCallback>) -> Self {
+    pub fn with_streaming_callback(
+        mut self,
+        callback: Arc<crate::tool_context::ToolContextEventCallback>,
+    ) -> Self {
         self.streaming_callback = Some(callback);
         self
     }
@@ -200,7 +227,10 @@ impl AgenticLoop {
 
     /// Check if the run has been cancelled.
     pub(super) fn is_cancelled(&self) -> bool {
-        let result = self.cancelled.as_ref().map_or(false, |c| c.load(Ordering::SeqCst));
+        let result = self
+            .cancelled
+            .as_ref()
+            .map_or(false, |c| c.load(Ordering::SeqCst));
         if result {
             tracing::info!("[IS_CANCELLED] Cancelled flag is TRUE!");
         }
@@ -226,14 +256,21 @@ impl AgenticLoop {
     }
 
     /// Extract file references from tool arguments based on tool type.
-    pub(super) fn extract_file_refs(&self, tool_name: &str, arguments: &serde_json::Value) -> (Vec<String>, Vec<String>, Vec<String>) {
-        let path = arguments.get("path").and_then(|v| v.as_str()).map(|s| s.to_string());
+    pub(super) fn extract_file_refs(
+        &self,
+        tool_name: &str,
+        arguments: &serde_json::Value,
+    ) -> (Vec<String>, Vec<String>, Vec<String>) {
+        let path = arguments
+            .get("path")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
 
         match tool_name {
             "read_file" => (path.into_iter().collect(), vec![], vec![]),
             "write_file" => (vec![], path.into_iter().collect(), vec![]),
             "apply_patch" => (vec![], vec![], path.into_iter().collect()),
-            _ => (vec![], vec![], vec![])
+            _ => (vec![], vec![], vec![]),
         }
     }
 }

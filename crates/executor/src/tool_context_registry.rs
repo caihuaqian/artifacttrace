@@ -2,21 +2,23 @@
 //!
 //! Used for background tools and tools.list_running API.
 
-use std::sync::RwLock;
 use std::collections::HashMap;
+use std::io::Write;
 use std::sync::Arc;
 use std::sync::OnceLock;
-use std::io::Write;
+use std::sync::RwLock;
 
 use crate::tool_context::ToolContext;
-use artifacttrace_core::{ToolCallInfo, TraceEvent, ToolCallStatus};
+use artifacttrace_core::{ToolCallInfo, ToolCallStatus, TraceEvent};
 use portable_pty::{MasterPty, PtySize};
 
 /// Check if a process with given PID is still running.
 /// Returns true if process exists and is running, false otherwise.
 #[cfg(unix)]
 fn is_process_alive(pid: u32) -> bool {
-    if pid == 0 { return false; }
+    if pid == 0 {
+        return false;
+    }
     // On Unix, check if process exists by sending signal 0
     use std::process::Command;
     Command::new("kill")
@@ -29,14 +31,18 @@ fn is_process_alive(pid: u32) -> bool {
 
 #[cfg(not(unix))]
 fn is_process_alive(pid: u32) -> bool {
-    if pid == 0 { return false; }
+    if pid == 0 {
+        return false;
+    }
     // On Windows, use tasklist to check if process exists
     use std::process::Command;
     Command::new("tasklist")
         .arg("/FI")
         .arg(format!("PID eq {}", pid))
         .output()
-        .map(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains(&pid.to_string()))
+        .map(|o| {
+            o.status.success() && String::from_utf8_lossy(&o.stdout).contains(&pid.to_string())
+        })
         .unwrap_or(false)
 }
 
@@ -199,7 +205,10 @@ impl ToolContextRegistry {
     /// Handle tool context completion - emit event if is_async=true.
     /// Called by ToolContext.complete() when the tool finishes successfully.
     pub fn handle_tool_completed(&self, ctx: &Arc<ToolContext>, result: &serde_json::Value) {
-        if ctx.switch_to_background_flag.load(std::sync::atomic::Ordering::SeqCst) {
+        if ctx
+            .switch_to_background_flag
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
             tracing::info!("Async tool completed, emitting tool_context_completed event");
             self.emit_tool_context_completed(ctx, result);
         }
@@ -208,7 +217,10 @@ impl ToolContextRegistry {
     /// Handle tool context failure - emit event if is_async=true.
     /// Called by ToolContext.fail() when the tool fails.
     pub fn handle_tool_failed(&self, ctx: &Arc<ToolContext>, error: &str) {
-        if ctx.switch_to_background_flag.load(std::sync::atomic::Ordering::SeqCst) {
+        if ctx
+            .switch_to_background_flag
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
             tracing::info!("Async tool failed, emitting tool_context_failed event");
             self.emit_tool_context_failed(ctx, error);
         }
@@ -217,7 +229,9 @@ impl ToolContextRegistry {
     /// Register a tool context (for background execution).
     pub async fn register(&self, ctx: ToolContext) -> Result<Arc<ToolContext>, String> {
         // Acquire semaphore permit
-        let _permit = self.semaphore.clone()
+        let _permit = self
+            .semaphore
+            .clone()
             .acquire_owned()
             .await
             .map_err(|_| "Too many concurrent background tools")?;
@@ -260,42 +274,51 @@ impl ToolContextRegistry {
     /// Get a tool context by tool_call_id.
     pub fn get_by_tool_call_id(&self, tool_call_id: &str) -> Option<Arc<ToolContext>> {
         let contexts = rwlock_unwrap!(self.contexts, read);
-        contexts.values()
+        contexts
+            .values()
             .find(|ctx| ctx.tool_call_id == tool_call_id)
             .cloned()
     }
 
     /// Get status info by tool_call_id.
-    pub fn get_status_info_by_tool_call_id(&self, tool_call_id: &str) -> Option<ToolContextStatusInfo> {
-        self.get_by_tool_call_id(tool_call_id).map(|ctx| ToolContextStatusInfo {
-            tool_context_id: ctx.id.clone(),
-            tool_call_id: ctx.tool_call_id.clone(),
-            tool_name: ctx.tool_name.clone(),
-            run_id: ctx.run_id.clone(),
-            task_id: ctx.task_id.clone(),
-            agent_id: ctx.agent_id.clone(),
-            status: match *ctx.status.lock().unwrap_or_else(|e| e.into_inner()) {
-                artifacttrace_core::ToolCallStatus::Running => "running",
-                artifacttrace_core::ToolCallStatus::Completed => "completed",
-                artifacttrace_core::ToolCallStatus::Failed => "failed",
-                artifacttrace_core::ToolCallStatus::Cancelled => "cancelled",
-                artifacttrace_core::ToolCallStatus::Pending => "pending",
-                artifacttrace_core::ToolCallStatus::AwaitingApproval => "awaiting_approval",
-                artifacttrace_core::ToolCallStatus::Rejected => "rejected",
-                artifacttrace_core::ToolCallStatus::Skipped => "skipped",
-            }.to_string(),
-            pid: *ctx.pid.lock().unwrap_or_else(|e| e.into_inner()),
-            command: ctx.command.clone(),
-            arguments: ctx.arguments.clone(),
-            start_time_ms: ctx.start_timestamp_ms,
-            duration_ms: ctx.duration_ms(),
-            output_tail: ctx.get_output_tail(),
-            output_head_len: ctx.get_head_len(),
-            total_output_bytes: *ctx.total_output_bytes.lock().unwrap_or_else(|e| e.into_inner()),
-            persistent: ctx.persistent,
-            persistent_name: ctx.persistent_name.clone(),
-            source_type: ctx.source_type,
-        })
+    pub fn get_status_info_by_tool_call_id(
+        &self,
+        tool_call_id: &str,
+    ) -> Option<ToolContextStatusInfo> {
+        self.get_by_tool_call_id(tool_call_id)
+            .map(|ctx| ToolContextStatusInfo {
+                tool_context_id: ctx.id.clone(),
+                tool_call_id: ctx.tool_call_id.clone(),
+                tool_name: ctx.tool_name.clone(),
+                run_id: ctx.run_id.clone(),
+                task_id: ctx.task_id.clone(),
+                agent_id: ctx.agent_id.clone(),
+                status: match *ctx.status.lock().unwrap_or_else(|e| e.into_inner()) {
+                    artifacttrace_core::ToolCallStatus::Running => "running",
+                    artifacttrace_core::ToolCallStatus::Completed => "completed",
+                    artifacttrace_core::ToolCallStatus::Failed => "failed",
+                    artifacttrace_core::ToolCallStatus::Cancelled => "cancelled",
+                    artifacttrace_core::ToolCallStatus::Pending => "pending",
+                    artifacttrace_core::ToolCallStatus::AwaitingApproval => "awaiting_approval",
+                    artifacttrace_core::ToolCallStatus::Rejected => "rejected",
+                    artifacttrace_core::ToolCallStatus::Skipped => "skipped",
+                }
+                .to_string(),
+                pid: *ctx.pid.lock().unwrap_or_else(|e| e.into_inner()),
+                command: ctx.command.clone(),
+                arguments: ctx.arguments.clone(),
+                start_time_ms: ctx.start_timestamp_ms,
+                duration_ms: ctx.duration_ms(),
+                output_tail: ctx.get_output_tail(),
+                output_head_len: ctx.get_head_len(),
+                total_output_bytes: *ctx
+                    .total_output_bytes
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()),
+                persistent: ctx.persistent,
+                persistent_name: ctx.persistent_name.clone(),
+                source_type: ctx.source_type,
+            })
     }
 
     /// Cancel a tool context directly (for background tools only).
@@ -307,11 +330,14 @@ impl ToolContextRegistry {
         match ctx {
             Some(ctx) => {
                 // Check if in async mode
-                if !ctx.switch_to_background_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                if !ctx
+                    .switch_to_background_flag
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                {
                     return Err("Tool is not in async mode, use tools.cancel instead".to_string());
                 }
-                ctx.cancel();  // 发送 WebSocket 事件
-                self.emit_tool_context_cancelled(&ctx);  // 发送 trace.background.jsonl 事件
+                ctx.cancel(); // 发送 WebSocket 事件
+                self.emit_tool_context_cancelled(&ctx); // 发送 trace.background.jsonl 事件
                 tracing::info!("Cancelled async tool context: {}", id);
                 Ok(true)
             }
@@ -327,10 +353,13 @@ impl ToolContextRegistry {
         match ctx {
             Some(ctx) => {
                 // Check if NOT in async mode
-                if ctx.switch_to_background_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                if ctx
+                    .switch_to_background_flag
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                {
                     return Err("Tool is in async mode, use tools.async_cancel instead".to_string());
                 }
-                ctx.cancel_without_event();  // 不发送事件，让 agentic_loop 处理
+                ctx.cancel_without_event(); // 不发送事件，让 agentic_loop 处理
                 tracing::info!("Cancelled foreground tool context: {}", id);
                 Ok(true)
             }
@@ -341,7 +370,10 @@ impl ToolContextRegistry {
     /// Check if tool context is in async (background) mode.
     pub fn is_async(&self, id: &str) -> Option<bool> {
         let ctx = self.get(id);
-        ctx.map(|ctx| ctx.switch_to_background_flag.load(std::sync::atomic::Ordering::SeqCst))
+        ctx.map(|ctx| {
+            ctx.switch_to_background_flag
+                .load(std::sync::atomic::Ordering::SeqCst)
+        })
     }
 
     /// Remove a tool context (after completion/failure/cancellation).
@@ -365,41 +397,51 @@ impl ToolContextRegistry {
         persistent_only: bool,
     ) -> Vec<ToolContextStatusInfo> {
         let contexts = rwlock_unwrap!(self.contexts, read);
-        contexts.values()
+        contexts
+            .values()
             .filter_map(|ctx| {
                 let status_guard = ctx.status.lock().unwrap_or_else(|e| e.into_inner());
-                let is_marked_running = *status_guard == artifacttrace_core::ToolCallStatus::Running;
+                let is_marked_running =
+                    *status_guard == artifacttrace_core::ToolCallStatus::Running;
 
                 // If marked as running but no PTY (Chrome/MCP), check if process is actually alive
-                if is_marked_running && ctx.source_type != crate::tool_context::ProcessSourceType::Shell {
+                if is_marked_running
+                    && ctx.source_type != crate::tool_context::ProcessSourceType::Shell
+                {
                     let pid_opt = *ctx.pid.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(pid) = pid_opt {
                         if pid > 0 && !is_process_alive(pid) {
                             // Process has exited, update status
                             drop(status_guard); // Release lock before updating
-                            let mut status_mut = ctx.status.lock().unwrap_or_else(|e| e.into_inner());
+                            let mut status_mut =
+                                ctx.status.lock().unwrap_or_else(|e| e.into_inner());
                             *status_mut = artifacttrace_core::ToolCallStatus::Completed;
                             tracing::info!(
                                 "Process {} (PID {}) has exited, updated status to Completed",
-                                ctx.id, pid
+                                ctx.id,
+                                pid
                             );
                             return None; // Don't include in running list
                         }
                     }
                 }
 
-                if !is_marked_running { return None; }
+                if !is_marked_running {
+                    return None;
+                }
 
                 // Apply filters
                 let include = match (task_id, persistent_only) {
                     (Some(tid), _) => {
                         ctx.task_id.as_ref() == Some(&tid.to_string()) || ctx.persistent
-                    },
+                    }
                     (None, true) => ctx.persistent,
                     (None, false) => true,
                 };
 
-                if !include { return None; }
+                if !include {
+                    return None;
+                }
 
                 let output_tail_raw = ctx.get_output_tail();
                 let output_tail = if output_tail_raw.len() > MAX_OUTPUT_TAIL_LEN {
@@ -424,7 +466,10 @@ impl ToolContextRegistry {
                     duration_ms: ctx.duration_ms(),
                     output_tail,
                     output_head_len: ctx.get_head_len(),
-                    total_output_bytes: *ctx.total_output_bytes.lock().unwrap_or_else(|e| e.into_inner()),
+                    total_output_bytes: *ctx
+                        .total_output_bytes
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()),
                     persistent: ctx.persistent,
                     persistent_name: ctx.persistent_name.clone(),
                     source_type: ctx.source_type,
@@ -441,9 +486,7 @@ impl ToolContextRegistry {
     /// List all tool contexts (including completed).
     pub fn list_all(&self) -> Vec<ToolCallInfo> {
         let contexts = rwlock_unwrap!(self.contexts, read);
-        contexts.values()
-            .map(|ctx| ctx.to_info())
-            .collect()
+        contexts.values().map(|ctx| ctx.to_info()).collect()
     }
 
     /// Append output to a tool context (for streaming).
@@ -471,7 +514,8 @@ impl ToolContextRegistry {
                 artifacttrace_core::ToolCallStatus::AwaitingApproval => "awaiting_approval",
                 artifacttrace_core::ToolCallStatus::Rejected => "rejected",
                 artifacttrace_core::ToolCallStatus::Skipped => "skipped",
-            }.to_string(),
+            }
+            .to_string(),
             pid: *ctx.pid.lock().unwrap_or_else(|e| e.into_inner()),
             command: ctx.command.clone(),
             arguments: ctx.arguments.clone(),
@@ -479,7 +523,10 @@ impl ToolContextRegistry {
             duration_ms: ctx.duration_ms(),
             output_tail: ctx.get_output_tail(),
             output_head_len: ctx.get_head_len(),
-            total_output_bytes: *ctx.total_output_bytes.lock().unwrap_or_else(|e| e.into_inner()),
+            total_output_bytes: *ctx
+                .total_output_bytes
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
             persistent: ctx.persistent,
             persistent_name: ctx.persistent_name.clone(),
             source_type: ctx.source_type,
@@ -535,13 +582,19 @@ impl ToolContextRegistry {
         let ctx = self.get(id);
         if let Some(ctx) = ctx {
             // 检查是否已经切换过（避免重复写入 started 事件）
-            let already_async = ctx.switch_to_background_flag.load(std::sync::atomic::Ordering::SeqCst);
+            let already_async = ctx
+                .switch_to_background_flag
+                .load(std::sync::atomic::Ordering::SeqCst);
             if already_async {
-                tracing::debug!("Tool context {} already in async mode, skip started event", id);
+                tracing::debug!(
+                    "Tool context {} already in async mode, skip started event",
+                    id
+                );
                 return true;
             }
 
-            ctx.switch_to_background_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            ctx.switch_to_background_flag
+                .store(true, std::sync::atomic::Ordering::SeqCst);
             tracing::info!("Switched tool context to async mode: {}", id);
 
             // 只在首次切换时写入 tool_context_started 事件
@@ -578,7 +631,12 @@ impl ToolContextRegistry {
 
     /// Store PTY handles for WebSocket stdin/resize access.
     /// Called by ShellTool when spawning PTY.
-    pub fn set_pty_handles(&self, tool_context_id: &str, writer: Box<dyn Write + Send>, master: Box<dyn MasterPty + Send>) {
+    pub fn set_pty_handles(
+        &self,
+        tool_context_id: &str,
+        writer: Box<dyn Write + Send>,
+        master: Box<dyn MasterPty + Send>,
+    ) {
         let handles = Arc::new(PtyHandles {
             writer: std::sync::Mutex::new(writer),
             master: std::sync::Mutex::new(master),
@@ -605,11 +663,15 @@ impl ToolContextRegistry {
         match handles {
             Some(handles) => {
                 let mut writer = handles.writer.lock().unwrap_or_else(|e| e.into_inner());
-                writer.write_all(data)
+                writer
+                    .write_all(data)
                     .map(|_| data.len())
                     .map_err(|e| format!("Failed to write to PTY: {}", e))
             }
-            None => Err(format!("PTY handles not found for tool_context_id={}", tool_context_id))
+            None => Err(format!(
+                "PTY handles not found for tool_context_id={}",
+                tool_context_id
+            )),
         }
     }
 
@@ -620,15 +682,19 @@ impl ToolContextRegistry {
         match handles {
             Some(handles) => {
                 let master = handles.master.lock().unwrap_or_else(|e| e.into_inner());
-                master.resize(PtySize {
-                    rows,
-                    cols,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                })
-                .map_err(|e| format!("Failed to resize PTY: {}", e))
+                master
+                    .resize(PtySize {
+                        rows,
+                        cols,
+                        pixel_width: 0,
+                        pixel_height: 0,
+                    })
+                    .map_err(|e| format!("Failed to resize PTY: {}", e))
             }
-            None => Err(format!("PTY handles not found for tool_context_id={}", tool_context_id))
+            None => Err(format!(
+                "PTY handles not found for tool_context_id={}",
+                tool_context_id
+            )),
         }
     }
 
@@ -636,7 +702,10 @@ impl ToolContextRegistry {
     pub fn remove_pty_handles(&self, tool_context_id: &str) {
         let mut pty_handles = rwlock_unwrap!(self.pty_handles, write);
         if pty_handles.remove(tool_context_id).is_some() {
-            tracing::info!("Removed PTY handles for tool_context_id={}", tool_context_id);
+            tracing::info!(
+                "Removed PTY handles for tool_context_id={}",
+                tool_context_id
+            );
         }
     }
 
@@ -671,12 +740,18 @@ impl ToolContextRegistry {
                     cancelled_count += 1;
 
                     if !has_callback {
-                        tracing::warn!("!!! Context {} has NO cancel_callback - process may not be killed!", id);
+                        tracing::warn!(
+                            "!!! Context {} has NO cancel_callback - process may not be killed!",
+                            id
+                        );
                         no_callback_count += 1;
                     }
 
                     // Emit cancelled event for background tools
-                    if ctx.switch_to_background_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                    if ctx
+                        .switch_to_background_flag
+                        .load(std::sync::atomic::Ordering::SeqCst)
+                    {
                         self.emit_tool_context_cancelled(&ctx);
                     }
                 } else {
@@ -687,7 +762,9 @@ impl ToolContextRegistry {
 
         tracing::info!(
             "Shutdown summary: {} cancelled, {} already stopped, {} missing callback",
-            cancelled_count, already_stopped_count, no_callback_count
+            cancelled_count,
+            already_stopped_count,
+            no_callback_count
         );
 
         // Give processes a moment to exit (but don't wait indefinitely)
@@ -713,7 +790,11 @@ impl ToolContextRegistry {
                         .unwrap_or(false);
 
                     if alive {
-                        tracing::warn!("!!! Process {} (PID {}) is STILL ALIVE after cancel!", id, p);
+                        tracing::warn!(
+                            "!!! Process {} (PID {}) is STILL ALIVE after cancel!",
+                            id,
+                            p
+                        );
                         // Force kill
                         let _ = std::process::Command::new("kill")
                             .arg("-9")

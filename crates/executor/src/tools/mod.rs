@@ -1,47 +1,61 @@
 //! Built-in tools for file operations.
 
-mod read_file;
-mod write_file;
 mod apply_patch;
-mod list_dir;
-mod shell;
-mod echo;
-mod search_file;
-mod glob;
-mod delete_file;
-mod move_file;
-mod copy_file;
-mod http;
 mod call_agent;
+mod copy_file;
+mod delete_file;
+mod echo;
 mod external_agent;
+mod file_path;
+mod glob;
+mod http;
+mod list_dir;
+mod move_file;
+mod read_file;
+mod read_summary;
+mod search_file;
+mod shell;
+mod write_file;
 
-pub use read_file::ReadFileTool;
-pub use write_file::WriteFileTool;
 pub use apply_patch::ApplyPatchTool;
-pub use list_dir::ListDirTool;
-pub use shell::ShellTool;
-pub use echo::EchoTool;
-pub use search_file::SearchFileTool;
-pub use glob::GlobTool;
-pub use delete_file::DeleteFileTool;
-pub use move_file::MoveFileTool;
+pub use call_agent::{
+    get_call_agent_handler, get_external_agent_event_handler, get_external_agent_history_provider,
+    get_external_agent_queue_next_handler, set_call_agent_handler,
+    set_external_agent_event_handler, set_external_agent_history_provider,
+    set_external_agent_queue_next_handler, CallAgentHandler, CallAgentTool,
+    ExternalAgentEventHandler, ExternalAgentHistoryProvider, ExternalAgentQueueNextHandler,
+};
 pub use copy_file::CopyFileTool;
+pub use delete_file::DeleteFileTool;
+pub use echo::EchoTool;
+pub use external_agent::{ExternalAgentTool, RegistryYaml, TemplateInfo};
+pub use glob::GlobTool;
 pub use http::HttpTool;
-pub use call_agent::{CallAgentTool, CallAgentHandler, set_call_agent_handler, get_call_agent_handler,
-    ExternalAgentEventHandler, set_external_agent_event_handler, get_external_agent_event_handler,
-    ExternalAgentQueueNextHandler, set_external_agent_queue_next_handler, get_external_agent_queue_next_handler,
-    ExternalAgentHistoryProvider, set_external_agent_history_provider, get_external_agent_history_provider};
-pub use external_agent::{ExternalAgentTool, TemplateInfo, RegistryYaml};
+pub use list_dir::ListDirTool;
+pub use move_file::MoveFileTool;
+pub use read_file::ReadFileTool;
+pub use read_summary::ReadSummaryTool;
+pub use search_file::SearchFileTool;
+pub use shell::ShellTool;
+pub use write_file::WriteFileTool;
 
 use std::sync::Arc;
+
+use artifacttrace_file_memory::FileMemoryService;
 
 use super::registry::ToolRegistry;
 
 /// Register all built-in tools to the registry.
 /// All tools are registered here; permission filtering happens in filtered_definitions.
-pub fn register_builtin_tools(registry: &Arc<ToolRegistry>) {
+pub fn register_builtin_tools(
+    registry: &Arc<ToolRegistry>,
+    file_memory: Option<Arc<FileMemoryService>>,
+) {
     // File operations
-    registry.register_sync(Arc::new(ReadFileTool::new()));
+    registry.register_sync(Arc::new(ReadFileTool::new(file_memory.clone())));
+    if let Some(service) = file_memory {
+        registry.register_sync(Arc::new(ReadSummaryTool::new(service)));
+    }
     registry.register_sync(Arc::new(WriteFileTool::new()));
     registry.register_sync(Arc::new(ApplyPatchTool::new()));
     registry.register_sync(Arc::new(ListDirTool::new()));
@@ -68,5 +82,7 @@ pub fn register_builtin_tools(registry: &Arc<ToolRegistry>) {
     // External agent management
     registry.register_sync(Arc::new(ExternalAgentTool::new()));
 
-    tracing::info!("Registered 14 built-in tools (call_agent permission controlled by agent.tool_permissions.can_call_agent)");
+    tracing::info!(
+        count = registry.count(),
+        "Registered built-in tools (call_agent permission controlled by agent.tool_permissions.can_call_agent)");
 }

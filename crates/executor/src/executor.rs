@@ -5,11 +5,11 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use artifacttrace_core::{RunStatus, ToolPermissions, RunStartContext};
+use artifacttrace_core::{RunStartContext, RunStatus, ToolPermissions};
 
 use super::{
-    AgenticLoop, LoopConfig, LoopOutcome, LoopExecutionSummary, ToolStep,
-    LlmProvider, RunnerContext, ToolRegistry, EventCallback,
+    AgenticLoop, EventCallback, LlmProvider, LoopConfig, LoopExecutionSummary, LoopOutcome,
+    RunnerContext, ToolRegistry, ToolStep,
 };
 use crate::error::ExecutorError;
 
@@ -74,21 +74,29 @@ pub struct RunExecutor {
     /// Streaming callback for tool output (shell stdout/stderr)
     /// Goes directly to registry.publish_to_task() (independent path)
     streaming_callback: Option<Arc<crate::tool_context::ToolContextEventCallback>>,
+    file_memory: Option<Arc<artifacttrace_file_memory::FileMemoryService>>,
 }
 
 impl RunExecutor {
     /// Create a new RunExecutor.
-    pub fn new(
-        llm: Arc<dyn LlmProvider>,
-        tools: Arc<ToolRegistry>,
-    ) -> Self {
+    pub fn new(llm: Arc<dyn LlmProvider>, tools: Arc<ToolRegistry>) -> Self {
         Self {
             llm,
             tools,
             config: RunExecutorConfig::default(),
             event_callback: None,
             streaming_callback: None,
+            file_memory: None,
         }
+    }
+
+    /// Set the file-memory service shared by this executor's tools and loops.
+    pub fn with_file_memory(
+        mut self,
+        file_memory: Option<Arc<artifacttrace_file_memory::FileMemoryService>>,
+    ) -> Self {
+        self.file_memory = file_memory;
+        self
     }
 
     /// Set configuration.
@@ -104,7 +112,10 @@ impl RunExecutor {
     }
 
     /// Set streaming callback for tool output (independent path).
-    pub fn with_streaming_callback(mut self, callback: crate::tool_context::ToolContextEventCallback) -> Self {
+    pub fn with_streaming_callback(
+        mut self,
+        callback: crate::tool_context::ToolContextEventCallback,
+    ) -> Self {
         self.streaming_callback = Some(Arc::new(callback));
         self
     }
@@ -170,35 +181,36 @@ impl RunExecutor {
         injection_plan: Option<Arc<artifacttrace_core::InjectionPlan>>,
     ) -> Result<RunResult, ExecutorError> {
         // Emit run_started event
-        self.emit_event("run_started", &serde_json::json!({
-            "run_id": run_id,
-            "agent_id": agent_id,
-            "task_id": task_id,
-            "depth": depth,
-            "root_run_id": root_run_id,
-            "parent_run_id": parent_run_id,
-        }).to_string());
+        self.emit_event(
+            "run_started",
+            &serde_json::json!({
+                "run_id": run_id,
+                "agent_id": agent_id,
+                "task_id": task_id,
+                "depth": depth,
+                "root_run_id": root_run_id,
+                "parent_run_id": parent_run_id,
+            })
+            .to_string(),
+        );
 
         // Build runner context with tool permissions and multi-agent fields
-        let ctx = RunnerContext::new(
-            run_id,
-            agent_id,
-            workspace_root.clone(),
-        ).with_task_dir(task_dir.clone().unwrap_or_default())
-         .with_task_id(task_id)
-         .with_tool_permissions(tool_permissions)
-         .with_depth(depth)
-         .with_root_run_id(root_run_id.unwrap_or_else(|| run_id.to_string()))
-         .with_parent_run_id(parent_run_id.unwrap_or_default())
-         .with_max_agent_depth(max_agent_depth)
-         .with_max_callagent_per_run(max_callagent_per_run)
-         .with_run_mode(run_mode)
-         .with_caller_agent_id(caller_agent_id)
-         .with_history_mode(history_mode)
-         .with_ui_context(ui_context)
-         .with_mode(mode)
-         .with_injection_plan(injection_plan)
-         .with_user_message(Some(user_message.to_string()));
+        let ctx = RunnerContext::new(run_id, agent_id, workspace_root.clone())
+            .with_task_dir(task_dir.clone().unwrap_or_default())
+            .with_task_id(task_id)
+            .with_tool_permissions(tool_permissions)
+            .with_depth(depth)
+            .with_root_run_id(root_run_id.unwrap_or_else(|| run_id.to_string()))
+            .with_parent_run_id(parent_run_id.unwrap_or_default())
+            .with_max_agent_depth(max_agent_depth)
+            .with_max_callagent_per_run(max_callagent_per_run)
+            .with_run_mode(run_mode)
+            .with_caller_agent_id(caller_agent_id)
+            .with_history_mode(history_mode)
+            .with_ui_context(ui_context)
+            .with_mode(mode)
+            .with_injection_plan(injection_plan)
+            .with_user_message(Some(user_message.to_string()));
 
         // Create agentic loop
         let loop_config = LoopConfig {
@@ -209,11 +221,10 @@ impl RunExecutor {
             tool_result_persist_threshold: self.config.tool_result_persist_threshold,
         };
 
-        let agentic_loop = AgenticLoop::new(
-            Arc::clone(&self.llm),
-            Arc::clone(&self.tools),
-        ).with_config(loop_config)
-         .with_cancelled(cancelled);
+        let agentic_loop = AgenticLoop::new(Arc::clone(&self.llm), Arc::clone(&self.tools))
+            .with_file_memory(self.file_memory.clone())
+            .with_config(loop_config)
+            .with_cancelled(cancelled);
 
         // Set streaming callback for tool output if available
         let agentic_loop = if let Some(callback) = self.streaming_callback.clone() {
@@ -233,20 +244,16 @@ impl RunExecutor {
         let agentic_loop = if let Some(callback) = self.event_callback.clone() {
             agentic_loop.with_event_callback(Box::new(move |event_type, data| {
                 // Update last activity time on any event
-                last_activity_for_callback.store(
-                    chrono::Utc::now().timestamp_millis(),
-                    Ordering::Relaxed
-                );
+                last_activity_for_callback
+                    .store(chrono::Utc::now().timestamp_millis(), Ordering::Relaxed);
                 callback(event_type, data);
             }))
         } else {
             // Still update activity tracker even without external callback
             let last_activity_for_callback = Arc::clone(&last_activity);
             agentic_loop.with_event_callback(Box::new(move |_event_type, _data| {
-                last_activity_for_callback.store(
-                    chrono::Utc::now().timestamp_millis(),
-                    Ordering::Relaxed
-                );
+                last_activity_for_callback
+                    .store(chrono::Utc::now().timestamp_millis(), Ordering::Relaxed);
             }))
         };
 
@@ -267,7 +274,8 @@ impl RunExecutor {
                 if elapsed > timeout {
                     tracing::warn!(
                         "Run {} timed out: no activity for {:?}",
-                        run_id_for_timeout, elapsed
+                        run_id_for_timeout,
+                        elapsed
                     );
                     let _ = timeout_tx.send(());
                     break;
@@ -276,7 +284,8 @@ impl RunExecutor {
         });
 
         // Run the agentic loop, timeout_rx will signal if no activity
-        let run_future = agentic_loop.run_with_history(system_prompt, user_message, history_messages, &ctx);
+        let run_future =
+            agentic_loop.run_with_history(system_prompt, user_message, history_messages, &ctx);
 
         let summary = tokio::select! {
             result = run_future => {
@@ -290,19 +299,19 @@ impl RunExecutor {
             }
         };
 
+        self.clear_file_memory_run(run_id).await;
+
         // Process result
         let result = match summary {
             Ok(exec_summary) => self.process_execution_result(Ok(exec_summary)),
-            Err(ExecutorError::Timeout(d)) => {
-                RunResult {
-                    output: String::new(),
-                    status: RunStatus::Failed,
-                    error: Some(format!("Run timed out: no activity for {:?}", d)),
-                    tool_steps: vec![],
-                    total_input_tokens: 0,
-                    total_output_tokens: 0,
-                }
-            }
+            Err(ExecutorError::Timeout(d)) => RunResult {
+                output: String::new(),
+                status: RunStatus::Failed,
+                error: Some(format!("Run timed out: no activity for {:?}", d)),
+                tool_steps: vec![],
+                total_input_tokens: 0,
+                total_output_tokens: 0,
+            },
             Err(e) => self.process_execution_result(Err(e)),
         };
 
@@ -368,35 +377,36 @@ impl RunExecutor {
         injection_plan: Option<Arc<artifacttrace_core::InjectionPlan>>,
     ) -> Result<RunResult, ExecutorError> {
         // Emit run_started event
-        self.emit_event("run_started", &serde_json::json!({
-            "run_id": run_id,
-            "agent_id": agent_id,
-            "task_id": task_id,
-            "depth": depth,
-            "root_run_id": root_run_id,
-            "parent_run_id": parent_run_id,
-        }).to_string());
+        self.emit_event(
+            "run_started",
+            &serde_json::json!({
+                "run_id": run_id,
+                "agent_id": agent_id,
+                "task_id": task_id,
+                "depth": depth,
+                "root_run_id": root_run_id,
+                "parent_run_id": parent_run_id,
+            })
+            .to_string(),
+        );
 
         // Build runner context with tool permissions and multi-agent fields
-        let ctx = RunnerContext::new(
-            run_id,
-            agent_id,
-            workspace_root.clone(),
-        ).with_task_dir(task_dir.clone().unwrap_or_default())
-         .with_task_id(task_id)
-         .with_tool_permissions(tool_permissions)
-         .with_depth(depth)
-         .with_root_run_id(root_run_id.unwrap_or_else(|| run_id.to_string()))
-         .with_parent_run_id(parent_run_id.unwrap_or_default())
-         .with_max_agent_depth(max_agent_depth)
-         .with_max_callagent_per_run(max_callagent_per_run)
-         .with_run_mode(run_mode)
-         .with_caller_agent_id(caller_agent_id)
-         .with_history_mode(history_mode)
-         .with_ui_context(ui_context)
-         .with_mode(mode)
-         .with_user_message(user_message)
-         .with_injection_plan(injection_plan);
+        let ctx = RunnerContext::new(run_id, agent_id, workspace_root.clone())
+            .with_task_dir(task_dir.clone().unwrap_or_default())
+            .with_task_id(task_id)
+            .with_tool_permissions(tool_permissions)
+            .with_depth(depth)
+            .with_root_run_id(root_run_id.unwrap_or_else(|| run_id.to_string()))
+            .with_parent_run_id(parent_run_id.unwrap_or_default())
+            .with_max_agent_depth(max_agent_depth)
+            .with_max_callagent_per_run(max_callagent_per_run)
+            .with_run_mode(run_mode)
+            .with_caller_agent_id(caller_agent_id)
+            .with_history_mode(history_mode)
+            .with_ui_context(ui_context)
+            .with_mode(mode)
+            .with_user_message(user_message)
+            .with_injection_plan(injection_plan);
 
         // Create agentic loop
         let loop_config = LoopConfig {
@@ -407,11 +417,10 @@ impl RunExecutor {
             tool_result_persist_threshold: self.config.tool_result_persist_threshold,
         };
 
-        let agentic_loop = AgenticLoop::new(
-            Arc::clone(&self.llm),
-            Arc::clone(&self.tools),
-        ).with_config(loop_config)
-         .with_cancelled(cancelled);
+        let agentic_loop = AgenticLoop::new(Arc::clone(&self.llm), Arc::clone(&self.tools))
+            .with_file_memory(self.file_memory.clone())
+            .with_config(loop_config)
+            .with_cancelled(cancelled);
 
         // Set streaming callback for tool output if available
         let agentic_loop = if let Some(callback) = self.streaming_callback.clone() {
@@ -429,22 +438,17 @@ impl RunExecutor {
         let last_activity_for_callback = Arc::clone(&last_activity);
         let agentic_loop = if let Some(callback) = self.event_callback.clone() {
             agentic_loop.with_event_callback(Box::new(move |event_type, data| {
-                last_activity_for_callback.store(
-                    chrono::Utc::now().timestamp_millis(),
-                    Ordering::Relaxed
-                );
+                last_activity_for_callback
+                    .store(chrono::Utc::now().timestamp_millis(), Ordering::Relaxed);
                 callback(event_type, data);
             }))
         } else {
             let last_activity_for_callback = Arc::clone(&last_activity);
             agentic_loop.with_event_callback(Box::new(move |_event_type, _data| {
-                last_activity_for_callback.store(
-                    chrono::Utc::now().timestamp_millis(),
-                    Ordering::Relaxed
-                );
+                last_activity_for_callback
+                    .store(chrono::Utc::now().timestamp_millis(), Ordering::Relaxed);
             }))
         };
-
 
         // Execute with activity-based timeout
         let (timeout_tx, timeout_rx) = tokio::sync::oneshot::channel();
@@ -462,7 +466,8 @@ impl RunExecutor {
                 if elapsed > timeout {
                     tracing::warn!(
                         "Run {} timed out: no activity for {:?}",
-                        run_id_for_timeout, elapsed
+                        run_id_for_timeout,
+                        elapsed
                     );
                     let _ = timeout_tx.send(());
                     break;
@@ -482,28 +487,42 @@ impl RunExecutor {
             }
         };
 
+        self.clear_file_memory_run(run_id).await;
+
         // Process result
         tracing::info!("[EXECUTOR] Processing result for run {}", run_id);
         let result = match summary {
             Ok(exec_summary) => self.process_execution_result(Ok(exec_summary)),
-            Err(ExecutorError::Timeout(d)) => {
-                RunResult {
-                    output: String::new(),
-                    status: RunStatus::Failed,
-                    error: Some(format!("Run timed out: no activity for {:?}", d)),
-                    tool_steps: vec![],
-                    total_input_tokens: 0,
-                    total_output_tokens: 0,
-                }
-            }
+            Err(ExecutorError::Timeout(d)) => RunResult {
+                output: String::new(),
+                status: RunStatus::Failed,
+                error: Some(format!("Run timed out: no activity for {:?}", d)),
+                tool_steps: vec![],
+                total_input_tokens: 0,
+                total_output_tokens: 0,
+            },
             Err(e) => self.process_execution_result(Err(e)),
         };
 
-        tracing::info!("[EXECUTOR] Returning result for run {} with status {:?}", run_id, result.status);
+        tracing::info!(
+            "[EXECUTOR] Returning result for run {} with status {:?}",
+            run_id,
+            result.status
+        );
         Ok(result)
     }
 
-    /// Process the execution result from the loop.
+    async fn clear_file_memory_run(&self, run_id: &str) {
+        let Some(service) = self
+            .file_memory
+            .as_ref()
+            .filter(|service| service.facets_enabled())
+        else {
+            return;
+        };
+        service.clear_run(run_id).await;
+    }
+
     fn process_execution_result(
         &self,
         summary: Result<LoopExecutionSummary, ExecutorError>,
@@ -532,7 +551,10 @@ impl RunExecutor {
                     LoopOutcome::MaxIterations => RunResult {
                         output: String::new(),
                         status: RunStatus::Failed,
-                        error: Some(format!("Max iterations ({}) reached", self.config.max_iterations)),
+                        error: Some(format!(
+                            "Max iterations ({}) reached",
+                            self.config.max_iterations
+                        )),
                         tool_steps: exec_summary.tool_steps,
                         total_input_tokens: input_tokens,
                         total_output_tokens: output_tokens,
@@ -557,9 +579,4 @@ impl RunExecutor {
             },
         }
     }
-}
-
-/// Helper function to register built-in tools.
-pub fn register_builtin_tools(registry: &Arc<ToolRegistry>) {
-    super::tools::register_builtin_tools(registry);
 }

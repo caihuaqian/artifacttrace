@@ -10,8 +10,11 @@ use serde::{Deserialize, Serialize};
 pub struct TokenUsage {
     /// Input tokens used.
     pub input: u32,
-    /// Output tokens used.
+    /// Output tokens used, including reasoning tokens when the provider does so.
     pub output: u32,
+    /// Reasoning tokens reported by OpenAI-compatible providers, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<u32>,
 }
 
 /// LLM response content.
@@ -33,6 +36,8 @@ pub struct LlmResponse {
     pub content: LlmResponseContent,
     /// Token usage (if available).
     pub token_usage: Option<TokenUsage>,
+    /// Provider finish reason (if available).
+    pub finish_reason: Option<String>,
 }
 
 impl LlmResponse {
@@ -41,14 +46,28 @@ impl LlmResponse {
         Self {
             content: LlmResponseContent::Text(content.into()),
             token_usage: None,
+            finish_reason: None,
         }
     }
 
     /// Create a text response with token usage.
     pub fn text_with_usage(content: impl Into<String>, input: u32, output: u32) -> Self {
+        Self::text_with_token_usage(
+            content,
+            TokenUsage {
+                input,
+                output,
+                reasoning: None,
+            },
+        )
+    }
+
+    /// Create a text response with complete token usage metadata.
+    pub fn text_with_token_usage(content: impl Into<String>, token_usage: TokenUsage) -> Self {
         Self {
             content: LlmResponseContent::Text(content.into()),
-            token_usage: Some(TokenUsage { input, output }),
+            token_usage: Some(token_usage),
+            finish_reason: None,
         }
     }
 
@@ -57,6 +76,7 @@ impl LlmResponse {
         Self {
             content: LlmResponseContent::ToolCalls { calls, content },
             token_usage: None,
+            finish_reason: None,
         }
     }
 
@@ -67,9 +87,27 @@ impl LlmResponse {
         input: u32,
         output: u32,
     ) -> Self {
+        Self::tool_calls_with_token_usage(
+            calls,
+            content,
+            TokenUsage {
+                input,
+                output,
+                reasoning: None,
+            },
+        )
+    }
+
+    /// Create a tool calls response with complete token usage metadata.
+    pub fn tool_calls_with_token_usage(
+        calls: Vec<ToolCallRequest>,
+        content: Option<String>,
+        token_usage: TokenUsage,
+    ) -> Self {
         Self {
             content: LlmResponseContent::ToolCalls { calls, content },
-            token_usage: Some(TokenUsage { input, output }),
+            token_usage: Some(token_usage),
+            finish_reason: None,
         }
     }
 
@@ -112,9 +150,7 @@ pub enum LlmStreamChunk {
         arguments_delta: String,
     },
     /// Streaming finished.
-    Done {
-        response: LlmResponse,
-    },
+    Done { response: LlmResponse },
     /// Error occurred.
     Error(String),
 }
@@ -219,8 +255,16 @@ impl ChatMessage {
     pub fn assistant_with_tool_calls(content: &str, tool_calls: Vec<ToolCallRequest>) -> Self {
         Self {
             role: "assistant".to_string(),
-            content: if content.is_empty() { None } else { Some(content.to_string()) },
-            tool_calls: if tool_calls.is_empty() { None } else { Some(tool_calls) },
+            content: if content.is_empty() {
+                None
+            } else {
+                Some(content.to_string())
+            },
+            tool_calls: if tool_calls.is_empty() {
+                None
+            } else {
+                Some(tool_calls)
+            },
             tool_call_id: None,
             name: None,
         }
@@ -239,18 +283,34 @@ impl ChatMessage {
     }
 
     /// Create an assistant message with name and tool calls.
-    pub fn assistant_with_name_and_tool_calls(name: &str, content: &str, tool_calls: Vec<ToolCallRequest>) -> Self {
+    pub fn assistant_with_name_and_tool_calls(
+        name: &str,
+        content: &str,
+        tool_calls: Vec<ToolCallRequest>,
+    ) -> Self {
         Self {
             role: "assistant".to_string(),
-            content: if content.is_empty() { None } else { Some(content.to_string()) },
-            tool_calls: if tool_calls.is_empty() { None } else { Some(tool_calls) },
+            content: if content.is_empty() {
+                None
+            } else {
+                Some(content.to_string())
+            },
+            tool_calls: if tool_calls.is_empty() {
+                None
+            } else {
+                Some(tool_calls)
+            },
             tool_call_id: None,
             name: Some(name.to_string()),
         }
     }
 
     /// Create a tool result message.
-    pub fn tool_result(id: impl Into<String>, name: impl Into<String>, content: impl Into<String>) -> Self {
+    pub fn tool_result(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        content: impl Into<String>,
+    ) -> Self {
         Self {
             role: "tool".to_string(),
             content: Some(content.into()),

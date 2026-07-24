@@ -2,36 +2,39 @@
 //!
 //! Dispatches runs.xxx methods to appropriate handlers.
 
+mod delete;
+mod estimate;
 mod get;
+mod list;
+mod queue;
 mod start;
 mod stop;
-mod delete;
-mod list;
 mod token_stats;
-mod estimate;
-mod queue;
 mod utils;
 
 // Re-export handlers
+pub use delete::handle_runs_delete;
+pub use estimate::handle_runs_estimate;
 pub use get::handle_runs_get;
+pub use list::handle_runs_list;
+pub use queue::{handle_runs_cancel_queued, handle_runs_clear_queue, handle_runs_get_queue};
 pub use start::handle_runs_start;
 pub use stop::handle_runs_stop;
-pub use delete::handle_runs_delete;
-pub use list::handle_runs_list;
 pub use token_stats::handle_runs_token_stats;
-pub use estimate::handle_runs_estimate;
-pub use queue::{handle_runs_get_queue, handle_runs_cancel_queued, handle_runs_clear_queue};
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use crate::ws::message::*;
 
-use super::scheduler::{start_scheduler, start_external_agent_scheduler};
+use artifacttrace_file_memory::FileMemoryService;
+
+use super::scheduler::{start_external_agent_scheduler, start_scheduler};
 
 /// 初始化调度器（在服务器启动时调用一次）
-pub fn init_scheduler(workspace_root: PathBuf) {
+pub fn init_scheduler(workspace_root: PathBuf, file_memory: Option<Arc<FileMemoryService>>) {
     // 启动内置智能体调度器
-    start_scheduler(workspace_root.clone());
+    start_scheduler(workspace_root.clone(), file_memory);
     // 启动外置智能体调度器
     start_external_agent_scheduler(workspace_root);
 }
@@ -49,7 +52,12 @@ pub async fn handle_runs(msg: &ClientMessage) -> ServerMessage {
         MSG_RUNS_GET_QUEUE => handle_runs_get_queue(msg).await,
         MSG_RUNS_CANCEL_QUEUED => handle_runs_cancel_queued(msg).await,
         MSG_RUNS_CLEAR_QUEUE => handle_runs_clear_queue(msg).await,
-        _ => ServerMessage::error_str(&msg.msg_type, msg.id.clone(), ErrorCode::MethodNotFound.as_str(), "Unknown run method"),
+        _ => ServerMessage::error_str(
+            &msg.msg_type,
+            msg.id.clone(),
+            ErrorCode::MethodNotFound.as_str(),
+            "Unknown run method",
+        ),
     }
 }
 
@@ -70,6 +78,11 @@ pub async fn handle_runs_with_sub(
         MSG_RUNS_GET_QUEUE => handle_runs_get_queue(msg).await,
         MSG_RUNS_CANCEL_QUEUED => handle_runs_cancel_queued(msg).await,
         MSG_RUNS_CLEAR_QUEUE => handle_runs_clear_queue(msg).await,
-        _ => ServerMessage::error_str(&msg.msg_type, msg.id.clone(), ErrorCode::MethodNotFound.as_str(), "Unknown run method"),
+        _ => ServerMessage::error_str(
+            &msg.msg_type,
+            msg.id.clone(),
+            ErrorCode::MethodNotFound.as_str(),
+            "Unknown run method",
+        ),
     }
 }

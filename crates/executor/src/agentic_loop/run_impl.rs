@@ -28,6 +28,16 @@ impl AgenticLoop {
         messages: Vec<ChatMessage>,
         ctx: &RunnerContext,
     ) -> Result<LoopExecutionSummary, crate::error::ExecutorError> {
+        let result = self.run_with_messages_inner(messages, ctx).await;
+        self.clear_file_memory_run(ctx).await;
+        result
+    }
+
+    async fn run_with_messages_inner(
+        &self,
+        messages: Vec<ChatMessage>,
+        ctx: &RunnerContext,
+    ) -> Result<LoopExecutionSummary, crate::error::ExecutorError> {
         let mut messages = messages;
         let mut tool_steps: Vec<ToolStep> = Vec::new();
         let mut total_input_tokens: u64 = 0;
@@ -35,7 +45,8 @@ impl AgenticLoop {
         let mut available_inputs: Vec<DpmlDataRef> = Vec::new();
 
         // Extract user message for input reference
-        let user_message: String = messages.last()
+        let user_message: String = messages
+            .last()
             .and_then(|m| m.content.as_ref())
             .map(|c| c.chars().take(self.config.max_content_trunc).collect())
             .unwrap_or_default();
@@ -44,15 +55,22 @@ impl AgenticLoop {
             let step_id = format!("step_{}", iteration);
             tracing::info!("=== Loop Iteration {} ===", iteration);
 
-            tracing::info!("[ITERATION-START] Checking cancelled flag before iteration {}", iteration);
+            tracing::info!(
+                "[ITERATION-START] Checking cancelled flag before iteration {}",
+                iteration
+            );
             if self.is_cancelled() {
                 tracing::info!("[ITERATION-START] Run cancelled at start of iteration {}, emitting run_cancelled event", iteration);
-                self.emit_event("run_cancelled", &serde_json::json!({
-                    "run_id": ctx.run_id,
-                    "agent_id": ctx.agent_id,
-                    "step_id": step_id,
-                    "iteration": iteration
-                }).to_string());
+                self.emit_event(
+                    "run_cancelled",
+                    &serde_json::json!({
+                        "run_id": ctx.run_id,
+                        "agent_id": ctx.agent_id,
+                        "step_id": step_id,
+                        "iteration": iteration
+                    })
+                    .to_string(),
+                );
 
                 return Ok(LoopExecutionSummary::stopped(tool_steps, iteration)
                     .with_tokens(total_input_tokens, total_output_tokens));
@@ -113,10 +131,15 @@ impl AgenticLoop {
             tracing::info!("Calling LLM...");
             let llm_start = std::time::Instant::now();
 
-            let response = self.call_llm_streaming(&messages, &tool_defs, &step_id, &model_call_id, ctx).await?;
+            let response = self
+                .call_llm_streaming(&messages, &tool_defs, &step_id, &model_call_id, ctx)
+                .await?;
 
             let llm_duration_ms = llm_start.elapsed().as_millis() as u64;
-            let token_usage_json = response.token_usage.as_ref().map(|u| serde_json::json!({"input": u.input, "output": u.output}));
+            let token_usage_json = response
+                .token_usage
+                .as_ref()
+                .and_then(|usage| serde_json::to_value(usage).ok());
 
             if let Some(ref usage) = response.token_usage {
                 total_input_tokens += usage.input as u64;
@@ -128,17 +151,22 @@ impl AgenticLoop {
                     tracing::info!("=== LLM Response (Text) ===");
                     tracing::info!("Content length: {} chars", text.chars().count());
 
-                    self.emit_event("model_call_completed", &serde_json::json!({
-                        "run_id": ctx.run_id,
-                        "agent_id": ctx.agent_id,
-                        "step_id": step_id,
-                        "model_call_id": model_call_id,
-                        "model_name": self.llm.model_name(),
-                        "content": text,
-                        "response_type": "text",
-                        "duration_ms": llm_duration_ms,
-                        "token_usage": token_usage_json
-                    }).to_string());
+                    self.emit_event(
+                        "model_call_completed",
+                        &serde_json::json!({
+                            "run_id": ctx.run_id,
+                            "agent_id": ctx.agent_id,
+                            "step_id": step_id,
+                            "model_call_id": model_call_id,
+                            "model_name": self.llm.model_name(),
+                            "content": text,
+                            "response_type": "text",
+                            "duration_ms": llm_duration_ms,
+                            "token_usage": token_usage_json
+                        })
+                        .to_string(),
+                    );
+                    self.record_file_memory_observation(&text, ctx).await;
 
                     tracing::info!("[RUN_IMPL] Text response, returning LoopExecutionSummary::response for run {}", ctx.run_id);
                     return Ok(LoopExecutionSummary::response(text, tool_steps, iteration)
@@ -161,16 +189,25 @@ impl AgenticLoop {
                         "token_usage": token_usage_json
                     }).to_string());
 
-                    messages.push(ChatMessage::assistant_with_tool_calls(content.as_deref().unwrap_or(""), calls.clone()));
+                    if let Some(observation) = content.as_deref() {
+                        self.record_file_memory_observation(observation, ctx).await;
+                    }
+                    messages.push(ChatMessage::assistant_with_tool_calls(
+                        content.as_deref().unwrap_or(""),
+                        calls.clone(),
+                    ));
 
                     tracing::info!("Executing tool calls...");
-                    let results = self.execute_tool_calls_with_trace(&calls, ctx, &step_id).await;
+                    let results = self
+                        .execute_tool_calls_with_trace(&calls, ctx, &step_id)
+                        .await;
 
                     available_inputs.clear();
 
                     for result in &results {
                         let content = match &result.result {
-                            Ok(output) => serde_json::to_string(&output.result).unwrap_or_else(|_| output.result.to_string()),
+                            Ok(output) => serde_json::to_string(&output.result)
+                                .unwrap_or_else(|_| output.result.to_string()),
                             Err(e) => format!("Error: {}", e),
                         };
 
@@ -182,7 +219,11 @@ impl AgenticLoop {
                             self.config.tool_result_warn_threshold,
                             self.config.tool_result_persist_threshold,
                         );
-                        messages.push(ChatMessage::tool_result(&result.id, &result.name, content_for_messages));
+                        messages.push(ChatMessage::tool_result(
+                            &result.id,
+                            &result.name,
+                            content_for_messages,
+                        ));
 
                         tool_steps.push(ToolStep::new(
                             result.id.clone(),
@@ -191,7 +232,10 @@ impl AgenticLoop {
                             content.clone(),
                         ));
 
-                        available_inputs.push(DpmlDataRef::tool_output(&result.id).with_content(&content, self.config.max_content_trunc));
+                        available_inputs.push(
+                            DpmlDataRef::tool_output(&result.id)
+                                .with_content(&content, self.config.max_content_trunc),
+                        );
 
                         for file in &result.input_files {
                             available_inputs.push(DpmlDataRef::file_read(file));
@@ -203,8 +247,10 @@ impl AgenticLoop {
             tracing::info!("=== Iteration {} Complete ===", iteration);
         }
 
-        Ok(LoopExecutionSummary::max_iterations(tool_steps, self.config.max_iterations)
-            .with_tokens(total_input_tokens, total_output_tokens))
+        Ok(
+            LoopExecutionSummary::max_iterations(tool_steps, self.config.max_iterations)
+                .with_tokens(total_input_tokens, total_output_tokens),
+        )
     }
 
     /// Run the agentic loop with history messages (legacy API).
@@ -212,6 +258,20 @@ impl AgenticLoop {
     /// This method builds messages internally using the old single-system-prompt approach.
     /// For new code, prefer `run_with_messages()` with `PromptBuilder.build_all_layers()`.
     pub async fn run_with_history(
+        &self,
+        system_prompt: &str,
+        user_message: &str,
+        history_messages: Vec<ChatMessage>,
+        ctx: &RunnerContext,
+    ) -> Result<LoopExecutionSummary, crate::error::ExecutorError> {
+        let result = self
+            .run_with_history_inner(system_prompt, user_message, history_messages, ctx)
+            .await;
+        self.clear_file_memory_run(ctx).await;
+        result
+    }
+
+    async fn run_with_history_inner(
         &self,
         system_prompt: &str,
         user_message: &str,
@@ -228,12 +288,18 @@ impl AgenticLoop {
         let last_message = match call_source {
             "agent_call" => {
                 let caller = ctx.caller_agent_id.as_deref().unwrap_or("unknown");
-                ChatMessage::user(&format!("来自 [{}] 智能体的请求：\n{}", caller, user_message))
-            },
+                ChatMessage::user(&format!(
+                    "来自 [{}] 智能体的请求：\n{}",
+                    caller, user_message
+                ))
+            }
             "return_run" => {
                 let caller = ctx.caller_agent_id.as_deref().unwrap_or("unknown");
-                ChatMessage::user(&format!("来自 [{}] 智能体的执行结果：\n{}", caller, user_message))
-            },
+                ChatMessage::user(&format!(
+                    "来自 [{}] 智能体的执行结果：\n{}",
+                    caller, user_message
+                ))
+            }
             _ => ChatMessage::user(user_message),
         };
         messages.push(last_message);
@@ -249,12 +315,16 @@ impl AgenticLoop {
 
             if self.is_cancelled() {
                 tracing::info!("Run cancelled at start of iteration {}", iteration);
-                self.emit_event("run_cancelled", &serde_json::json!({
-                    "run_id": ctx.run_id,
-                    "agent_id": ctx.agent_id,
-                    "step_id": step_id,
-                    "iteration": iteration
-                }).to_string());
+                self.emit_event(
+                    "run_cancelled",
+                    &serde_json::json!({
+                        "run_id": ctx.run_id,
+                        "agent_id": ctx.agent_id,
+                        "step_id": step_id,
+                        "iteration": iteration
+                    })
+                    .to_string(),
+                );
 
                 return Ok(LoopExecutionSummary::stopped(tool_steps, iteration)
                     .with_tokens(total_input_tokens, total_output_tokens));
@@ -271,7 +341,7 @@ impl AgenticLoop {
                     // Agent call from another agent via call_agent
                     DpmlDataRef::agent_request(&ctx.run_id, ctx.caller_agent_id.as_deref())
                         .with_content(user_message, self.config.max_content_trunc)
-                },
+                }
                 "agent_result" => {
                     // Return from delegated agent
                     DpmlDataRef {
@@ -280,11 +350,17 @@ impl AgenticLoop {
                         ref_type: artifacttrace_core::RefType::PromptInjection,
                         snapshot: None,
                         size: None,
-                        content: Some(user_message.chars().take(self.config.max_content_trunc).collect()),
+                        content: Some(
+                            user_message
+                                .chars()
+                                .take(self.config.max_content_trunc)
+                                .collect(),
+                        ),
                         caller_agent_id: None,
                     }
-                },
-                _ => DpmlDataRef::user_input("user_message").with_content(user_message, self.config.max_content_trunc),
+                }
+                _ => DpmlDataRef::user_input("user_message")
+                    .with_content(user_message, self.config.max_content_trunc),
             };
             model_inputs.push(input_ref);
 
@@ -322,10 +398,15 @@ impl AgenticLoop {
             tracing::info!("Calling LLM...");
             let llm_start = std::time::Instant::now();
 
-            let response = self.call_llm_streaming(&messages, &tool_defs, &step_id, &model_call_id, ctx).await?;
+            let response = self
+                .call_llm_streaming(&messages, &tool_defs, &step_id, &model_call_id, ctx)
+                .await?;
 
             let llm_duration_ms = llm_start.elapsed().as_millis() as u64;
-            let token_usage_json = response.token_usage.as_ref().map(|u| serde_json::json!({"input": u.input, "output": u.output}));
+            let token_usage_json = response
+                .token_usage
+                .as_ref()
+                .and_then(|usage| serde_json::to_value(usage).ok());
 
             if let Some(ref usage) = response.token_usage {
                 total_input_tokens += usage.input as u64;
@@ -337,17 +418,22 @@ impl AgenticLoop {
                     tracing::info!("=== LLM Response (Text) ===");
                     tracing::info!("Content length: {} chars", text.chars().count());
 
-                    self.emit_event("model_call_completed", &serde_json::json!({
-                        "run_id": ctx.run_id,
-                        "agent_id": ctx.agent_id,
-                        "step_id": step_id,
-                        "model_call_id": model_call_id,
-                        "model_name": self.llm.model_name(),
-                        "content": text,
-                        "response_type": "text",
-                        "duration_ms": llm_duration_ms,
-                        "token_usage": token_usage_json
-                    }).to_string());
+                    self.emit_event(
+                        "model_call_completed",
+                        &serde_json::json!({
+                            "run_id": ctx.run_id,
+                            "agent_id": ctx.agent_id,
+                            "step_id": step_id,
+                            "model_call_id": model_call_id,
+                            "model_name": self.llm.model_name(),
+                            "content": text,
+                            "response_type": "text",
+                            "duration_ms": llm_duration_ms,
+                            "token_usage": token_usage_json
+                        })
+                        .to_string(),
+                    );
+                    self.record_file_memory_observation(&text, ctx).await;
 
                     tracing::info!("[RUN_IMPL] Text response, returning LoopExecutionSummary::response for run {}", ctx.run_id);
                     return Ok(LoopExecutionSummary::response(text, tool_steps, iteration)
@@ -370,16 +456,25 @@ impl AgenticLoop {
                         "token_usage": token_usage_json
                     }).to_string());
 
-                    messages.push(ChatMessage::assistant_with_tool_calls(content.as_deref().unwrap_or(""), calls.clone()));
+                    if let Some(observation) = content.as_deref() {
+                        self.record_file_memory_observation(observation, ctx).await;
+                    }
+                    messages.push(ChatMessage::assistant_with_tool_calls(
+                        content.as_deref().unwrap_or(""),
+                        calls.clone(),
+                    ));
 
                     tracing::info!("Executing tool calls...");
-                    let results = self.execute_tool_calls_with_trace(&calls, ctx, &step_id).await;
+                    let results = self
+                        .execute_tool_calls_with_trace(&calls, ctx, &step_id)
+                        .await;
 
                     available_inputs.clear();
 
                     for result in &results {
                         let content = match &result.result {
-                            Ok(output) => serde_json::to_string(&output.result).unwrap_or_else(|_| output.result.to_string()),
+                            Ok(output) => serde_json::to_string(&output.result)
+                                .unwrap_or_else(|_| output.result.to_string()),
                             Err(e) => format!("Error: {}", e),
                         };
 
@@ -391,7 +486,11 @@ impl AgenticLoop {
                             self.config.tool_result_warn_threshold,
                             self.config.tool_result_persist_threshold,
                         );
-                        messages.push(ChatMessage::tool_result(&result.id, &result.name, content_for_messages));
+                        messages.push(ChatMessage::tool_result(
+                            &result.id,
+                            &result.name,
+                            content_for_messages,
+                        ));
 
                         tool_steps.push(ToolStep::new(
                             result.id.clone(),
@@ -400,7 +499,10 @@ impl AgenticLoop {
                             content.clone(),
                         ));
 
-                        available_inputs.push(DpmlDataRef::tool_output(&result.id).with_content(&content, self.config.max_content_trunc));
+                        available_inputs.push(
+                            DpmlDataRef::tool_output(&result.id)
+                                .with_content(&content, self.config.max_content_trunc),
+                        );
 
                         for file in &result.input_files {
                             available_inputs.push(DpmlDataRef::file_read(file));
@@ -412,8 +514,37 @@ impl AgenticLoop {
             tracing::info!("=== Iteration {} Complete ===", iteration);
         }
 
-        Ok(LoopExecutionSummary::max_iterations(tool_steps, self.config.max_iterations)
-            .with_tokens(total_input_tokens, total_output_tokens))
+        Ok(
+            LoopExecutionSummary::max_iterations(tool_steps, self.config.max_iterations)
+                .with_tokens(total_input_tokens, total_output_tokens),
+        )
+    }
+
+    async fn record_file_memory_observation(&self, observation: &str, ctx: &RunnerContext) {
+        let Some(service) = self
+            .file_memory
+            .as_ref()
+            .filter(|service| service.facets_enabled())
+        else {
+            return;
+        };
+        if let Err(error) = service
+            .record_observation(observation, &ctx.agent_id, &ctx.run_id)
+            .await
+        {
+            tracing::warn!(%error, run_id = %ctx.run_id, "failed to record file-memory observation");
+        }
+    }
+
+    async fn clear_file_memory_run(&self, ctx: &RunnerContext) {
+        let Some(service) = self
+            .file_memory
+            .as_ref()
+            .filter(|service| service.facets_enabled())
+        else {
+            return;
+        };
+        service.clear_run(&ctx.run_id).await;
     }
 
     /// Run the agentic loop (without history).
@@ -423,7 +554,9 @@ impl AgenticLoop {
         user_message: &str,
         ctx: &RunnerContext,
     ) -> Result<super::types::LoopOutcome, crate::error::ExecutorError> {
-        let summary = self.run_with_history(system_prompt, user_message, Vec::new(), ctx).await?;
+        let summary = self
+            .run_with_history(system_prompt, user_message, Vec::new(), ctx)
+            .await?;
         Ok(summary.outcome)
     }
 }

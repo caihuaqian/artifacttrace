@@ -2,12 +2,12 @@
 //!
 //! 提供通用后台进程的启动、停止功能
 
+use artifacttrace_executor::tool_context::{ProcessSourceType, ToolContext};
+use artifacttrace_executor::tool_context_registry::get_tool_context_registry;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
-use std::collections::HashMap;
-use std::sync::{Mutex, Arc};
-use artifacttrace_executor::tool_context_registry::get_tool_context_registry;
-use artifacttrace_executor::tool_context::{ToolContext, ProcessSourceType};
+use std::sync::{Arc, Mutex};
 
 /// 启动 Daemon 进程
 ///
@@ -43,21 +43,22 @@ pub fn start_daemon_process(
 
     // 创建日志目录
     let log_dir = workspace_root.join(".at").join("logs");
-    std::fs::create_dir_all(&log_dir)
-        .map_err(|e| format!("无法创建日志目录: {}", e))?;
+    std::fs::create_dir_all(&log_dir).map_err(|e| format!("无法创建日志目录: {}", e))?;
 
     let log_path = log_dir.join(format!("{}.log", name));
 
     #[cfg(unix)]
     {
         // 构建环境变量字符串
-        let env_str = env.iter()
+        let env_str = env
+            .iter()
             .map(|(k, v)| format!("{}={}", k, v))
             .collect::<Vec<_>>()
             .join(" ");
 
         // 构建参数字符串
-        let args_str = args.iter()
+        let args_str = args
+            .iter()
             .map(|a| {
                 if a.contains(' ') || a.contains('"') {
                     format!("\"{}\"", a.replace('"', "\\\""))
@@ -79,12 +80,17 @@ pub fn start_daemon_process(
         let shell_cmd = if env.is_empty() {
             format!(
                 "setsid {} {} > \"{}\" 2>&1",
-                quoted_cmd, args_str, log_path.display()
+                quoted_cmd,
+                args_str,
+                log_path.display()
             )
         } else {
             format!(
                 "setsid {} {} {} > \"{}\" 2>&1",
-                env_str, quoted_cmd, args_str, log_path.display()
+                env_str,
+                quoted_cmd,
+                args_str,
+                log_path.display()
             )
         };
 
@@ -93,12 +99,17 @@ pub fn start_daemon_process(
         let shell_cmd = if env.is_empty() {
             format!(
                 "( nohup {} {} > \"{}\" 2>&1 & )",
-                quoted_cmd, args_str, log_path.display()
+                quoted_cmd,
+                args_str,
+                log_path.display()
             )
         } else {
             format!(
                 "( {} {} {} > \"{}\" 2>&1 & )",
-                env_str, quoted_cmd, args_str, log_path.display()
+                env_str,
+                quoted_cmd,
+                args_str,
+                log_path.display()
             )
         };
 
@@ -118,16 +129,15 @@ pub fn start_daemon_process(
 
                 tracing::info!(
                     "Daemon '{}' spawned (shell PID {} was transient)",
-                    name, shell_pid
+                    name,
+                    shell_pid
                 );
 
                 // 注意：detached 进程无法获取真实 PID
                 // 由调用方通过其他方式检测（如端口、文件锁等）
                 Ok((tool_context_id, None))
             }
-            Err(e) => {
-                Err(format!("启动 daemon '{}' 失败: {}", name, e))
-            }
+            Err(e) => Err(format!("启动 daemon '{}' 失败: {}", name, e)),
         }
     }
 
@@ -135,15 +145,27 @@ pub fn start_daemon_process(
     {
         // Windows: 使用 start 命令后台启动
         let args_str = args.join(" ");
-        let env_str = env.iter()
+        let env_str = env
+            .iter()
             .map(|(k, v)| format!("set {}={}", k, v))
             .collect::<Vec<_>>()
             .join(" && ");
 
         let shell_cmd = if env.is_empty() {
-            format!("start /B {} {} > \"{}\" 2>&1", command, args_str, log_path.display())
+            format!(
+                "start /B {} {} > \"{}\" 2>&1",
+                command,
+                args_str,
+                log_path.display()
+            )
         } else {
-            format!("{} && start /B {} {} > \"{}\" 2>&1", env_str, command, args_str, log_path.display())
+            format!(
+                "{} && start /B {} {} > \"{}\" 2>&1",
+                env_str,
+                command,
+                args_str,
+                log_path.display()
+            )
         };
 
         tracing::info!("Launching daemon '{}': cmd /c '{}'", name, shell_cmd);
@@ -160,9 +182,7 @@ pub fn start_daemon_process(
                 tracing::info!("Daemon '{}' started with PID {}", name, pid);
                 Ok((tool_context_id, Some(pid)))
             }
-            Err(e) => {
-                Err(format!("启动 daemon '{}' 失败: {}", name, e))
-            }
+            Err(e) => Err(format!("启动 daemon '{}' 失败: {}", name, e)),
         }
     }
 }
@@ -220,6 +240,9 @@ pub fn register_daemon(
             total_output_bytes: Mutex::new(0),
             error: Mutex::new(None),
             result: Mutex::new(None),
+            input_file_refs: Mutex::new(Vec::new()),
+            output_file_refs: Mutex::new(Vec::new()),
+            modified_file_refs: Mutex::new(Vec::new()),
             command: None,
             arguments: None,
             permit: None,
@@ -237,7 +260,11 @@ pub fn register_daemon(
             event_callback: None,
         };
         let ctx_arc = reg.register_sync(ctx);
-        tracing::info!("Registered daemon '{}' to ToolContextRegistry: id={}", name, ctx_arc.id);
+        tracing::info!(
+            "Registered daemon '{}' to ToolContextRegistry: id={}",
+            name,
+            ctx_arc.id
+        );
     }
 }
 
@@ -267,7 +294,7 @@ pub fn stop_daemon_process(pid: u32) -> Result<(), String> {
                     std::thread::sleep(std::time::Duration::from_millis(200));
                     // 检查进程是否还存在
                     let check = Command::new("kill")
-                        .arg("-0")  // 只是检查进程存在
+                        .arg("-0") // 只是检查进程存在
                         .arg(pid.to_string())
                         .output();
                     if let Ok(o) = check {
@@ -280,28 +307,28 @@ pub fn stop_daemon_process(pid: u32) -> Result<(), String> {
 
                 // 进程未退出，发送 SIGKILL
                 tracing::warn!("Daemon PID {} did not exit, sending SIGKILL", pid);
-                let kill_result = Command::new("kill")
-                    .arg("-9")
-                    .arg(pid.to_string())
-                    .output();
+                let kill_result = Command::new("kill").arg("-9").arg(pid.to_string()).output();
 
                 match kill_result {
                     Ok(o) if o.status.success() => Ok(()),
-                    Ok(o) => Err(format!("SIGKILL 失败: {}", String::from_utf8_lossy(&o.stderr))),
+                    Ok(o) => Err(format!(
+                        "SIGKILL 失败: {}",
+                        String::from_utf8_lossy(&o.stderr)
+                    )),
                     Err(e) => Err(format!("执行 kill 失败: {}", e)),
                 }
             }
             Ok(_output) => {
                 // SIGTERM 失败，直接 SIGKILL
                 tracing::warn!("SIGTERM failed, sending SIGKILL to PID {}", pid);
-                let kill_result = Command::new("kill")
-                    .arg("-9")
-                    .arg(pid.to_string())
-                    .output();
+                let kill_result = Command::new("kill").arg("-9").arg(pid.to_string()).output();
 
                 match kill_result {
                     Ok(o) if o.status.success() => Ok(()),
-                    Ok(o) => Err(format!("SIGKILL 失败: {}", String::from_utf8_lossy(&o.stderr))),
+                    Ok(o) => Err(format!(
+                        "SIGKILL 失败: {}",
+                        String::from_utf8_lossy(&o.stderr)
+                    )),
                     Err(e) => Err(format!("执行 kill 失败: {}", e)),
                 }
             }
@@ -321,9 +348,10 @@ pub fn stop_daemon_process(pid: u32) -> Result<(), String> {
                 tracing::info!("Killed daemon PID {}", pid);
                 Ok(())
             }
-            Ok(output) => {
-                Err(format!("taskkill 失败: {}", String::from_utf8_lossy(&output.stderr)))
-            }
+            Ok(output) => Err(format!(
+                "taskkill 失败: {}",
+                String::from_utf8_lossy(&output.stderr)
+            )),
             Err(e) => Err(format!("执行 taskkill 失败: {}", e)),
         }
     }
@@ -333,10 +361,7 @@ pub fn stop_daemon_process(pid: u32) -> Result<(), String> {
 pub fn is_process_alive(pid: u32) -> bool {
     #[cfg(unix)]
     {
-        let result = Command::new("kill")
-            .arg("-0")
-            .arg(pid.to_string())
-            .output();
+        let result = Command::new("kill").arg("-0").arg(pid.to_string()).output();
         result.map(|o| o.status.success()).unwrap_or(false)
     }
 
@@ -346,9 +371,11 @@ pub fn is_process_alive(pid: u32) -> bool {
         let result = Command::new("tasklist")
             .args(["/FI", &format!("PID eq {}", pid)])
             .output();
-        result.map(|o| {
-            let stdout = String::from_utf8_lossy(&o.stdout);
-            stdout.contains(&pid.to_string())
-        }).unwrap_or(false)
+        result
+            .map(|o| {
+                let stdout = String::from_utf8_lossy(&o.stdout);
+                stdout.contains(&pid.to_string())
+            })
+            .unwrap_or(false)
     }
 }

@@ -12,6 +12,7 @@
       "glob",
       "list_dir",
       "read_file",
+      "read_summary",
       "search_file",
       "write_file",
       "call_agent",
